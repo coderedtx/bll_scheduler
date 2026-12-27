@@ -1,0 +1,16 @@
+- Updated Season Configuration Excel template with full Bellaire Brand Style Guide colors [2026-07-22]
+- Brand colors applied: Bellaire Red #ED2D3A (headers), Field Gray #F1F2F4 (stripes), Charcoal #25272A (text), soft yellow inputs
+- Logo embedded on Instructions sheet; Arial typography throughout
+- File: artifacts/Bellaire_Little_League_Season_Configuration_Template.xlsx
+- Created updated Master Scheduling Reference incorporating all new constraints: Fall/Spring seasons, configurable scrimmages (soft rules), 90-min practice structure with 45-min switch, Rice Exhibition (Spring AL only + full blackout), Full/Local/Least-Impact re-optimization modes [2026-07-22]
+- File: artifacts/Bellaire_Little_League_Master_Scheduling_Reference_Updated.docx
+- Created shared hand-off document: artifacts/BLL_Scheduler_Current_Status_and_Design_Decisions.docx summarizing all dashboard design decisions and project status for collaborators [2026-07-24]
+- Dashboard decisions locked: Parity Metrics moved to own tab; landing page shows Today’s Games table (Away|Home|Field|Time); Quick Links = Weather, Rainout System, TeamSnap, Contacts; strict #ED2D3A + Aptos + 90° rectangles [2026-07-24]
+- Unresolved Issues Tracker revised 22 Aug 2026: closed equal-games, allowed-days grid, two T-Ball leagues, typed blackouts, soft equal practice targets, streak, occupancy, parser, Rule Report; Rice Day / scrimmages / TX 8-team night pattern remain open [2026-08-22]
+- Master Scheduling Reference reissued 22 Aug 2026: Rookie games 5:00–6:15 or 6:20–7:35; T-Ball games 5:00–6:00 or 6:15–7:15. File: artifacts/Bellaire_Little_League_Master_Scheduling_Reference_22August2026.docx [2026-08-22]
+- Opponent rematch rule: 2nd meeting allowed anytime; 3rd meeting forbidden until both teams have faced every other league opponent once. May relax only after CP-SAT proves strict model infeasible at max equal game counts; minimize leagues then premature thirds. [2026-09-01]
+- Current intended production solver: bellaire_scheduler_app_CP_SAT_v2_REVISED2.py (staged CP-SAT: arithmetic bounds + stripped Stage 1 game-count feasibility, Stage 2 third-meeting relax proof, Stage 3 joint games+practices with movable game placement, Stage 4 fairness, Stage 5 Open Time Slots). Full working summary: artifacts/Bellaire_Little_League_Scheduler_Project_Summary.md [2026-09-01]
+- 11th Wheel counts as a TX practice for in-season/total practice parity (max 1 per TX team; may share Weston 5:30 with AL game). [2026-09-01]
+- First v2 audit: TX 8/10 games (capacity-correct), NL/AL 11, RL 7; TX practices 2 vs 4; RL in-season 6 vs 7 because games were frozen before practices; opponent clustering (e.g. NL/AL pairs 5 times); RL 20/21 games at 6:20; 11th Wheel was wrongly excluded from parity. [2026-09-01]
+- Master Scheduling Reference 4 September 2026 §7A: last event must be a game (hard); consecutive in-season practices allowed in first third; prefer 0 consecutive in last two-thirds; allow 2 when needed; hard cap 3 all season. File: artifacts/Bellaire_Little_League_Master_Scheduling_Reference_04September2026.docx [2026-09-04]
+- Next action: encode practice-spread and no-practice-after-last-game into REVISED2, then runtime-validate on Fall 2026 workbook. Scrimmages and Rice Day still open. [2026-09-04]
