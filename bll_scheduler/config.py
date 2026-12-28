@@ -392,6 +392,40 @@ class FlexConfig:
         )
 
 
+
+@dataclass
+class CoachAssignment:
+    """Soft, relaxable constraint linking one coach to 2+ teams (can span divisions)."""
+    coach_name: str
+    teams: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "coach_name": self.coach_name,
+            "teams": list(self.teams),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["CoachAssignment", Dict[str, Any]]) -> "CoachAssignment":
+        if isinstance(data, cls):
+            return cls(coach_name=data.coach_name.strip(), teams=list(data.teams))
+        raw_teams = data.get("teams")
+        if isinstance(raw_teams, str):
+            teams = _parse_csv_list(raw_teams)
+        else:
+            teams = [str(t).strip() for t in (raw_teams or []) if str(t).strip()]
+        seen: set = set()
+        clean_teams: List[str] = []
+        for t in teams:
+            if t not in seen:
+                seen.add(t)
+                clean_teams.append(t)
+        return cls(
+            coach_name=str(data.get("coach_name", "") or "").strip(),
+            teams=clean_teams,
+        )
+
+
 @dataclass
 class SeasonConfig:
     """Canonical configuration for any Little League season."""
@@ -410,6 +444,15 @@ class SeasonConfig:
     primary_color: str = "#ED2D3A"
     logo_path: Optional[str] = "assets/bellaire_logo.png"
     max_events_per_team_per_week: Optional[int] = None
+    coach_assignments: List[CoachAssignment] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        normalized: List[CoachAssignment] = []
+        for item in self.coach_assignments or []:
+            ca = CoachAssignment.from_dict(item)
+            if ca.coach_name or ca.teams:
+                normalized.append(ca)
+        self.coach_assignments = normalized
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -524,6 +567,7 @@ class SeasonConfig:
             "divisions": [d.to_dict() for d in self.divisions],
             "blackouts": [b.to_dict() for b in self.blackouts],
             "flex": self.flex.to_dict(),
+            "coach_assignments": [c.to_dict() for c in self.coach_assignments],
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -551,6 +595,7 @@ class SeasonConfig:
             divisions=[DivisionConfig.from_dict(d) for d in (data.get("divisions") or [])],
             blackouts=[BlackoutRule.from_dict(b) for b in (data.get("blackouts") or [])],
             flex=FlexConfig.from_dict(data.get("flex") or {}),
+            coach_assignments=[CoachAssignment.from_dict(c) for c in (data.get("coach_assignments") or [])],
         )
 
     @classmethod
@@ -684,6 +729,15 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
     _style_headers(ws_fl)
     _autofit(ws_fl)
 
+    # 6. Coach Conflicts (Optional soft multi-team coach constraints)
+    if config.coach_assignments:
+        ws_cc = wb.create_sheet("Coach Conflicts")
+        ws_cc.append(["Coach Name", "Teams"])
+        for ca in config.coach_assignments:
+            ws_cc.append([ca.coach_name, ", ".join(ca.teams)])
+        _style_headers(ws_cc)
+        _autofit(ws_cc)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -797,6 +851,18 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             if k and k.lower() != "nan":
                 flex_dict[k] = _parse_bool(v, True)
 
+    # Coach Conflicts (optional)
+    coach_assignments: List[CoachAssignment] = []
+    if "Coach Conflicts" in xl.sheet_names:
+        cc_df = xl.parse("Coach Conflicts")
+        for _, row in cc_df.iterrows():
+            cname = str(row.get("Coach Name", row.iloc[0] if len(row) > 0 else "") or "").strip()
+            if not cname or cname.lower() == "nan":
+                continue
+            teams_raw = row.get("Teams", row.iloc[1] if len(row) > 1 else "")
+            teams_list = _parse_csv_list(teams_raw)
+            coach_assignments.append(CoachAssignment(coach_name=cname, teams=teams_list))
+
     cfg = SeasonConfig(
         league_name=league_name,
         season_label=season_label,
@@ -813,6 +879,7 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         divisions=divisions,
         blackouts=blackouts,
         flex=FlexConfig.from_dict(flex_dict),
+        coach_assignments=coach_assignments,
     )
     cfg.validate_or_raise()
     return cfg

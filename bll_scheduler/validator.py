@@ -81,6 +81,77 @@ def find_third_meeting_violations(schedule_df: pd.DataFrame, config: SeasonConfi
     return violations
 
 
+def find_coach_conflicts(schedule_df: pd.DataFrame, config: SeasonConfig) -> List[Dict[str, Any]]:
+    """
+    Find overlapping events on the same date for any two distinct teams coached
+    by the same person (including across divisions). Soft check only.
+    """
+    assignments = getattr(config, "coach_assignments", None) or []
+    if not assignments:
+        return []
+    df = _active_events(schedule_df)
+    if df.empty:
+        return []
+    div_map = config.division_map()
+    attrs = getattr(schedule_df, "attrs", {}) or {}
+    active_prac_durs: Dict[str, int] = attrs.get("active_practice_durations") or {}
+
+    events_by_team: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for idx, r in df.iterrows():
+        code = r["League"]
+        div = div_map.get(code)
+        if r["Type"] == "Game":
+            dur = int(div.game_duration_min) if div else 90
+        else:
+            dur = int(active_prac_durs.get(code, div.practice_duration_min if div else 90))
+        ev = {
+            "row_idx": int(idx),
+            "date": r["Date"],
+            "start_min": int(r["_start_min"]),
+            "end_min": int(r["_start_min"]) + dur,
+            "time": r["Time"],
+            "field": r["Field"],
+            "league": code,
+            "type": r["Type"],
+        }
+        if r["Home"]:
+            events_by_team[r["Home"]].append(ev)
+        if r["Away"] and r["Away"] != r["Home"]:
+            events_by_team[r["Away"]].append(ev)
+
+    conflicts: List[Dict[str, Any]] = []
+    for ca in assignments:
+        cname = ca.coach_name if hasattr(ca, "coach_name") else str(ca.get("coach_name", "")).strip()
+        teams = list(ca.teams if hasattr(ca, "teams") else (ca.get("teams") or []))
+        if len(teams) < 2:
+            continue
+        for i in range(len(teams)):
+            for j in range(i + 1, len(teams)):
+                t1, t2 = teams[i], teams[j]
+                if t1 == t2:
+                    continue
+                for e1 in events_by_team.get(t1, []):
+                    for e2 in events_by_team.get(t2, []):
+                        if e1["date"] != e2["date"]:
+                            continue
+                        if e1["row_idx"] == e2["row_idx"]:
+                            # Same game or shared practice on same field is not a conflict
+                            continue
+                        if e1["start_min"] < e2["end_min"] and e2["start_min"] < e1["end_min"]:
+                            ov = min(e1["end_min"], e2["end_min"]) - max(e1["start_min"], e2["start_min"])
+                            conflicts.append({
+                                "coach_name": cname or "Unnamed Coach",
+                                "date": e1["date"],
+                                "team_1": t1,
+                                "event_1": f"{e1['type']} {e1['time']} ({e1['field']})",
+                                "team_2": t2,
+                                "event_2": f"{e2['type']} {e2['time']} ({e2['field']})",
+                                "overlap_min": int(ov),
+                            })
+    conflicts.sort(key=lambda c: (c["date"], c["coach_name"], c["team_1"], c["team_2"]))
+    return conflicts
+
+
 def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig) -> Dict[str, Any]:
     """
     Independently verify every hard and soft rule on schedule_df against config.
@@ -279,6 +350,18 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
             + ("..." if len(last_event_prac_teams) > 6 else "")
         )
 
+    # 7. Multi-team coach conflicts (strictly soft)
+    coach_conflicts = find_coach_conflicts(df, config)
+    if coach_conflicts:
+        sample = "; ".join(
+            f"{c['coach_name']} ({c['team_1']} {c['event_1']} vs {c['team_2']} {c['event_2']} on {c['date']})"
+            for c in coach_conflicts[:3]
+        )
+        suffix = f" (+{len(coach_conflicts) - 3} more)" if len(coach_conflicts) > 3 else ""
+        soft_warnings.append(
+            f"{len(coach_conflicts)} multi-team coach conflict(s) (soft): {sample}{suffix}"
+        )
+
     return {
         "hard_failures": hard_failures,
         "soft_warnings": soft_warnings,
@@ -294,6 +377,8 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         "third_meeting_violations": len(third_viols),
         "ha_alternation_violations": ha_alt_viols,
         "last_event_practice_teams": last_event_prac_teams,
+        "coach_conflicts": len(coach_conflicts),
+        "coach_conflict_details": coach_conflicts,
         "ha_imbalance_by_div": ha_imbalance_by_div,
         "division_summary": division_summary,
         "total_games": int((df["Type"] == "Game").sum()),
@@ -380,6 +465,23 @@ def build_rules_report(schedule_df: pd.DataFrame, config: SeasonConfig) -> pd.Da
             "Category": "Soft / Flex",
             "Status": "Pass" if len(res["last_event_practice_teams"]) == 0 else "Warn",
             "Details": "All teams finish the season on a game" if not res["last_event_practice_teams"] else f"{len(res['last_event_practice_teams'])} team(s) end on a practice (soft rule flexed)",
+        },
+        {
+            "Rule": "Multi-Team Coach Conflicts (Soft)",
+            "Category": "Soft",
+            "Status": "Pass" if res["coach_conflicts"] == 0 else "Warn",
+            "Details": (
+                "0 multi-team coach overlaps"
+                if res["coach_conflicts"] == 0
+                else (
+                    f"{res['coach_conflicts']} overlap(s): "
+                    + "; ".join(
+                        f"{c['coach_name']} ({c['team_1']} vs {c['team_2']} on {c['date']} — {c['event_1']} / {c['event_2']})"
+                        for c in res["coach_conflict_details"][:3]
+                    )
+                    + (f" (+{res['coach_conflicts'] - 3} more)" if res["coach_conflicts"] > 3 else "")
+                )
+            ),
         },
         {
             "Rule": "Ordered Flex Levers",

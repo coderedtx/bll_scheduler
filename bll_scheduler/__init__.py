@@ -7,6 +7,7 @@ standalone web frontend for any Little League season (Fall, Spring, or custom).
 
 from .config import (
     BlackoutRule,
+    CoachAssignment,
     DivisionConfig,
     FlexConfig,
     SeasonConfig,
@@ -23,10 +24,11 @@ from .rainouts import (
     reoptimize_minimal_disruption,
 )
 from .solver import SolveResult, generate_schedule
-from .validator import build_rules_report, verify_schedule_independent
+from .validator import build_rules_report, find_coach_conflicts, verify_schedule_independent
 
 __all__ = [
     "BlackoutRule",
+    "CoachAssignment",
     "DivisionConfig",
     "FlexConfig",
     "SeasonConfig",
@@ -60,7 +62,7 @@ from .audit import (
     load_audit_log,
     record_audit_event,
 )
-from .exports import build_ics_filename, export_ics_bytes
+from .exports import build_csv_filename, build_daily_field_sheet_df, build_ics_filename, export_daily_sheets_html, export_ics_bytes
 from .guidelines import (
     get_current_guidelines,
     get_guideline_version,

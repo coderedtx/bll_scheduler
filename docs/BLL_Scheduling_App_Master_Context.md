@@ -79,16 +79,19 @@ Families plan around the published schedule early in the season. `bll_scheduler/
 
 ---
 
-## 5. Streamlit UI Tabs (v2)
+## 5. Streamlit UI Tabs (v3)
 
 1. **Dashboard:** KPIs, division parity table, field utilization chart, flex-lever log, and Rules Compliance Report (with active Guidelines version + Drive link).
-2. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, and flex rules alongside Excel `.xlsx` upload & export.
-3. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** for Google Calendar, Outlook, and Apple iCal.
-4. **Rainout Rescheduler:** Minimal-Disruption Re-Solve, Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
-5. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
-6. **What-If & Q&A:** Read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat).
-7. **Audit Log:** Season-scoped chronological audit trail with user/action filters, expandable before/after JSON diffs, CSV export, and Admin "Archive & Reset for Next Season" rollover.
-8. **Admin (Admins Only):** Manage the 5–8 authorized BLL users (add, reset password, activate/deactivate, remove; last active admin protected).
+2. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, flex rules, and **Multi-Team Coaches (Soft Constraint)** alongside Excel `.xlsx` upload & export (including optional `Coach Conflicts` sheet).
+3. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** and **Filtered CSV Export (`.csv`)** matching the exact active filter granularity (alongside Full Season CSV and Multi-Sheet Excel).
+4. **Daily Field Sheets:** Dedicated umpire, field-crew, and park-coordinator view filtered by single date or date range, field(s), and event type, showing chronological Start/End times, Duration, Gap to Next (highlighting tight turnarounds < 15 min), and a blank Notes/Umpire column, with `.csv` and Bellaire-branded print-ready `.html` (`@media print` page breaks per field) downloads.
+5. **Rainout Rescheduler:** Minimal-Disruption Re-Solve, Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
+6. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
+7. **What-If & Q&A:** Read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat).
+8. **Audit Log:** Season-scoped chronological audit trail with user/action filters, expandable before/after JSON diffs, CSV export, and Admin "Archive & Reset for Next Season" rollover.
+9. **Admin (Admins Only):** Manage the 5–8 authorized BLL users (add, reset password, activate/deactivate, remove; last active admin protected).
+
+- **Multi-Team Coach Conflicts (Soft, Relaxable):** Coaches assigned to 2+ teams (including across divisions) via `SeasonConfig.coach_assignments` are minimized as a strictly soft objective in Stage 4 (`solver.py`). It never causes infeasibility; any unavoidable overlap is reported as a soft warning in `validator.py` and `build_rules_report()`.
 
 ---
 

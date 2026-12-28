@@ -100,3 +100,9 @@ python tests/test_auth_and_storage.py
 # Run v2 feature tests (including 8-tab Streamlit AppTest smoke test)
 python tests/test_app_features.py
 ```
+
+## v3 Additions (2026-12-28)
+- **Soft Multi-Team Coach Conflict Minimization:** `CoachAssignment` on `SeasonConfig` (JSON + Excel `Coach Conflicts` sheet round-trip), strictly soft Stage 4 objective term in `bll_scheduler/solver.py`, soft-only reporting in `bll_scheduler/validator.py`, and UI editor in **Season Inputs**.
+- **Filtered `.csv` Export:** `build_csv_filename()` in `bll_scheduler/exports.py` and primary **Download Filtered CSV (.csv)** button in **Schedule Explorer** matching the exact granularity of `.ics`, alongside **Download Full Season CSV**.
+- **Daily Field Sheets Tab:** Dedicated `Daily Field Sheets` tab in `app.py` / `bll_scheduler/ui_tabs.py` with Start/End/Duration/Gap-to-Next (<15 min tight-turnaround highlighting), blank Notes/Umpire column, `.csv` export, and print-ready Bellaire-branded `.html` export (`@media print` page breaks per field).
+- **Tests:** `PYTHONPATH=. /workspace/bll-scheduler/.venv/bin/python tests/test_v3_coach_and_daily_sheets.py`

@@ -8,13 +8,13 @@ import hashlib
 import io
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 import pandas as pd
 
-from .config import SeasonConfig, time_to_minutes
+from .config import SeasonConfig, format_time_str, parse_optional_date, time_to_minutes
 from .validator import build_rules_report
 
 
@@ -310,3 +310,318 @@ def export_schedule_excel(
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+def _minutes_to_time_str(total_min: int) -> str:
+    """Format minutes since midnight as '5:30pm' / '9:00am' / '12:00pm'."""
+    h24 = (int(total_min) // 60) % 24
+    m = int(total_min) % 60
+    suffix = "am" if h24 < 12 else "pm"
+    h12 = h24 % 12
+    if h12 == 0:
+        h12 = 12
+    return f"{h12}:{m:02d}{suffix}"
+
+
+def build_csv_filename(
+    filters_or_season: Any = "Schedule",
+    sel_divs: Sequence[str] = (),
+    all_divs: Sequence[str] = (),
+    sel_team: str = "All Teams",
+    sel_types: Sequence[str] = (),
+    sel_weeks: Sequence[str] = (),
+    all_weeks: Sequence[str] = (),
+    sel_fields: Sequence[str] = (),
+    all_fields: Sequence[str] = (),
+) -> str:
+    """
+    Build a descriptive .csv filename mirroring build_ics_filename.
+
+    Accepts either a single filters_dict (e.g. {"season_label": ..., "sel_team": ...,
+    "sel_divs": ..., "all_divs": ..., "sel_types": ..., "sel_weeks": ..., "all_weeks": ...,
+    "sel_fields": ..., "all_fields": ...}) or keyword arguments matching build_ics_filename.
+    """
+    if isinstance(filters_or_season, dict):
+        f = filters_or_season
+        season_label = str(f.get("season_label") or "Schedule")
+        sel_divs = f.get("sel_divs", f.get("divisions", ())) or ()
+        all_divs = f.get("all_divs", ()) or ()
+        sel_team = str(f.get("sel_team", f.get("team", "All Teams")) or "All Teams")
+        sel_types = f.get("sel_types", f.get("types", ())) or ()
+        sel_weeks = f.get("sel_weeks", f.get("weeks", ())) or ()
+        all_weeks = f.get("all_weeks", ()) or ()
+        sel_fields = f.get("sel_fields", f.get("fields", ())) or ()
+        all_fields = f.get("all_fields", ()) or ()
+    else:
+        season_label = str(filters_or_season or "Schedule")
+
+    def _clean(s: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_-]+", "_", str(s or "").strip()).strip("_")
+
+    parts = ["BLL"]
+    is_filtered = False
+    if sel_team and sel_team != "All Teams":
+        parts.append(_clean(sel_team))
+        is_filtered = True
+    elif sel_divs and all_divs and len(sel_divs) < len(all_divs):
+        parts.append("_".join(_clean(d) for d in sel_divs[:2]))
+        is_filtered = True
+    elif sel_divs and not all_divs:
+        parts.append("_".join(_clean(d) for d in sel_divs[:2]))
+        is_filtered = True
+    else:
+        parts.append(_clean(season_label or "Schedule"))
+
+    if sel_fields and all_fields and len(sel_fields) < len(all_fields):
+        if len(sel_fields) <= 2:
+            parts.append("_".join(_clean(fl) for fl in sel_fields))
+        else:
+            parts.append(f"{len(sel_fields)}Fields")
+        is_filtered = True
+
+    if sel_weeks and ((all_weeks and len(sel_weeks) < len(all_weeks)) or (not all_weeks and len(sel_weeks) >= 1)):
+        if len(sel_weeks) == 1:
+            wparts = str(sel_weeks[0]).split()
+            parts.append(_clean(wparts[0] + wparts[1] if len(wparts) >= 2 else sel_weeks[0]))
+        else:
+            parts.append(f"{len(sel_weeks)}Weeks")
+        is_filtered = True
+
+    types_set = set(sel_types or [])
+    if types_set == {"Game"}:
+        parts.append("Games")
+        is_filtered = True
+    elif types_set == {"Practice"}:
+        parts.append("Practices")
+        is_filtered = True
+
+    if not is_filtered and parts == ["BLL", "Schedule"]:
+        parts.append("Filtered")
+
+    return "_".join(p for p in parts if p) + ".csv"
+
+
+def build_daily_field_sheet_df(
+    schedule_df: pd.DataFrame,
+    config: SeasonConfig,
+    dates: Optional[Sequence[date]] = None,
+    fields: Optional[Sequence[str]] = None,
+    event_types: Optional[Sequence[str]] = None,
+) -> pd.DataFrame:
+    """
+    Build a chronological Daily Field Sheet DataFrame for umpires, field crews,
+    and park coordinators, including exact End time and Gap to Next (min).
+    """
+    cols = [
+        "Date",
+        "Day",
+        "Field",
+        "Start",
+        "End",
+        "Duration (min)",
+        "Gap to Next (min)",
+        "Tight Turnaround",
+        "Event Type",
+        "Division",
+        "Home / Away (or Teams)",
+        "Notes / Umpire",
+    ]
+    if schedule_df is None or schedule_df.empty:
+        return pd.DataFrame(columns=cols)
+
+    allowed_types = list(event_types) if event_types else ["Game", "Practice"]
+    work = schedule_df[schedule_df["Type"].isin(allowed_types)].copy()
+    if work.empty:
+        return pd.DataFrame(columns=cols)
+
+    work["_date"] = work["Date"].map(parse_optional_date)
+    work = work[work["_date"].notna()].copy()
+    if dates is not None:
+        date_set = {parse_optional_date(d) for d in dates}
+        date_set.discard(None)
+        work = work[work["_date"].isin(date_set)]
+    if fields is not None:
+        field_set = set(fields)
+        work = work[work["Field"].isin(field_set)]
+    if work.empty:
+        return pd.DataFrame(columns=cols)
+
+    div_map = config.division_map()
+    attrs = getattr(schedule_df, "attrs", {}) or {}
+    active_prac_durs: Dict[str, int] = attrs.get("active_practice_durations") or {}
+
+    work["_start_min"] = work["Time"].map(lambda t: time_to_minutes(format_time_str(t)))
+    work = work.sort_values(["_date", "Field", "_start_min", "League"]).reset_index(drop=True)
+
+    rows: List[Dict[str, Any]] = []
+    for (dt, fld), grp in work.groupby(["_date", "Field"], sort=True):
+        grp_list = grp.to_dict("records")
+        enriched = []
+        for r in grp_list:
+            code = str(r.get("League", "") or "").strip()
+            ev_type = str(r.get("Type", "") or "").strip()
+            div = div_map.get(code)
+            if ev_type == "Game":
+                dur = int(div.game_duration_min) if div else 90
+            else:
+                dur = int(active_prac_durs.get(code, div.practice_duration_min if div else 90))
+            st_m = int(r["_start_min"])
+            end_m = st_m + dur
+            home = str(r.get("Home", "") or "").strip()
+            away = str(r.get("Away", "") or "").strip()
+            if ev_type == "Game":
+                matchup = f"{home} (H) vs {away} (A)" if away else home
+            else:
+                matchup = f"{home} & {away}" if away else home
+            enriched.append({
+                "date": dt,
+                "day": dt.strftime("%a"),
+                "field": str(fld),
+                "start_min": st_m,
+                "end_min": end_m,
+                "start_str": _minutes_to_time_str(st_m),
+                "end_str": _minutes_to_time_str(end_m),
+                "duration": dur,
+                "event_type": ev_type,
+                "division": code,
+                "teams": matchup,
+            })
+
+        for idx, item in enumerate(enriched):
+            if idx + 1 < len(enriched):
+                gap: Optional[int] = int(enriched[idx + 1]["start_min"] - item["end_min"])
+            else:
+                gap = None
+            tight = bool(gap is not None and gap < 15)
+            rows.append({
+                "Date": item["date"].isoformat(),
+                "Day": item["day"],
+                "Field": item["field"],
+                "Start": item["start_str"],
+                "End": item["end_str"],
+                "Duration (min)": item["duration"],
+                "Gap to Next (min)": gap,
+                "Tight Turnaround": tight,
+                "Event Type": item["event_type"],
+                "Division": item["division"],
+                "Home / Away (or Teams)": item["teams"],
+                "Notes / Umpire": "",
+            })
+
+    return pd.DataFrame(rows, columns=cols)
+
+
+def export_daily_sheets_html(
+    sheet_df: pd.DataFrame,
+    config: SeasonConfig,
+    title: Optional[str] = None,
+) -> bytes:
+    """
+    Generate a clean, Bellaire-branded print-ready HTML document for Daily Field
+    Sheets with @media print page breaks per field.
+    """
+    import html as _html
+
+    brand = (config.primary_color or "#ED2D3A").strip()
+    if not re.match(r"^#[0-9A-Fa-f]{6}$", brand):
+        brand = "#ED2D3A"
+    doc_title = title or f"{config.league_name} — {config.season_label} Daily Field Sheets"
+
+    sections: List[str] = []
+    if sheet_df is None or sheet_df.empty:
+        sections.append("<p>No scheduled events match the selected filters.</p>")
+    else:
+        for (dt_str, fld), grp in sheet_df.groupby(["Date", "Field"], sort=True):
+            day_label = str(grp["Day"].iloc[0]) if "Day" in grp.columns and len(grp) > 0 else ""
+            tr_rows: List[str] = []
+            for _, r in grp.iterrows():
+                gap_val = r.get("Gap to Next (min)")
+                tight = bool(r.get("Tight Turnaround", False))
+                if gap_val is None or pd.isna(gap_val):
+                    gap_html = '<span class="muted">—</span>'
+                else:
+                    gap_int = int(gap_val)
+                    if tight:
+                        gap_html = f'<span class="tight-badge">{gap_int} min (Tight)</span>'
+                    else:
+                        gap_html = f"{gap_int} min"
+                tr_cls = ' class="tight-row"' if tight else ""
+                tr_rows.append(
+                    f"<tr{tr_cls}>"
+                    f"<td>{_html.escape(str(r.get('Start', '')))}</td>"
+                    f"<td>{_html.escape(str(r.get('End', '')))}</td>"
+                    f"<td class='num'>{int(r.get('Duration (min)', 0))}</td>"
+                    f"<td>{gap_html}</td>"
+                    f"<td>{_html.escape(str(r.get('Event Type', '')))}</td>"
+                    f"<td><b>{_html.escape(str(r.get('Division', '')))}</b></td>"
+                    f"<td>{_html.escape(str(r.get('Home / Away (or Teams)', '')))}</td>"
+                    f"<td class='notes-cell'>{_html.escape(str(r.get('Notes / Umpire', '') or ''))}</td>"
+                    f"</tr>"
+                )
+            sections.append(
+                f"""
+<section class="field-sheet">
+  <div class="sheet-header">
+    <div>
+      <h1>{_html.escape(str(fld))} Field — Daily Sheet</h1>
+      <div class="sub">{_html.escape(config.league_name)} · {_html.escape(config.season_label)}</div>
+    </div>
+    <div class="date-box">
+      <div class="date-val">{_html.escape(day_label)}, {_html.escape(str(dt_str))}</div>
+      <div class="count-val">{len(grp)} scheduled event(s)</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Start</th>
+        <th>End</th>
+        <th>Dur (m)</th>
+        <th>Gap to Next</th>
+        <th>Event Type</th>
+        <th>Division</th>
+        <th>Home / Away (or Teams)</th>
+        <th>Notes / Umpire</th>
+      </tr>
+    </thead>
+    <tbody>
+      {"".join(tr_rows)}
+    </tbody>
+  </table>
+</section>"""
+            )
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>{_html.escape(doc_title)}</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #1f2937; margin: 20px; }}
+  .field-sheet {{ margin-bottom: 32px; }}
+  .sheet-header {{ display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid {brand}; padding-bottom: 8px; margin-bottom: 12px; }}
+  .sheet-header h1 {{ margin: 0; font-size: 20px; color: {brand}; }}
+  .sheet-header .sub {{ font-size: 12px; color: #6b7280; margin-top: 2px; }}
+  .date-box {{ text-align: right; }}
+  .date-val {{ font-size: 15px; font-weight: 700; }}
+  .count-val {{ font-size: 12px; color: #6b7280; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  th {{ background: {brand}; color: #ffffff; text-align: left; padding: 7px 8px; border: 1px solid {brand}; }}
+  td {{ padding: 7px 8px; border: 1px solid #d1d5db; vertical-align: middle; }}
+  td.num {{ text-align: center; }}
+  td.notes-cell {{ min-width: 150px; }}
+  tr.tight-row td {{ background: #fffbeb; }}
+  .tight-badge {{ display: inline-block; background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; border-radius: 4px; padding: 1px 6px; font-weight: 600; font-size: 11px; }}
+  .muted {{ color: #9ca3af; }}
+  @media print {{
+    body {{ margin: 0.4in; }}
+    .field-sheet {{ page-break-after: always; break-after: page; margin-bottom: 0; }}
+    .field-sheet:last-child {{ page-break-after: auto; break-after: auto; }}
+  }}
+</style>
+</head>
+<body>
+{"".join(sections)}
+</body>
+</html>
+"""
+    return html_doc.encode("utf-8")

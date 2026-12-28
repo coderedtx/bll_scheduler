@@ -8,7 +8,7 @@ Streamlit UI tab renderers for v2 features:
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
@@ -374,3 +374,176 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             res = audit.archive_and_reset_audit_log(season_id, archived_by=who)
             st.success(f"Archived {res['archived_count']} entry(ies) and reset audit log for next season.")
             st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Tab: Daily Field Sheets (Umpires, Field Crews & Park Coordinators)
+# ---------------------------------------------------------------------------
+
+
+def render_daily_field_sheets_tab(
+    cfg: SeasonConfig,
+    sched_df: Optional[pd.DataFrame],
+) -> None:
+    from .exports import (
+        build_daily_field_sheet_df,
+        export_daily_sheets_html,
+        export_schedule_csv,
+    )
+    from .config import parse_optional_date
+
+    st.subheader("Daily Field Sheets")
+    st.caption(
+        "Chronological field-by-field daily sheets for umpires, field crews, and park coordinators, "
+        "with turnaround gaps and print-ready page breaks per field."
+    )
+
+    if sched_df is None or sched_df.empty:
+        st.info("Generate a schedule first to view and print Daily Field Sheets.")
+        return
+
+    active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
+    if active.empty:
+        st.info("No scheduled games or practices found.")
+        return
+
+    active["_date"] = active["Date"].map(parse_optional_date)
+    avail_dates = sorted([d for d in active["_date"].dropna().unique().tolist()])
+    if not avail_dates:
+        st.info("No valid scheduled dates found.")
+        return
+
+    today_d = date.today()
+    upcoming = [d for d in avail_dates if d >= today_d]
+    default_date = upcoming[0] if upcoming else avail_dates[0]
+
+    f1, f2, f3 = st.columns([1.2, 1.5, 1.0])
+    date_mode = f1.radio(
+        "Date Selection",
+        ["Single Date", "Date Range"],
+        horizontal=True,
+        key="daily_sheet_date_mode",
+    )
+    all_fields = sorted(active["Field"].dropna().unique().tolist())
+    sel_fields = f2.multiselect(
+        "Field(s)",
+        all_fields,
+        default=all_fields,
+        key="daily_sheet_fields",
+    )
+    type_choice = f3.selectbox(
+        "Event Type",
+        ["All", "Games Only", "Practices Only"],
+        index=0,
+        key="daily_sheet_event_type",
+    )
+
+    if date_mode == "Single Date":
+        picked = st.date_input(
+            "Select Date",
+            value=default_date,
+            min_value=avail_dates[0],
+            max_value=avail_dates[-1],
+            key="daily_sheet_single_date",
+        )
+        sel_dates = [picked]
+        date_slug = picked.isoformat()
+    else:
+        d1, d2 = st.columns(2)
+        start_d = d1.date_input(
+            "From Date",
+            value=default_date,
+            min_value=avail_dates[0],
+            max_value=avail_dates[-1],
+            key="daily_sheet_start_date",
+        )
+        end_default = min(avail_dates[-1], start_d + timedelta(days=6))
+        end_d = d2.date_input(
+            "To Date",
+            value=end_default,
+            min_value=avail_dates[0],
+            max_value=avail_dates[-1],
+            key="daily_sheet_end_date",
+        )
+        sel_dates = [d for d in avail_dates if start_d <= d <= end_d]
+        date_slug = f"{start_d.isoformat()}_to_{end_d.isoformat()}"
+
+    ev_types = (
+        ["Game"]
+        if type_choice == "Games Only"
+        else (["Practice"] if type_choice == "Practices Only" else ["Game", "Practice"])
+    )
+
+    sheet_df = build_daily_field_sheet_df(
+        sched_df,
+        cfg,
+        dates=sel_dates,
+        fields=sel_fields,
+        event_types=ev_types,
+    )
+
+    if sheet_df.empty:
+        st.info("No events match the selected date(s), field(s), and event type.")
+        return
+
+    tight_count = int(sheet_df["Tight Turnaround"].sum())
+    active_field_count = int(sheet_df["Field"].nunique())
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Scheduled Events", len(sheet_df))
+    m2.metric("Active Fields", active_field_count)
+    m3.metric("Tight Turnarounds (< 15 min)", tight_count)
+
+    if tight_count > 0:
+        st.warning(
+            f"{tight_count} turnaround(s) have less than 15 minutes between consecutive events on the same field."
+        )
+
+    for (dt_str, fld), grp in sheet_df.groupby(["Date", "Field"], sort=True):
+        day_lbl = str(grp["Day"].iloc[0])
+        st.markdown(f"#### {fld} Field — {day_lbl}, {dt_str} ({len(grp)} event(s))")
+        show_cols = [
+            "Start",
+            "End",
+            "Duration (min)",
+            "Gap to Next (min)",
+            "Event Type",
+            "Division",
+            "Home / Away (or Teams)",
+            "Notes / Umpire",
+        ]
+        disp = grp[show_cols].copy()
+        disp["Gap to Next (min)"] = grp.apply(
+            lambda r: (
+                "—"
+                if pd.isna(r["Gap to Next (min)"])
+                else (
+                    f"⚠️ {int(r['Gap to Next (min)'])} min"
+                    if bool(r["Tight Turnaround"])
+                    else f"{int(r['Gap to Next (min)'])} min"
+                )
+            ),
+            axis=1,
+        )
+        st.dataframe(disp, width="stretch", hide_index=True)
+
+    st.divider()
+    csv_export_df = sheet_df.drop(columns=["Tight Turnaround"], errors="ignore")
+    html_bytes = export_daily_sheets_html(sheet_df, cfg)
+    d_col1, d_col2 = st.columns(2)
+    d_col1.download_button(
+        "Download Daily Sheet (.csv)",
+        data=export_schedule_csv(csv_export_df),
+        file_name=f"BLL_Daily_Field_Sheet_{date_slug}.csv",
+        mime="text/csv",
+        width="stretch",
+        key="daily_sheet_dl_csv",
+    )
+    d_col2.download_button(
+        "Download Printable Sheet (.html)",
+        data=html_bytes,
+        file_name=f"BLL_Daily_Field_Sheet_{date_slug}.html",
+        mime="text/html",
+        type="primary",
+        width="stretch",
+        key="daily_sheet_dl_html",
+    )

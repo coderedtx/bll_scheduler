@@ -16,6 +16,7 @@ import streamlit as st
 
 from bll_scheduler import (
     BlackoutRule,
+    CoachAssignment,
     DivisionConfig,
     FlexConfig,
     SeasonConfig,
@@ -37,6 +38,7 @@ from bll_scheduler.config import format_weekdays_list, parse_weekdays_list
 from bll_scheduler import (
     audit,
     auth,
+    build_csv_filename,
     build_ics_filename,
     export_ics_bytes,
     guidelines,
@@ -416,6 +418,63 @@ def _render_season_inputs_tab() -> None:
         f_ha = fc2.checkbox("5. Home/Away Alternation Flex", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled)
         f_last = fc2.checkbox("Soft Rule: Last Event Must Be a Game", value=cfg.flex.soft_last_event_is_game)
 
+    st.markdown("#### Multi-Team Coaches (Soft Constraint)")
+    st.caption(
+        "Link any coach who manages 2+ teams (even across different divisions). "
+        "The solver minimizes overlapping times as a strictly soft, relaxable preference — it will never make a season infeasible."
+    )
+    all_roster_teams = sorted({t for d in cfg.divisions for t in d.teams})
+    existing_coaches = list(cfg.coach_assignments or [])
+    if existing_coaches:
+        for idx, ca in enumerate(existing_coaches):
+            c_col1, c_col2, c_col3 = st.columns([2, 4, 1])
+            c_col1.markdown(f"**{ca.coach_name}**")
+            c_col2.markdown(", ".join(ca.teams) if ca.teams else "_No teams_")
+            if c_col3.button("Remove", key=f"rm_coach_{idx}", width="stretch"):
+                updated_coaches = [c for i, c in enumerate(existing_coaches) if i != idx]
+                new_cfg = SeasonConfig.from_dict({
+                    **cfg.to_dict(),
+                    "coach_assignments": [c.to_dict() for c in updated_coaches],
+                })
+                cfg_diff = audit.diff_configs(cfg, new_cfg)
+                st.session_state["season_config"] = new_cfg
+                _log_audit("config_updated", f"Removed multi-team coach '{ca.coach_name}'.", cfg_diff)
+                st.rerun()
+    else:
+        st.caption("No multi-team coaches configured yet.")
+
+    with st.expander("Add / Update Multi-Team Coach", expanded=False):
+        nc1, nc2 = st.columns([1.5, 2.5])
+        new_coach_name = nc1.text_input("Coach Name", placeholder="e.g. Coach Smith", key="new_coach_name_input")
+        new_coach_teams = nc2.multiselect(
+            "Assigned Teams (pick 2+)",
+            all_roster_teams,
+            default=[],
+            key="new_coach_teams_input",
+        )
+        if st.button("Save Coach Assignment", key="save_coach_btn"):
+            cname = new_coach_name.strip()
+            if not cname:
+                st.warning("Enter a coach name.")
+            elif len(new_coach_teams) < 2:
+                st.warning("Select at least 2 teams for a multi-team coach.")
+            else:
+                updated_coaches = [c for c in existing_coaches if c.coach_name.lower() != cname.lower()]
+                updated_coaches.append(CoachAssignment(coach_name=cname, teams=list(new_coach_teams)))
+                new_cfg = SeasonConfig.from_dict({
+                    **cfg.to_dict(),
+                    "coach_assignments": [c.to_dict() for c in updated_coaches],
+                })
+                cfg_diff = audit.diff_configs(cfg, new_cfg)
+                st.session_state["season_config"] = new_cfg
+                _log_audit(
+                    "config_updated",
+                    f"Saved multi-team coach '{cname}' ({', '.join(new_coach_teams)}).",
+                    cfg_diff,
+                )
+                st.success(f"Saved multi-team coach {cname}: {', '.join(new_coach_teams)}")
+                st.rerun()
+
     def _build_edited_config() -> SeasonConfig:
         teams_map: Dict[str, List[str]] = {}
         for _, r in edited_teams_df.iterrows():
@@ -493,6 +552,7 @@ def _render_season_inputs_tab() -> None:
                 allow_ha_alternation_flex=f_ha,
                 soft_last_event_is_game=f_last,
             ),
+            coach_assignments=list(cfg.coach_assignments or []),
         )
 
     b1, b2 = st.columns([1, 1])
@@ -620,7 +680,19 @@ def _render_schedule_explorer_tab() -> None:
     cal_title = f"{cfg.league_name} {cfg.season_label}" + (f" — {sel_team}" if sel_team != "All Teams" else "")
     ics_bytes = export_ics_bytes(display_df, calendar_name=cal_title, tz_name="America/Chicago", config=cfg)
 
-    e1, e2, e3 = st.columns(3)
+    csv_fname = build_csv_filename({
+        "season_label": cfg.season_label,
+        "sel_divs": sel_divs,
+        "all_divs": all_divs,
+        "sel_team": sel_team,
+        "sel_types": sel_types,
+        "sel_weeks": sel_weeks,
+        "all_weeks": all_weeks,
+        "sel_fields": sel_fields,
+        "all_fields": all_fields,
+    })
+
+    e1, e2, e3, e4 = st.columns(4)
     e1.download_button(
         "Export Filtered View to Calendar (.ics)",
         data=ics_bytes,
@@ -630,13 +702,21 @@ def _render_schedule_explorer_tab() -> None:
         width="stretch",
     )
     e2.download_button(
-        "Download Schedule CSV",
+        "Download Filtered CSV (.csv)",
+        data=export_schedule_csv(display_df),
+        file_name=csv_fname,
+        mime="text/csv",
+        type="primary",
+        width="stretch",
+    )
+    e3.download_button(
+        "Download Full Season CSV",
         data=export_schedule_csv(sched_df),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.csv",
         mime="text/csv",
         width="stretch",
     )
-    e3.download_button(
+    e4.download_button(
         "Download Multi-Sheet Excel (.xlsx)",
         data=export_schedule_excel(sched_df, cfg),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.xlsx",
@@ -1151,6 +1231,7 @@ def main() -> None:
         "Dashboard",
         "Season Inputs",
         "Schedule Explorer",
+        "Daily Field Sheets",
         "Rainout Rescheduler",
         "Guidelines",
         "What-If & Q&A",
@@ -1166,15 +1247,17 @@ def main() -> None:
     with tabs[2]:
         _render_schedule_explorer_tab()
     with tabs[3]:
-        _render_rainout_tab()
+        ui_tabs.render_daily_field_sheets_tab(cfg, st.session_state.get("schedule_df"))
     with tabs[4]:
-        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
+        _render_rainout_tab()
     with tabs[5]:
-        ui_tabs.render_whatif_tab(cfg, st.session_state.get("schedule_df"))
+        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
     with tabs[6]:
+        ui_tabs.render_whatif_tab(cfg, st.session_state.get("schedule_df"))
+    with tabs[7]:
         ui_tabs.render_audit_tab(_active_season_id(), _current_user())
     if is_admin:
-        with tabs[7]:
+        with tabs[8]:
             _render_admin_tab()
 
 

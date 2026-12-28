@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import pandas as pd
 from ortools.sat.python import cp_model
 
+from .validator import find_coach_conflicts
 from .config import (
     DivisionConfig,
     SeasonConfig,
@@ -1136,6 +1137,75 @@ def generate_schedule(
                     m.Add(ed >= sum(lv) - sum(ev))
                     el_penalties.append(ed)
 
+        # Soft, relaxable multi-team coach conflict minimization (never hard/infeasible)
+        coach_conflict_vars = []
+        valid_coaches = getattr(config, "coach_assignments", None) or []
+        if valid_coaches:
+            team_to_div = {t: code for code in div_codes for t in div_map[code].teams}
+            # Build per-team per-date event entries: (var, start_min, end_min, event_uid)
+            team_day_events: Dict[Tuple[str, date], List[Tuple[Any, int, int, Tuple[Any, ...]]]] = defaultdict(list)
+            coach_teams_needed = {
+                t for ca in valid_coaches for t in ca.teams if t in team_to_div
+            }
+            for t in coach_teams_needed:
+                code = team_to_div[t]
+                teams_list = div_map[code].teams
+                pairs = pairs_by_div[code]
+                slots = game_slots[code]
+                for pidx, (i, j) in enumerate(pairs):
+                    if teams_list[i] == t or teams_list[j] == t:
+                        for sidx, s in enumerate(slots):
+                            v = c["game_vars"].get((code, pidx, sidx))
+                            if v is not None:
+                                st_m = int(s["start"]) if "start" in s else time_to_minutes(s["time"])
+                                team_day_events[(t, s["date"])].append(
+                                    (v, st_m, st_m + int(s["duration"]), ("G", code, pidx, sidx))
+                                )
+                pslots = prac_slots[code]
+                for psidx, ps in enumerate(pslots):
+                    v = c["team_prac_vars"].get((code, t, psidx))
+                    if v is not None:
+                        st_m = int(ps["start"]) if "start" in ps else time_to_minutes(ps["time"])
+                        team_day_events[(t, ps["date"])].append(
+                            (v, st_m, st_m + int(ps["duration"]), ("P", code, psidx))
+                        )
+
+            for cidx, ca in enumerate(valid_coaches):
+                cteams = [t for t in ca.teams if t in team_to_div]
+                if len(cteams) < 2:
+                    continue
+                for ti_idx in range(len(cteams)):
+                    for tj_idx in range(ti_idx + 1, len(cteams)):
+                        t1, t2 = cteams[ti_idx], cteams[tj_idx]
+                        if t1 == t2:
+                            continue
+                        same_div = team_to_div[t1] == team_to_div[t2]
+                        dates_1 = {dt for (tm, dt) in team_day_events.keys() if tm == t1}
+                        dates_2 = {dt for (tm, dt) in team_day_events.keys() if tm == t2}
+                        for dt in sorted(dates_1 & dates_2):
+                            ev1 = team_day_events[(t1, dt)]
+                            ev2 = team_day_events[(t2, dt)]
+                            # Group ev1 by (start_min, end_min, same_uid_if_same_div)
+                            groups1: Dict[Tuple[Any, ...], List[Any]] = defaultdict(list)
+                            for v1, s1, e1, uid1 in ev1:
+                                key1 = (s1, e1, uid1) if same_div else (s1, e1)
+                                groups1[key1].append(v1)
+                            pair_constraints = []
+                            for key1, vars1 in groups1.items():
+                                s1, e1 = key1[0], key1[1]
+                                excl_uid = key1[2] if same_div else None
+                                ov_vars2 = [
+                                    v2 for v2, s2, e2, uid2 in ev2
+                                    if s1 < e2 and s2 < e1 and (excl_uid is None or uid2 != excl_uid)
+                                ]
+                                if ov_vars2:
+                                    pair_constraints.append((vars1, ov_vars2))
+                            if pair_constraints:
+                                ov = m.NewBoolVar(f"coach_ov_{cidx}_{ti_idx}_{tj_idx}_{dt.isoformat()}")
+                                for vars1, ov_vars2 in pair_constraints:
+                                    m.Add(sum(vars1) + sum(ov_vars2) <= 1 + ov)
+                                coach_conflict_vars.append(ov)
+
         obj = (
             100 * sum(c["pair_used_vars"].values())
             - 50 * sum(c["third_meeting_excess"])
@@ -1146,6 +1216,7 @@ def generate_schedule(
             - 30 * sum(v for lst in c["overflow_game_occ_by_div"].values() for v in lst)
             - 10 * sum(v for lst in c["overflow_prac_occ_by_div"].values() for v in lst)
             - (400 * sum(c["last_event_practice_vars"].values()) if (config.flex.soft_last_event_is_game and c["last_event_practice_vars"]) else 0)
+            - (250 * sum(coach_conflict_vars) if coach_conflict_vars else 0)
         )
         m.Maximize(obj)
         slv = _make_solver(polish_time_limit_sec)
@@ -1235,6 +1306,16 @@ def generate_schedule(
         else 0
     )
 
+    sched_df.attrs["active_practice_durations"] = dict(active_prac_durations)
+    coach_conflicts_found = find_coach_conflicts(sched_df, config)
+    coach_conflict_details = [
+        {
+            **cc,
+            "date": cc["date"].isoformat() if hasattr(cc["date"], "isoformat") else str(cc["date"]),
+        }
+        for cc in coach_conflicts_found
+    ]
+
     attrs: Dict[str, Any] = {
         "solved_equal_game_counts": solved_games,
         "solved_equal_preseason_practices": s3_pre,
@@ -1244,6 +1325,8 @@ def generate_schedule(
         "ha_alternation_relaxed": ha_relaxed,
         "ha_alternation_violations": sum(int(s4_solver.Value(v)) for v in s4_ctx["ha_alt_violation_vars"]),
         "last_event_practice_teams": last_prac_teams,
+        "coach_conflicts_remaining": len(coach_conflict_details),
+        "coach_conflict_details": coach_conflict_details,
         "flex_rules_activated": sorted({entry["lever"] for entry in flex_log}),
         "flex_log": flex_log,
         "overflow_games_used": overflow_games_used,
