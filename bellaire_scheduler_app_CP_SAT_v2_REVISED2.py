@@ -448,7 +448,7 @@ def parse_blackouts_from_overview(df):
                         date_col = c
                     if "description" in val or "reason" in val:
                         desc_col = c
-                    if "applies" in val:
+                    if "applies" in val or "league" in val:
                         applies_col = c
                 if header_idx is not None:
                     break
@@ -459,7 +459,7 @@ def parse_blackouts_from_overview(df):
             for c, val in enumerate(row_vals):
                 if "description" in val or "reason" in val:
                     desc_col = c
-                if "applies" in val:
+                if "applies" in val or "league" in val:
                     applies_col = c
             break
     if header_idx is None or date_col is None:
@@ -478,6 +478,7 @@ def parse_blackouts_from_overview(df):
         if s.lower() in {
             "description / reason", "description", "reason",
             "applies to (all leagues / specific)", "applies to",
+            "leagues?", "league", "leagues",
             "all leagues",
         }:
             continue
@@ -814,20 +815,29 @@ def classify_blackout_kind(description):
     return "full"
 
 
-def date_blocks_event(d, typ, master_info, blackouts):
-    """True if this date forbids this event type."""
+def date_blocks_event(d, typ, master_info, blackouts, league=None):
+    """True if this date forbids this event type (optionally scoped to a league)."""
     kinds = (master_info or {}).get("_blackout_kinds") or {}
-    key = d
-    kind = kinds.get(key) or kinds.get(str(d)) or kinds.get(d.isoformat() if hasattr(d, "isoformat") else d)
-    if kind is None:
-        # fallback: any date in blackouts list is a full blackout
-        if d in set(blackouts or []):
-            return True
-        return False
+    d_iso = d.isoformat() if hasattr(d, "isoformat") else str(d)
+    kind = kinds.get(d) or kinds.get(str(d)) or kinds.get(d_iso)
     if kind == "full":
         return True
-    if kind == "games_blocked":
-        return str(typ).lower().startswith("game")
+    if kind == "games_blocked" and str(typ).lower().startswith("game"):
+        return True
+    if kind is None and d in set(blackouts or []):
+        return True
+    if league:
+        lg = normalize_league_code(league) or str(league).strip().upper()
+        lg_kinds = ((master_info or {}).get("_league_blackout_kinds") or {}).get(lg) or {}
+        lkind = lg_kinds.get(d) or lg_kinds.get(str(d)) or lg_kinds.get(d_iso)
+        if lkind == "full":
+            return True
+        if lkind == "games_blocked" and str(typ).lower().startswith("game"):
+            return True
+        if lkind is None:
+            lg_dates = ((master_info or {}).get("_league_blackouts") or {}).get(lg) or []
+            if d in set(lg_dates) or d_iso in {str(x) for x in lg_dates}:
+                return True
     return False
 
 
@@ -933,27 +943,37 @@ def validate_and_normalize_dates(season_info, league_season_info, blackouts_raw_
     # Blackouts — support raw dates OR dict rows {date_raw, applies_to, description}
     blackout_dates = []          # global (All Leagues) — all restricted dates
     league_blackouts = {}        # league_code -> set of dates
-    blackout_kinds = {}          # date -> "full" | "games_blocked"
+    blackout_kinds = {}          # global date -> "full" | "games_blocked"
+    league_blackout_kinds = {}   # league_code -> {date: "full" | "games_blocked"}
+
+    def _merge_kind(mapping, d, kind):
+        prev = mapping.get(d)
+        if prev == "full" or kind == "full":
+            mapping[d] = "full"
+        else:
+            mapping[d] = kind
 
     def add_blackout(d, applies_to="All Leagues", description=""):
         kind = classify_blackout_kind(description)
-        # Keep the stricter kind if the same date is listed twice
-        prev = blackout_kinds.get(d)
-        if prev == "full" or kind == "full":
-            blackout_kinds[d] = "full"
-        else:
-            blackout_kinds[d] = kind
         applies = (applies_to or "All Leagues").strip()
         low = applies.lower()
         if low in ("", "all", "all leagues", "all league", "everyone"):
+            _merge_kind(blackout_kinds, d, kind)
             blackout_dates.append(d)
             return
+        matched_any = False
         for part in re.split(r"[,/;]+", applies):
+            part = part.strip()
+            if not part:
+                continue
             code = normalize_league_code(part)
             if code:
+                matched_any = True
                 league_blackouts.setdefault(code, set()).add(d)
-            else:
-                blackout_dates.append(d)
+                _merge_kind(league_blackout_kinds.setdefault(code, {}), d, kind)
+        if not matched_any:
+            _merge_kind(blackout_kinds, d, kind)
+            blackout_dates.append(d)
 
     for i, item in enumerate(blackouts_raw_rows or []):
         if isinstance(item, dict):
@@ -1024,6 +1044,7 @@ def validate_and_normalize_dates(season_info, league_season_info, blackouts_raw_
 
     # Stash league-specific blackouts on master info for the generator
     season_info_n["_league_blackouts"] = {k: sorted(v) for k, v in league_blackouts.items()}
+    season_info_n["_league_blackout_kinds"] = {k: dict(v) for k, v in league_blackout_kinds.items()}
     season_info_n["_blackout_kinds"] = {d: k for d, k in blackout_kinds.items()}
     season_info_n["_game_only_blackouts"] = sorted(d for d, k in blackout_kinds.items() if k == "games_blocked")
     season_info_n["_full_blackouts"] = sorted(d for d, k in blackout_kinds.items() if k == "full")
@@ -1122,7 +1143,7 @@ def load_configuration(uploaded_file):
                 cl = str(col).lower()
                 if "date" in cl and date_col is None:
                     date_col = col
-                if "applies" in cl:
+                if "applies" in cl or "league" in cl:
                     applies_col = col
             if date_col is None and len(blackouts_df.columns) > 0:
                 date_col = blackouts_df.columns[0]
@@ -1412,15 +1433,30 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 pass
         league_blackouts[code] = out
 
+    league_blackout_kinds = {}
+    for code, kmap in ((master_info or {}).get("_league_blackout_kinds") or {}).items():
+        parsed_map = {}
+        for raw_d, kind in (kmap or {}).items():
+            try:
+                dd = raw_d if hasattr(raw_d, "year") else pd.to_datetime(raw_d).date()
+                parsed_map[dd] = kind
+            except Exception:
+                pass
+        league_blackout_kinds[code] = parsed_map
+
     def day_allowed(league, d, typ):
         kind = blackout_kind(d)
         if kind == "full" or (kind is None and d in blackout_set):
             return False
         if kind == "games_blocked" and typ == "Game":
             return False
-        if d in league_blackouts.get(league, set()):
-            if kind != "games_blocked" or typ == "Game":
-                return False
+        lkind = (league_blackout_kinds.get(league) or {}).get(d)
+        if lkind == "full":
+            return False
+        if lkind == "games_blocked" and typ == "Game":
+            return False
+        if lkind is None and d in league_blackouts.get(league, set()):
+            return False
         mapping = allowed_days.get(league)
         if not mapping:
             return True
@@ -1441,7 +1477,7 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
 
     def solve_or_explain(model, label, seconds=300.0, require_optimal=False):
         solver = cp_model.CpSolver()
-        solver.parameters.num_search_workers = 1
+        solver.parameters.num_search_workers = min(8, os.cpu_count() or 1)
         solver.parameters.random_seed = 0
         solver.parameters.max_time_in_seconds = float(seconds)
         status = solver.Solve(model)
@@ -1568,7 +1604,7 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         pslots.sort(key=lambda s: (s["date"], s["start"], s["field"]))
         practice_slot_defs[league] = pslots
 
-    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True, include_orientation=True, include_fairness=True):
+    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True, include_orientation=True, include_fairness=True, include_last_event_game=False):
         model = cp_model.CpModel()
         ctx = {
             "game_vars": {},
@@ -1593,8 +1629,9 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             "physical_intervals": defaultdict(list),
             "al_weston_early": defaultdict(list),
             "game_fairness": [],
-            "practice_vars": {},
-            "practice_pairs": {},
+            "practice_team_vars": {},
+            "practice_slot_occ": {},
+            "last_event_practice_vars": {},
             "team_date_practice_vars": defaultdict(list),
             "team_pre_vars": defaultdict(list),
             "team_in_vars": defaultdict(list),
@@ -1665,6 +1702,10 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 excess3 = model.NewIntVar(0, max(0, target_cap), f"thirdplus_{league}_{pidx}")
                 model.Add(excess3 >= count - 2)
                 ctx["third_meeting_excess"].append(excess3)
+
+            if pairs:
+                # Exact bound: each unique pair used requires >= 1 game, and total league games == N * g_equal / 2.
+                model.Add(2 * sum(ctx["pair_used_vars"][(league, p)] for p in range(len(pairs))) <= len(teams) * g_equal)
 
             # One optional physical interval per legal league-slot (instead of per
             # matchup/orientation), matching Stage 1 while remaining 100% exact.
@@ -1924,44 +1965,63 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 teams = leagues[league]
                 slots = practice_slot_defs[league]
                 win = league_windows[league]
-                pairs = list(itertools.combinations(range(len(teams)), 2))
-                ctx["practice_pairs"][league] = pairs
 
                 pre_dates = sorted({s["date"] for s in slots if s["is_pre"]})
                 in_dates = sorted({s["date"] for s in slots if s["is_in"]})
-                pre_equal = model.NewIntVar(0, len(pre_dates), f"equal_pre_practice_{league}")
+                pre_slots_n = sum(1 for s in slots if s["is_pre"])
+                in_slots_n = sum(1 for s in slots if s["is_in"])
+                pre_ub = min(len(pre_dates), (2 * pre_slots_n) // max(1, len(teams)))
+                if len(teams) % 2 == 1:
+                    # 2-team preseason practices require len(teams) * pre_equal to be even.
+                    pre_ub = (pre_ub // 2) * 2
+                pre_equal = model.NewIntVar(0, pre_ub, f"equal_pre_practice_{league}")
+                if len(teams) % 2 == 1 and pre_ub > 0:
+                    half_pre = model.NewIntVar(0, pre_ub // 2, f"half_pre_practice_{league}")
+                    model.Add(pre_equal == 2 * half_pre)
+
                 target_in = win.get("target_practices")
                 in_cap = int(target_in) if target_in is not None and target_in >= 0 else len(in_dates)
-                in_equal = model.NewIntVar(0, min(in_cap, len(in_dates)), f"equal_in_practice_{league}")
+                has_wheel = (
+                    league == "TX"
+                    and parse_truthy_flag((master_info or {}).get("_11th_wheel"))
+                    and "AL" in leagues
+                )
+                in_ub = min(in_cap, len(in_dates))
+                if not has_wheel:
+                    in_ub = min(in_ub, (2 * in_slots_n) // max(1, len(teams)))
+                    if len(teams) % 2 == 1:
+                        in_ub = (in_ub // 2) * 2
+                in_equal = model.NewIntVar(0, in_ub, f"equal_in_practice_{league}")
+                if not has_wheel and len(teams) % 2 == 1 and in_ub > 0:
+                    half_in = model.NewIntVar(0, in_ub // 2, f"half_in_practice_{league}")
+                    model.Add(in_equal == 2 * half_in)
                 ctx["equal_pre_count"][league] = pre_equal
                 ctx["equal_in_count"][league] = in_equal
 
-                slot_practice_vars = [[] for _ in range(len(slots))]
-                for pidx, (i, j) in enumerate(pairs):
-                    ti, tj = teams[i], teams[j]
-                    for sidx, slot in enumerate(slots):
-                        d = slot["date"]
-                        v = model.NewBoolVar(f"p_{league}_{pidx}_{sidx}")
-                        ctx["practice_vars"][(league, pidx, sidx)] = v
-                        for t in (ti, tj):
-                            ctx["team_date_practice_vars"][(league, t, d)].append(v)
-                            if slot["is_pre"]:
-                                ctx["team_pre_vars"][(league, t)].append(v)
-                            if slot["is_in"]:
-                                ctx["team_in_vars"][(league, t)].append(v)
-                            ctx["practice_field_vars"][(league, t, slot["field"])].append(v)
-                            if slot["time"] in early_times:
-                                ctx["practice_early_vars"][(league, t)].append(v)
-                            if slot["time"] in late_times:
-                                ctx["practice_late_vars"][(league, t)].append(v)
-                        slot_practice_vars[sidx].append(v)
-
+                # Symmetry-free team-slot practice encoding:
+                # No rule depends on which two teams share a practice slot, only that
+                # each occupied slot holds exactly 2 distinct teams (O(N*S) vs O(N^2*S)).
                 for sidx, slot in enumerate(slots):
-                    s_vars = slot_practice_vars[sidx]
-                    if not s_vars:
-                        continue
+                    d = slot["date"]
                     p_occ = model.NewBoolVar(f"p_occ_{league}_{sidx}")
-                    model.Add(sum(s_vars) == p_occ)
+                    ctx["practice_slot_occ"][(league, sidx)] = p_occ
+                    slot_t_vars = []
+                    for t in teams:
+                        pt = model.NewBoolVar(f"pt_{league}_{safe_name(t)}_{sidx}")
+                        ctx["practice_team_vars"][(league, t, sidx)] = pt
+                        model.Add(pt <= p_occ)
+                        slot_t_vars.append(pt)
+                        ctx["team_date_practice_vars"][(league, t, d)].append(pt)
+                        if slot["is_pre"]:
+                            ctx["team_pre_vars"][(league, t)].append(pt)
+                        if slot["is_in"]:
+                            ctx["team_in_vars"][(league, t)].append(pt)
+                        ctx["practice_field_vars"][(league, t, slot["field"])].append(pt)
+                        if slot["time"] in early_times:
+                            ctx["practice_early_vars"][(league, t)].append(pt)
+                        if slot["time"] in late_times:
+                            ctx["practice_late_vars"][(league, t)].append(pt)
+                    model.Add(sum(slot_t_vars) == 2 * p_occ)
                     iv = model.NewOptionalIntervalVar(
                         slot["start"], 90, slot["start"] + 90, p_occ,
                         f"piv_{league}_{sidx}"
@@ -2012,47 +2072,111 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                             <= 1
                         )
 
-                # In-season practice streak state: idle days preserve the current
-                # practice streak; a game resets it; a practice increments it.
+                # In-season practice streak state (max 3 consecutive in-season practices):
+                # Tracked strictly over active dates where a game or practice can occur
+                # for this team (skipping guaranteed-idle non-play days is 100% exact).
+                in_end = max(win["last_practice"], win["last_game"])
                 for t in teams:
+                    active_in_dates = [
+                        d for d in date_range(win["games_start"], in_end)
+                        if ctx["team_date_game_vars"][(league, t, d)] or ctx["team_date_practice_vars"][(league, t, d)]
+                    ]
+                    gocc_by_idx = [None] * len(active_in_dates)
+                    pocc_by_idx = [None] * len(active_in_dates)
                     prev = None
-                    for d in date_range(win["games_start"], win["last_practice"]):
-                        gocc = model.NewBoolVar(f"gocc_{league}_{safe_name(t)}_{d.isoformat()}")
-                        pocc = model.NewBoolVar(f"pocc_{league}_{safe_name(t)}_{d.isoformat()}")
-                        model.Add(gocc == sum(ctx["team_date_game_vars"][(league, t, d)]))
-                        model.Add(pocc == sum(ctx["team_date_practice_vars"][(league, t, d)]))
-                        idle = model.NewBoolVar(f"idle_{league}_{safe_name(t)}_{d.isoformat()}")
-                        model.Add(gocc + pocc + idle == 1)
-                        streak = model.NewIntVar(0, 3, f"pstreak_{league}_{safe_name(t)}_{d.isoformat()}")
-                        model.Add(streak == 0).OnlyEnforceIf(gocc)
-                        if prev is None:
-                            model.Add(streak == 1).OnlyEnforceIf(pocc)
-                            model.Add(streak == 0).OnlyEnforceIf(idle)
-                        else:
-                            model.Add(streak == prev + 1).OnlyEnforceIf(pocc)
-                            model.Add(streak == prev).OnlyEnforceIf(idle)
-                        prev = streak
+                    for idx, d in enumerate(active_in_dates):
+                        g_vs = ctx["team_date_game_vars"][(league, t, d)]
+                        p_vs = ctx["team_date_practice_vars"][(league, t, d)]
+                        gocc = None
+                        pocc = None
+                        if g_vs:
+                            gocc = model.NewBoolVar(f"gocc_{league}_{safe_name(t)}_{d.isoformat()}")
+                            model.Add(gocc == sum(g_vs))
+                            gocc_by_idx[idx] = gocc
+                        if p_vs:
+                            pocc = model.NewBoolVar(f"pocc_{league}_{safe_name(t)}_{d.isoformat()}")
+                            model.Add(pocc == sum(p_vs))
+                            pocc_by_idx[idx] = pocc
+
+                        if d <= win["last_practice"]:
+                            if gocc is not None and pocc is not None:
+                                idle = model.NewBoolVar(f"idle_{league}_{safe_name(t)}_{d.isoformat()}")
+                                model.Add(gocc + pocc + idle == 1)
+                                streak = model.NewIntVar(0, 3, f"pstreak_{league}_{safe_name(t)}_{d.isoformat()}")
+                                model.Add(streak == 0).OnlyEnforceIf(gocc)
+                                if prev is None:
+                                    model.Add(streak == 1).OnlyEnforceIf(pocc)
+                                    model.Add(streak == 0).OnlyEnforceIf(idle)
+                                else:
+                                    model.Add(streak == prev + 1).OnlyEnforceIf(pocc)
+                                    model.Add(streak == prev).OnlyEnforceIf(idle)
+                                prev = streak
+                            elif pocc is not None:
+                                streak = model.NewIntVar(0, 3, f"pstreak_{league}_{safe_name(t)}_{d.isoformat()}")
+                                if prev is None:
+                                    model.Add(streak == pocc)
+                                else:
+                                    model.Add(streak == prev + 1).OnlyEnforceIf(pocc)
+                                    model.Add(streak == prev).OnlyEnforceIf(pocc.Not())
+                                prev = streak
+                            elif gocc is not None and prev is not None:
+                                streak = model.NewIntVar(0, 3, f"pstreak_{league}_{safe_name(t)}_{d.isoformat()}")
+                                model.Add(streak == 0).OnlyEnforceIf(gocc)
+                                model.Add(streak == prev).OnlyEnforceIf(gocc.Not())
+                                prev = streak
+
+                    # Soft/flex "last event must be a game" indicator:
+                    # ends_on_prac == 1 if team t has any in-season practice with no game
+                    # on any strictly later date. Never a hard constraint.
+                    if include_last_event_game:
+                        n_act = len(active_in_dates)
+                        has_game_after = [None] * n_act
+                        for k in range(n_act - 2, -1, -1):
+                            ng = gocc_by_idx[k + 1]
+                            nh = has_game_after[k + 1]
+                            if ng is None:
+                                has_game_after[k] = nh
+                            elif nh is None:
+                                has_game_after[k] = ng
+                            else:
+                                hga = model.NewBoolVar(f"hga_{league}_{safe_name(t)}_{k}")
+                                model.Add(hga >= ng)
+                                model.Add(hga >= nh)
+                                model.Add(hga <= ng + nh)
+                                has_game_after[k] = hga
+                        ends_on_prac = model.NewBoolVar(f"ends_on_prac_{league}_{safe_name(t)}")
+                        ctx["last_event_practice_vars"][(league, t)] = ends_on_prac
+                        for k in range(n_act):
+                            pk = pocc_by_idx[k]
+                            if pk is None:
+                                continue
+                            hga = has_game_after[k]
+                            if hga is None:
+                                model.Add(ends_on_prac >= pk)
+                            else:
+                                model.Add(ends_on_prac >= pk - hga)
 
                 # Practice fairness after count maximization.
-                maxp = max(1, len(pre_dates) + min(in_cap, len(in_dates)))
-                fields = list(practice_fields.get(league, []))
-                if league == "TX" and ctx["wheel_vars"]:
-                    fields = fields + ["Weston"]
-                for t in teams:
-                    e = sum(ctx["practice_early_vars"][(league, t)])
-                    l = sum(ctx["practice_late_vars"][(league, t)])
-                    ed = model.NewIntVar(0, maxp, f"pel_diff_{league}_{safe_name(t)}")
-                    model.Add(ed >= e - l)
-                    model.Add(ed >= l - e)
-                    ctx["practice_fairness"].append(100 * ed)
-                    if len(fields) >= 2:
-                        for f1, f2 in itertools.combinations(fields, 2):
-                            c1 = sum(ctx["practice_field_vars"][(league, t, f1)])
-                            c2 = sum(ctx["practice_field_vars"][(league, t, f2)])
-                            fd = model.NewIntVar(0, maxp, f"pfld_diff_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
-                            model.Add(fd >= c1 - c2)
-                            model.Add(fd >= c2 - c1)
-                            ctx["practice_fairness"].append(10 * fd)
+                if include_fairness:
+                    maxp = max(1, len(pre_dates) + min(in_cap, len(in_dates)))
+                    fields = list(practice_fields.get(league, []))
+                    if league == "TX" and ctx["wheel_vars"]:
+                        fields = fields + ["Weston"]
+                    for t in teams:
+                        e = sum(ctx["practice_early_vars"][(league, t)])
+                        l = sum(ctx["practice_late_vars"][(league, t)])
+                        ed = model.NewIntVar(0, maxp, f"pel_diff_{league}_{safe_name(t)}")
+                        model.Add(ed >= e - l)
+                        model.Add(ed >= l - e)
+                        ctx["practice_fairness"].append(100 * ed)
+                        if len(fields) >= 2:
+                            for f1, f2 in itertools.combinations(fields, 2):
+                                c1 = sum(ctx["practice_field_vars"][(league, t, f1)])
+                                c2 = sum(ctx["practice_field_vars"][(league, t, f2)])
+                                fd = model.NewIntVar(0, maxp, f"pfld_diff_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
+                                model.Add(fd >= c1 - c2)
+                                model.Add(fd >= c2 - c1)
+                                ctx["practice_fairness"].append(10 * fd)
             # end league practice loop
         else:
             # Games-only models still enforce one game/team/day, already added.
@@ -2279,61 +2403,143 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         raise RuntimeError("Strict third-meeting sequencing feasibility ended without a usable result.")
 
     # ------------------------------------------------------------------
-    # STAGE 3 — JOINT GAME PLACEMENT + PRACTICES
-    # Game counts and strict/relaxed league decisions are fixed. Games may move
-    # so the model can achieve the maximum equal practice count.
+    # STAGE 3 — JOINT GAME PLACEMENT + PRACTICES (LEAN MODEL)
+    # Game counts and strict/relaxed league decisions are fixed. Orientation
+    # and fairness variables have zero feasibility impact and are omitted here
+    # so equal-practice, premature-third, diversity, and soft last-event-is-game
+    # stages solve cleanly without symmetry or orientation bloat.
     # ------------------------------------------------------------------
-    final_model, ctx = build_model(
+    stage3_model, s3_ctx = build_model(
         fixed_game_counts=solved_game_counts,
         strict_fixed=strict_by_league,
         include_practices=True,
+        include_orientation=False,
+        include_fairness=False,
+        include_last_event_game=True,
     )
     # Seed the joint model with the proven game-only solution. The model remains
     # free to move games to improve practices; the hint only accelerates search.
     try:
-        for key, v in ctx["game_vars"].items():
+        for key, v in s3_ctx["game_vars"].items():
             hv = game_hint_ctx["game_vars"].get(key)
             if hv is not None:
-                final_model.AddHint(v, int(game_hint_solver.Value(hv)))
+                stage3_model.AddHint(v, int(game_hint_solver.Value(hv)))
     except Exception:
         pass
-    practice_total_expr = sum(ctx["equal_pre_count"].values()) + sum(ctx["equal_in_count"].values())
-    final_model.Maximize(practice_total_expr)
+
+    practice_total_expr = sum(s3_ctx["equal_pre_count"].values()) + sum(s3_ctx["equal_in_count"].values())
+    stage3_model.Maximize(practice_total_expr)
     practice_solver, practice_status = solve_or_explain(
-        final_model, "Equal-practice maximization", seconds=300.0, require_optimal=True
+        stage3_model, "Equal-practice maximization", seconds=300.0, require_optimal=True
     )
     if practice_status == cp_model.INFEASIBLE:
         raise RuntimeError(
             "Equal-practice maximization: the maximum game counts cannot be combined with any equal-practice schedule under the hard constraints."
         )
-    max_practice_score = practice_solver.Value(practice_total_expr)
-    final_model.Add(practice_total_expr == max_practice_score)
+    max_practice_score = int(practice_solver.Value(practice_total_expr))
+    stage3_model.Add(practice_total_expr == max_practice_score)
+    s3_best_solver = practice_solver
+
+    def _rehint_stage3(from_solver):
+        try:
+            stage3_model.ClearHints()
+            for v in s3_ctx["game_vars"].values():
+                stage3_model.AddHint(v, int(from_solver.Value(v)))
+            for v in s3_ctx["practice_team_vars"].values():
+                stage3_model.AddHint(v, int(from_solver.Value(v)))
+            for v in s3_ctx["wheel_vars"].values():
+                stage3_model.AddHint(v, int(from_solver.Value(v)))
+        except Exception:
+            pass
+
+    _rehint_stage3(s3_best_solver)
 
     # Minimize the actual number of premature-third violations in any league
     # that was authorized to relax. Strict leagues are already fixed at zero.
-    if ctx["early_repeat_vars"]:
-        premature_third_expr = sum(ctx["early_repeat_vars"])
-        final_model.Minimize(premature_third_expr)
+    repeat_status = cp_model.OPTIMAL
+    if s3_ctx["early_repeat_vars"]:
+        premature_third_expr = sum(s3_ctx["early_repeat_vars"])
+        stage3_model.Minimize(premature_third_expr)
         repeat_solver, repeat_status = solve_or_explain(
-            final_model, "Premature-third minimization", seconds=180.0, require_optimal=True
+            stage3_model, "Premature-third minimization", seconds=180.0, require_optimal=True
         )
         if repeat_status == cp_model.INFEASIBLE:
             raise RuntimeError("Internal inconsistency after fixing maximum equal practices.")
-        min_premature_thirds = repeat_solver.Value(premature_third_expr)
-        final_model.Add(premature_third_expr == min_premature_thirds)
+        min_premature_thirds = int(repeat_solver.Value(premature_third_expr))
+        stage3_model.Add(premature_third_expr == min_premature_thirds)
+        s3_best_solver = repeat_solver
+        _rehint_stage3(s3_best_solver)
     else:
         min_premature_thirds = 0
 
     # Maximize unique opponent pairings after preserving all higher priorities.
-    diversity_expr = sum(ctx["pair_used_vars"].values())
-    final_model.Maximize(diversity_expr)
+    diversity_expr = sum(s3_ctx["pair_used_vars"].values())
+    stage3_model.Maximize(diversity_expr)
     diversity_solver, diversity_status = solve_or_explain(
-        final_model, "Opponent-diversity maximization", seconds=180.0, require_optimal=True
+        stage3_model, "Opponent-diversity maximization", seconds=180.0, require_optimal=True
     )
     if diversity_status == cp_model.INFEASIBLE:
         raise RuntimeError("Internal inconsistency during opponent-diversity optimization.")
-    max_diversity = diversity_solver.Value(diversity_expr)
-    final_model.Add(diversity_expr == max_diversity)
+    max_diversity = int(diversity_solver.Value(diversity_expr))
+    stage3_model.Add(diversity_expr == max_diversity)
+    s3_best_solver = diversity_solver
+    _rehint_stage3(s3_best_solver)
+
+    # Soft / flex "last event must be a game" minimization:
+    # Never reduces equal games, equal practices, or diversity, and never fails
+    # if 0 violations is impossible — simply minimizes teams ending on a practice.
+    last_event_status = cp_model.OPTIMAL
+    if s3_ctx["last_event_practice_vars"]:
+        last_event_expr = sum(s3_ctx["last_event_practice_vars"].values())
+        stage3_model.Minimize(last_event_expr)
+        last_event_solver, last_event_status = solve_or_explain(
+            stage3_model, "Last-event-is-game soft optimization", seconds=120.0, require_optimal=False
+        )
+        if last_event_status == cp_model.INFEASIBLE:
+            raise RuntimeError("Internal inconsistency during last-event-is-game soft optimization.")
+        min_last_event_practice = int(last_event_solver.Value(last_event_expr))
+        s3_best_solver = last_event_solver
+    else:
+        min_last_event_practice = 0
+
+    # ------------------------------------------------------------------
+    # STAGE 4 — ORIENTATION & FAIRNESS OPTIMIZATION
+    # Reintroduce home/away orientation and fairness with all proven primary
+    # optima locked and warm-started from Stage 3's best solution.
+    # ------------------------------------------------------------------
+    final_model, ctx = build_model(
+        fixed_game_counts=solved_game_counts,
+        strict_fixed=strict_by_league,
+        include_practices=True,
+        include_orientation=True,
+        include_fairness=True,
+        include_last_event_game=True,
+    )
+    final_model.Add(
+        sum(ctx["equal_pre_count"].values()) + sum(ctx["equal_in_count"].values()) == max_practice_score
+    )
+    if ctx["early_repeat_vars"]:
+        final_model.Add(sum(ctx["early_repeat_vars"]) == min_premature_thirds)
+    final_model.Add(sum(ctx["pair_used_vars"].values()) == max_diversity)
+    if ctx["last_event_practice_vars"]:
+        final_model.Add(sum(ctx["last_event_practice_vars"].values()) <= min_last_event_practice)
+
+    # Hint Stage 4 from Stage 3's solution (guaranteed feasible for games & practices).
+    try:
+        for key, v in ctx["game_vars"].items():
+            hv = s3_ctx["game_vars"].get(key)
+            if hv is not None:
+                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
+        for key, v in ctx["practice_team_vars"].items():
+            hv = s3_ctx["practice_team_vars"].get(key)
+            if hv is not None:
+                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
+        for key, v in ctx["wheel_vars"].items():
+            hv = s3_ctx["wheel_vars"].get(key)
+            if hv is not None:
+                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
+    except Exception:
+        pass
 
     # Strong preference against third meetings before broad second-meeting spread,
     # followed by home/away, early/late and field balance for games/practices.
@@ -2344,7 +2550,7 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
     )
     final_model.Minimize(fairness_expr)
     final_solver, final_status = solve_or_explain(
-        final_model, "Fairness optimization", seconds=240.0, require_optimal=False
+        final_model, "Fairness optimization", seconds=45.0, require_optimal=False
     )
     if final_status == cp_model.INFEASIBLE:
         raise RuntimeError("Internal inconsistency during final fairness optimization.")
@@ -2380,24 +2586,29 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
 
     for league in sorted(leagues):
         teams = leagues[league]
-        pairs = ctx["practice_pairs"].get(league, [])
         slots = practice_slot_defs[league]
-        for pidx, (i, j) in enumerate(pairs):
-            for sidx, slot in enumerate(slots):
-                v = ctx["practice_vars"].get((league, pidx, sidx))
-                if v is None or not final_solver.Value(v):
-                    continue
-                # Practices have no true home/away; stable display only.
-                home, away = teams[min(i, j)], teams[max(i, j)]
-                schedule_rows.append({
-                    "Date": slot["date"], "Type": "Practice", "League": league,
-                    "Away": away, "Home": home, "Field": slot["field"],
-                    "Time": slot["time"],
-                    "Notes": "90-min practice: 45-min field / 45-min cages, then switch",
-                })
-                occupied[(slot["date"], slot["field"])].append(
-                    (slot["start"], slot["start"] + 90, "Practice", league)
+        for sidx, slot in enumerate(slots):
+            assigned = [
+                t for t in teams
+                if final_solver.Value(ctx["practice_team_vars"][(league, t, sidx)])
+            ]
+            if not assigned:
+                continue
+            if len(assigned) != 2:
+                raise RuntimeError(
+                    f"Internal practice-slot invariant violated for {league} slot {sidx}: expected 2 teams, got {assigned}"
                 )
+            # Practices have no true home/away; stable display only.
+            home, away = assigned[0], assigned[1]
+            schedule_rows.append({
+                "Date": slot["date"], "Type": "Practice", "League": league,
+                "Away": away, "Home": home, "Field": slot["field"],
+                "Time": slot["time"],
+                "Notes": "90-min practice: 45-min field / 45-min cages, then switch",
+            })
+            occupied[(slot["date"], slot["field"])].append(
+                (slot["start"], slot["start"] + 90, "Practice", league)
+            )
 
     for (team, d), w in sorted(ctx["wheel_vars"].items(), key=lambda kv: (kv[0][1], kv[0][0])):
         if final_solver.Value(w):
@@ -2474,7 +2685,20 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         "unique_matchups": int(max_diversity),
         "stage1_arithmetic_upper_bounds": stage1_upper_bounds,
         "stage1_vectors_tested": stage1_vectors_tested,
-        "primary_optima_proven": True,
+        "primary_optima_proven": bool(
+            practice_status == cp_model.OPTIMAL
+            and repeat_status == cp_model.OPTIMAL
+            and diversity_status == cp_model.OPTIMAL
+        ),
+        "last_event_practice_teams": int(
+            sum(int(final_solver.Value(v)) for v in ctx["last_event_practice_vars"].values())
+        ),
+        "last_event_practice_team_list": sorted(
+            f"{lg}: {t}"
+            for (lg, t), v in ctx["last_event_practice_vars"].items()
+            if final_solver.Value(v)
+        ),
+        "last_event_game_optimal": bool(last_event_status == cp_model.OPTIMAL),
         "fairness_optimal": bool(final_status == cp_model.OPTIMAL),
     }
     if out.empty:
@@ -2978,7 +3202,7 @@ def find_candidate_slots(event_row, schedule_df, blackouts, master_info, league_
         d = start + timedelta(days=offset)
         if d > window_end:
             break
-        if date_blocks_event(d, event_type, master_info, blackouts):
+        if date_blocks_event(d, event_type, master_info, blackouts, league=league):
             continue
         if d in home_busy or d in away_busy:
             continue
@@ -3344,23 +3568,51 @@ def build_rules_report(schedule_df, teams_df, master_info, allowed_days, blackou
     games = df[df["Type"].astype(str).str.lower() == "game"]
     pracs = df[df["Type"].astype(str).str.lower() == "practice"]
 
-    # Full blackouts
-    on_full = df[df["Date"].isin(full_dates)]
+    lg_full_dates = {}
+    lg_game_only = {}
+    for lg_code, kmap in ((master_info or {}).get("_league_blackout_kinds") or {}).items():
+        for k, kind in (kmap or {}).items():
+            dd = k if hasattr(k, "year") else pd.to_datetime(k).date()
+            if kind == "full":
+                lg_full_dates.setdefault(lg_code, set()).add(dd)
+            elif kind == "games_blocked":
+                lg_game_only.setdefault(lg_code, set()).add(dd)
+    for lg_code, dlist in ((master_info or {}).get("_league_blackouts") or {}).items():
+        for k in (dlist or []):
+            dd = k if hasattr(k, "year") else pd.to_datetime(k).date()
+            if dd not in lg_full_dates.get(lg_code, set()) and dd not in lg_game_only.get(lg_code, set()):
+                lg_full_dates.setdefault(lg_code, set()).add(dd)
+
+    # Full blackouts (global + league-specific)
+    full_viol = 0
+    for _, r in df.iterrows():
+        lg = str(r.get("League") or "")
+        if r["Date"] in full_dates or r["Date"] in lg_full_dates.get(lg, set()):
+            full_viol += 1
     rows.append({
         "Rule": "Full blackouts (no games or practices)",
-        "Status": "Pass" if on_full.empty else "Fail",
-        "Detail": "No events on full-blackout dates" if on_full.empty else f"{len(on_full)} event(s) on full blackout dates",
+        "Status": "Pass" if full_viol == 0 else "Fail",
+        "Detail": "No events on full-blackout dates" if full_viol == 0 else f"{full_viol} event(s) on full blackout dates",
     })
-    # Practices-only blackouts
-    games_on_po = games[games["Date"].isin(game_only)]
-    pracs_on_po = pracs[pracs["Date"].isin(game_only)]
-    if game_only:
-        if games_on_po.empty:
-            extra = f"Practices allowed ({len(pracs_on_po)} practice event(s) on those dates)" if not pracs_on_po.empty else "No games on practices-only dates"
+    # Practices-only blackouts (global + league-specific)
+    any_game_only = bool(game_only) or any(bool(s) for s in lg_game_only.values())
+    games_on_po_n = 0
+    pracs_on_po_n = 0
+    for _, r in games.iterrows():
+        lg = str(r.get("League") or "")
+        if r["Date"] in game_only or r["Date"] in lg_game_only.get(lg, set()):
+            games_on_po_n += 1
+    for _, r in pracs.iterrows():
+        lg = str(r.get("League") or "")
+        if r["Date"] in game_only or r["Date"] in lg_game_only.get(lg, set()):
+            pracs_on_po_n += 1
+    if any_game_only:
+        if games_on_po_n == 0:
+            extra = f"Practices allowed ({pracs_on_po_n} practice event(s) on those dates)" if pracs_on_po_n else "No games on practices-only dates"
             rows.append({"Rule": "Practices-only blackouts (no games)", "Status": "Pass", "Detail": extra})
         else:
             rows.append({"Rule": "Practices-only blackouts (no games)", "Status": "Fail",
-                         "Detail": f"{len(games_on_po)} game(s) on practices-only date(s)"})
+                         "Detail": f"{games_on_po_n} game(s) on practices-only date(s)"})
     else:
         rows.append({"Rule": "Practices-only blackouts (no games)", "Status": "Pass",
                      "Detail": "No practices-only blackouts configured"})
@@ -3604,6 +3856,43 @@ def build_rules_report(schedule_df, teams_df, master_info, allowed_days, blackou
             "Status": "Pass" if max_el <= 1 else "Optimized",
             "Detail": f"Maximum team early/late difference = {max_el}" + (" (goal ≤ 1 met)" if max_el <= 1 else " (best available under higher-priority constraints)"),
         })
+
+    # Soft / flex rule: last event of the season should be a game (relaxed if needed)
+    last_event_prac_teams = []
+    for lg in leagues:
+        roster = sorted(league_roster[lg])
+        lg_g = games[games["League"].astype(str) == lg]
+        lg_p = pracs[pracs["League"].astype(str) == lg]
+        last_game_d = {}
+        last_prac_d = {}
+        for _, rr in lg_g.iterrows():
+            d = rr["Date"]
+            for col in ("Home", "Away"):
+                tm = str(rr.get(col) or "").strip()
+                if tm:
+                    if tm not in last_game_d or d > last_game_d[tm]:
+                        last_game_d[tm] = d
+        for _, rr in lg_p.iterrows():
+            d = rr["Date"]
+            for col in ("Home", "Away"):
+                tm = str(rr.get(col) or "").strip()
+                if tm:
+                    if tm not in last_prac_d or d > last_prac_d[tm]:
+                        last_prac_d[tm] = d
+        for tm in roster:
+            lp = last_prac_d.get(tm)
+            lgd = last_game_d.get(tm)
+            if lp is not None and (lgd is None or lp > lgd):
+                last_event_prac_teams.append(f"{lg}: {tm}")
+    rows.append({
+        "Rule": "Last event is a game (soft/flex)",
+        "Status": "Pass" if not last_event_prac_teams else "Optimized",
+        "Detail": (
+            "Every team finishes the season on a game"
+            if not last_event_prac_teams
+            else f"{len(last_event_prac_teams)} team(s) end on a practice (soft rule relaxed): " + ", ".join(last_event_prac_teams)
+        ),
+    })
 
     rows.append({
         "Rule": "Unused field/time marked Open Time Slot",
