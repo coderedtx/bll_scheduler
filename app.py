@@ -799,6 +799,14 @@ def _render_rainout_tab() -> None:
             m4.metric("Bystander Teams Affected", rep["bystander_teams_affected_count"])
             m5.metric("Future Events Unchanged", rep["events_unchanged_count"])
             m6.metric("Future Events Moved", rep["events_moved_count"])
+            # Games vs practices breakdown (rainouts prefer moving practices over games)
+            b1, b2, _b3 = st.columns([1, 1, 4])
+            b1.metric("Games Moved", rep.get("games_moved_count", 0))
+            b2.metric("Practices Moved", rep.get("practices_moved_count", 0))
+            st.caption(
+                "Rainout re-solves prefer to move and change practices rather than games, "
+                "so games stay put whenever a practice can absorb the change."
+            )
 
             if rep["flex_levers_used"]:
                 st.warning("Flex levers used: " + ", ".join(rep["flex_levers_used"]))

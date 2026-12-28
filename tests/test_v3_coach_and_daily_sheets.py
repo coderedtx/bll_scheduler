@@ -37,6 +37,7 @@ from bll_scheduler import (
     generate_schedule,
     load_from_workbook,
     load_generic_spring_sample,
+    reoptimize_minimal_disruption,
     storage,
     verify_schedule_independent,
 )
@@ -287,6 +288,83 @@ def test_streamlit_app_renders_daily_field_sheets_and_coach_editor():
                 os.environ["BLL_AUTH_DISABLED"] = prev_auth
 
 
+
+def test_rainout_prefers_moving_practices_over_games():
+    """
+    Cody (Dec 28, 2026): on rainout rescheduling, prefer moving practices rather than games.
+
+    Scenario: A vs B is rained out on Mon 3/8. The only later day A and B can play is
+    Wed 3/10 (they practice on Mon 3/15), and both 3/10 Diamond slots are taken:
+      - 5:30pm Game C vs D  (could move to the open Mon 3/15 7:00pm slot)
+      - 7:00pm Practice E vs F (could move to Wed 3/17)
+    A and B can also free Mon 3/15 by moving their own practice.
+    Either way a practice can absorb the change, so no game should move.
+    """
+    from bll_scheduler import DivisionConfig, FlexConfig, SeasonConfig, reoptimize_minimal_disruption
+
+    cfg = SeasonConfig(
+        league_name="Test League",
+        season_label="Rainout Practice Preference",
+        practice_start=date(2027, 3, 1),
+        practice_only_end=date(2027, 3, 5),
+        games_start=date(2027, 3, 8),
+        last_game=date(2027, 3, 15),
+        last_practice=date(2027, 3, 17),
+        logo_path=None,
+        divisions=[
+            DivisionConfig(
+                code="D1",
+                name="D1",
+                teams=["A", "B", "C", "D", "E", "F"],
+                target_games=1,
+                target_inseason_practices=1,
+                allowed_weekdays=[0, 2],
+                game_fields=["Diamond"],
+                practice_fields=["Diamond"],
+                weekday_game_times=["5:30pm", "7:00pm"],
+                game_duration_min=90,
+                practice_duration_min=90,
+            )
+        ],
+        flex=FlexConfig(enabled=False),
+    )
+    rows = [
+        (date(2027, 3, 1), "Mon", "5:30pm", "Diamond", "D1", "Practice", "A", "B"),
+        (date(2027, 3, 1), "Mon", "7:00pm", "Diamond", "D1", "Practice", "C", "D"),
+        (date(2027, 3, 3), "Wed", "5:30pm", "Diamond", "D1", "Practice", "E", "F"),
+        (date(2027, 3, 8), "Mon", "5:30pm", "Diamond", "D1", "Game", "A", "B"),
+        (date(2027, 3, 8), "Mon", "7:00pm", "Diamond", "D1", "Game", "E", "F"),
+        (date(2027, 3, 10), "Wed", "5:30pm", "Diamond", "D1", "Game", "C", "D"),
+        (date(2027, 3, 10), "Wed", "7:00pm", "Diamond", "D1", "Practice", "E", "F"),
+        (date(2027, 3, 15), "Mon", "5:30pm", "Diamond", "D1", "Practice", "A", "B"),
+        (date(2027, 3, 17), "Wed", "5:30pm", "Diamond", "D1", "Practice", "C", "D"),
+    ]
+    df = pd.DataFrame(rows, columns=["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away"])
+    rain_idx = df.index[(df["Date"] == date(2027, 3, 8)) & (df["Type"] == "Game") & (df["Home"] == "A")].tolist()
+    assert len(rain_idx) == 1
+
+    new_df, rep = reoptimize_minimal_disruption(
+        cfg, df, rain_idx, as_of_date=date(2027, 3, 8), allow_flex=False, time_limit_sec=10.0
+    )
+    assert rep["status"] in ("OPTIMAL", "FEASIBLE")
+    assert "games_moved_count" in rep and "practices_moved_count" in rep
+    assert rep["games_moved_count"] + rep["practices_moved_count"] == rep["events_moved_count"]
+
+    # The rained-out game is made up, and the existing C vs D game stays in its slot.
+    active = new_df[new_df["Type"].isin(["Game", "Practice"])]
+    cd = active[(active["Type"] == "Game") & (active["Date"] == date(2027, 3, 10)) & (active["Time"] == "5:30pm")]
+    assert len(cd) == 1 and {cd.iloc[0]["Home"], cd.iloc[0]["Away"]} == {"C", "D"}
+    makeup = active[(active["Type"] == "Game") & (active["Date"] > date(2027, 3, 8))]
+    makeup_pairs = [{r["Home"], r["Away"]} for _, r in makeup.iterrows()]
+    assert {"A", "B"} in makeup_pairs
+
+    assert rep["games_moved_count"] == 0, rep["moved_events_df"].to_string()
+    assert rep["practices_moved_count"] >= 1, rep["moved_events_df"].to_string()
+    ver = verify_schedule_independent(new_df, cfg)
+    assert ver["hard_failures"] == [], ver["hard_failures"]
+
+
+
 if __name__ == "__main__":
     tests = [
         test_coach_assignments_json_and_workbook_roundtrip,
@@ -295,6 +373,7 @@ if __name__ == "__main__":
         test_filtered_csv_filename_and_ics_row_parity,
         test_daily_field_sheet_builder_and_print_html,
         test_streamlit_app_renders_daily_field_sheets_and_coach_editor,
+        test_rainout_prefers_moving_practices_over_games,
     ]
     passed = 0
     for fn in tests:

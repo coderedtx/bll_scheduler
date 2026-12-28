@@ -230,8 +230,9 @@ def reoptimize_minimal_disruption(
     """
     Lock every completed event (Date <= as_of_date and not rained out) inside CP-SAT,
     drop the rained-out events, and re-solve the remaining season (Date > as_of_date)
-    to restore full-season parity while affecting the FEWEST TEAMS POSSIBLE first
-    and moving the FEWEST EVENTS POSSIBLE second.
+    to restore full-season parity while preferring to move and change PRACTICES rather
+    than GAMES: bystander teams' games are protected first, then their practices, then
+    the number of moved games, then the number of moved practices.
     """
     t0 = time.perf_counter()
     as_of = _to_date(as_of_date)
@@ -393,8 +394,12 @@ def reoptimize_minimal_disruption(
         team_prac_vars: Dict[Tuple[str, str, int], cp_model.IntVar] = {}
         phys_intervals: Dict[Tuple[date, str], List[cp_model.IntervalVar]] = defaultdict(list)
 
-        bystander_affected_vars: Dict[Tuple[str, str], cp_model.IntVar] = {}
-        moved_event_vars: List[cp_model.IntVar] = []
+        # Split by event type so rainout re-solves prefer moving practices over games
+        # (Cody, Dec 28 2026: "the preference is to move and change practices rather than games").
+        bystander_game_affected_vars: Dict[Tuple[str, str], cp_model.IntVar] = {}
+        bystander_practice_affected_vars: Dict[Tuple[str, str], cp_model.IntVar] = {}
+        moved_game_vars: List[cp_model.IntVar] = []
+        moved_practice_vars: List[cp_model.IntVar] = []
         overflow_occ_vars: List[cp_model.IntVar] = []
         last_prac_vars: List[cp_model.IntVar] = []
         ha_imb_vars: List[cp_model.IntVar] = []
@@ -793,7 +798,8 @@ def reoptimize_minimal_disruption(
             team_idx_map = {t: idx for idx, t in enumerate(teams)}
             pair_idx_map = {frozenset((i, j)): pidx for pidx, (i, j) in enumerate(pairs)}
             for t in teams:
-                bystander_affected_vars[(code, t)] = model.NewBoolVar(f"byst_{_safe_name(code)}_{_safe_name(t)}")
+                bystander_game_affected_vars[(code, t)] = model.NewBoolVar(f"bystg_{_safe_name(code)}_{_safe_name(t)}")
+                bystander_practice_affected_vars[(code, t)] = model.NewBoolVar(f"bystp_{_safe_name(code)}_{_safe_name(t)}")
 
             div_base = baseline_future_df[baseline_future_df["League"] == code]
             for b_i, (_, br) in enumerate(div_base.iterrows()):
@@ -807,17 +813,17 @@ def reoptimize_minimal_disruption(
                         kept_v = game_vars[(code, pidx, sidx)]
                         moved_v = model.NewBoolVar(f"movg_{_safe_name(code)}_{b_i}")
                         model.Add(moved_v == 1 - kept_v)
-                        moved_event_vars.append(moved_v)
+                        moved_game_vars.append(moved_v)
                         for t in b_teams:
                             if (code, t) not in rainout_teams:
-                                model.Add(bystander_affected_vars[(code, t)] >= moved_v)
+                                model.Add(bystander_game_affected_vars[(code, t)] >= moved_v)
                         # Hint keeping the original slot!
                         model.AddHint(kept_v, 1)
                     else:
                         # Slot no longer exists -> forced move
                         for t in b_teams:
                             if (code, t) not in rainout_teams:
-                                model.Add(bystander_affected_vars[(code, t)] == 1)
+                                model.Add(bystander_game_affected_vars[(code, t)] == 1)
                 elif br["Type"] == "Practice" and b_teams:
                     pidx = pslot_lookup.get((br["Date"], br["Time"], br["Field"]))
                     if pidx is not None:
@@ -826,19 +832,22 @@ def reoptimize_minimal_disruption(
                         for tv in tvs:
                             model.Add(moved_v >= 1 - tv)
                             model.AddHint(tv, 1)
-                        moved_event_vars.append(moved_v)
+                        moved_practice_vars.append(moved_v)
                         for t in b_teams:
                             if (code, t) not in rainout_teams:
-                                model.Add(bystander_affected_vars[(code, t)] >= moved_v)
+                                model.Add(bystander_practice_affected_vars[(code, t)] >= moved_v)
 
         for ivs in phys_intervals.values():
             if len(ivs) > 1:
                 model.AddNoOverlap(ivs)
 
-        # Primary: minimize bystander teams affected; Secondary: minimize events moved
+        # Primary: avoid disrupting bystander teams' GAMES, then their practices;
+        # Secondary: minimize moved games, then moved practices (practices absorb rainouts first).
         model.Minimize(
-            10000 * sum(bystander_affected_vars.values())
-            + 1000 * sum(moved_event_vars)
+            25000 * sum(bystander_game_affected_vars.values())
+            + 5000 * sum(bystander_practice_affected_vars.values())
+            + 4000 * sum(moved_game_vars)
+            + 600 * sum(moved_practice_vars)
             + 100 * sum(overflow_occ_vars)
             + 20 * sum(last_prac_vars)
             + 5 * sum(ha_imb_vars)
@@ -1033,6 +1042,8 @@ def reoptimize_minimal_disruption(
         "bystander_teams_affected_count": len(bystander_teams_set),
         "bystander_teams_affected_list": sorted(bystander_teams_set),
         "events_moved_count": len(removed_sigs),
+        "games_moved_count": sum(1 for sig in removed_sigs if sig[1] == "Game"),
+        "practices_moved_count": sum(1 for sig in removed_sigs if sig[1] == "Practice"),
         "events_unchanged_count": len(unchanged_sigs),
         "new_events_added_count": len(added_sigs),
         "moved_events_df": moved_events_df,

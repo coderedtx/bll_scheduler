@@ -43,3 +43,10 @@
   - **Updated modules:** `bll_scheduler/config.py` (`CoachAssignment`, `coach_assignments` JSON & Excel `Coach Conflicts` round-trip), `bll_scheduler/solver.py` (strictly soft Stage 4 coach-overlap penalty `-250`, `coach_conflicts_remaining` / `coach_conflict_details` attrs), `bll_scheduler/validator.py` (`find_coach_conflicts`, soft-only warnings and Rules Report row), `bll_scheduler/exports.py` (`build_csv_filename`, `build_daily_field_sheet_df`, `export_daily_sheets_html`), `bll_scheduler/ui_tabs.py` (`render_daily_field_sheets_tab`), `bll_scheduler/__init__.py`, and `app.py` (Multi-Team Coaches UI editor in Season Inputs, Filtered CSV + Full Season CSV buttons in Schedule Explorer, and new **Daily Field Sheets** tab).
   - **Docs:** Updated `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive), `README.md`, and `DECISION_LOG.md`.
   - **Affected tests:** `tests/test_v3_coach_and_daily_sheets.py` (6/6 passing) plus `test_app_features.py` (6/6), `test_auth_and_storage.py` (8/8), `test_third_meeting_sequencing.py` (6/6), and `test_stage3_and_rules.py` (6/6).
+
+- 2026-12-28 (Rainout Rescheduling — Prefer Moving Practices over Games):
+  - **Rule (Cody Moore):** "On rainout rescheduling, the preference is to move and change practices rather than games."
+  - **Solver:** In `reoptimize_minimal_disruption` (`bll_scheduler/rainouts.py`), split moved-event tracking into `moved_game_vars` / `moved_practice_vars` and bystander tracking into `bystander_game_affected_vars` / `bystander_practice_affected_vars`. Objective: `25000 * bystander games + 5000 * bystander practices + 4000 * moved games + 600 * moved practices`, keeping the smaller overflow, last-event-practice, H/A, and third-meeting soft terms. `disruption_report` adds `games_moved_count` and `practices_moved_count`.
+  - **UI:** Rainout Rescheduler Mode 2 summary shows **Games Moved** and **Practices Moved** next to the existing metrics.
+  - **Docs:** Updated `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive).
+  - **Affected tests:** `tests/test_v3_coach_and_daily_sheets.py` adds `test_rainout_prefers_moving_practices_over_games`.
