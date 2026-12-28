@@ -86,3 +86,17 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 # Auth & shared storage tests
 python tests/test_auth_and_storage.py
 ```
+
+## v2 Operational Features (December 28, 2026)
+
+- **Season-Scoped Audit Log (`bll_scheduler/audit.py`, `Audit Log` tab):** Chronological tracking of config edits (exact before/after diffs), workbook uploads, schedule solves, rainout reschedules, shared season saves, guidelines revisions, user changes, and email sends, with CSV export and Admin "Archive & Reset for Next Season" rollover.
+- **Free Email Notifications & Copy-Paste RainedOut Blurb (`bll_scheduler/notifications.py`):** Per-season contacts store (`board`, `commissioner`, `coach`, `family`) with CSV import/export, targeted recipient selection from the rainout diff, preview-and-confirm sending via free SMTP or Resend, downloadable `.eml` drafts, and a $0 copy-paste RainedOut SMS blurb.
+- **Expanded Schedule Explorer Filters + Filtered `.ics` Export (`bll_scheduler/exports.py`):** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets, plus RFC 5545 `.ics` calendar export (`America/Chicago`) compatible with Google Calendar, Outlook, and Apple iCal.
+- **Versioned & Historized Guidelines (`bll_scheduler/guidelines.py`, `Guidelines` tab):** Auto-bootstrapped from `MASTER_RULES.md` (`Fall 2026 RevA`) with Google Drive links, full archived revision history, Admin revision publishing, and automatic `guidelines_version` stamping in `storage.py`.
+- **Interactive What-If & Guidelines Assistant (`bll_scheduler/assistant.py`, `What-If & Q&A` tab):** Zero-API-key deterministic mode for Master Guidelines Q&A (explicitly reporting uncovered topics), team/field stats, and read-only field-closure simulations, with optional live LLM mode when `XAI_API_KEY` or `OPENAI_API_KEY` is set.
+- **Living Master Context:** `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive under `Bellaire Little League/Scheduling App`).
+
+```sh
+# Run v2 feature tests (including 8-tab Streamlit AppTest smoke test)
+python tests/test_app_features.py
+```

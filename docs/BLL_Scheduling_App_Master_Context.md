@@ -1,0 +1,117 @@
+# Bellaire Little League (BLL) Scheduling App — Master Context
+
+*Living portable project brief for Cody Moore & authorized Bellaire Little League schedulers. Drop this file into any LLM or new session to continue work with full context.*
+
+---
+
+## 1. Project Purpose & Scope
+
+The **Bellaire Little League Scheduling App** is a generic, configuration-driven youth baseball scheduling solver and Streamlit web dashboard built around **Google OR-Tools CP-SAT**. While designed for Bellaire Little League (BLL), the solver core has **zero league- or season-specific hardcoding** and runs any season configured via Excel workbook upload or direct editing in the **Season Inputs** tab.
+
+- **Primary Users:** 5–8 authorized BLL schedulers / board members (email + password allowlist).
+- **Google Drive Home:** `Bellaire Little League/Scheduling App`
+- **Master Rules Reference (Baseline):** `Fall 2026 RevA` ([Google Doc](https://docs.google.com/document/d/1oJASCRHK2VSZ45MLQIFoaEzb6lsReTHgRvbnKZ16PrE/edit) | [Master .docx](https://drive.google.com/file/d/1GvSQPXxiEumS7IPOZWqfGqf-2tCOH_o5/view))
+
+---
+
+## 2. Repository & Package Architecture
+
+```text
+app.py                             # Streamlit dashboard UI (8 tabs, Bellaire Red #ED2D3A)
+bll_scheduler/
+  __init__.py                      # Public Python API
+  __main__.py                      # CLI: python -m bll_scheduler --workbook ... / --preset ...
+  config.py                        # SeasonConfig, DivisionConfig, BlackoutRule, FlexConfig, Excel I/O
+  solver.py                        # 4-stage generic CP-SAT scheduling engine
+  rainouts.py                      # Minimal-disruption CP-SAT rainout rescheduler + surgical makeups
+  validator.py                     # Independent hard-rule verifier & Rules Compliance Report
+  exports.py                       # CSV, formatted multi-sheet Excel (.xlsx), RFC 5545 Calendar (.ics)
+  auth.py                          # Salted PBKDF2-SHA256 allowlist auth & user management
+  storage.py                       # Atomic shared season storage + versioned backups + guidelines stamping
+  audit.py                         # Season-scoped Audit Log, config before/after diffs, season rollover
+  guidelines.py                    # Versioned & historized Master Guidelines store (auto-bootstrapped)
+  notifications.py                 # Free Email (SMTP / Resend / .eml) + Copy-Paste RainedOut SMS blurb
+  assistant.py                     # What-If & Guidelines Q&A (Local zero-API-key mode + optional Live LLM)
+  ui_tabs.py                       # Streamlit renderers for Guidelines, What-If & Q&A, Audit Log, Notifications
+docs/
+  BLL_Scheduling_App_Master_Context.md  # This living master context file (synced to Google Drive)
+  DEPLOYMENT_GUIDE.md              # Render / Railway / Fly.io + scheduler.bellairell.org CNAME guide
+tests/
+  test_third_meeting_sequencing.py # 6 tests: strict 3rd-meeting sequencing & relaxation
+  test_stage3_and_rules.py         # 6 tests: practice packing, streak automaton, blackouts, Fall 2026 E2E
+  test_generic_engine_and_rainouts.py # 4 tests: non-BLL league, minimal-disruption rainouts, Fall 2026, Sept 11
+  test_sept11_replication.py       # 6 tests: 38-team Sept 11 published schedule benchmark
+  test_auth_and_storage.py         # 8 tests: PBKDF2 auth, last-admin protection, shared storage + login gate
+  test_app_features.py             # 6 tests: Audit Log, .ics export, Email/RainedOut, Guidelines, Assistant, 8-tab UI smoke
+```
+
+---
+
+## 3. Governing Scheduling Rules & Ordered Flex Hierarchy
+
+### Hard Rules (Always Enforced)
+1. **Zero Field Overlaps:** No two events overlap in physical time on the same field (even across divisions sharing a field).
+2. **One Event Per Team Per Day:** No team plays two games or a game + practice on the same date.
+3. **Blackouts & Spring Break:** Full, games-only, practices-only, and division-scoped blackouts strictly respected.
+4. **Allowed Days & Time Windows:** Divisions only schedule on configured weekdays and valid start times.
+5. **Game & Practice Parity:** Exact target game counts and in-season practice counts per team where feasible.
+6. **Third-Meeting Sequencing:** No pair of teams meets a 3rd time until every pair in the division has met twice (strict by default; minimizes premature 3rd meetings only if mathematically infeasible).
+7. **Home/Away Alternation:** Repeated matchups alternate Home and Away (strict by default).
+8. **Consecutive Practice Cap:** No team exceeds `max_consecutive_practices` without a game (exact automaton).
+9. **Soft End-of-Season Rule:** Prefer every team’s final event to be a Game (0 teams ending on a practice whenever feasible).
+
+### Ordered Soft/Flex Levers (Strict Primary Always Tried First)
+Unlocked in strict priority order **only** if a division cannot reach target parity under strict rules:
+1. Overflow Game Fields
+2. Practice Window Alignment (e.g., 60-min practice blocks aligned to game slots)
+3. Solo Practices for Odd-Team Divisions
+4. Overflow Practice Fields
+5. Home/Away Alternation Flex
+
+---
+
+## 4. Minimal-Disruption Rainout Rescheduling
+
+Families plan around the published schedule early in the season. `bll_scheduler/rainouts.py` provides:
+- **Minimal-Disruption Re-Solve (Recommended):** Locks 100% of completed events on or before `as_of_date` into CP-SAT history, restores full-season game/practice parity for rained-out events, and lexicographically minimizes **(1) total affected teams**, **(2) moved future events**, and **(3) soft fairness imbalances**, returning an exact before/after diff (`moved_events_df`).
+- **Surgical Makeup Mode:** Finds legal open slots for displaced events without touching any other team.
+- **Targeted Notifications:** Uses the exact rainout diff to select affected coaches/families + board members, draft a clear email (via free SMTP, Resend free tier, or downloadable `.eml`), and generate a **$0 copy-paste RainedOut SMS blurb**.
+
+---
+
+## 5. Streamlit UI Tabs (v2)
+
+1. **Dashboard:** KPIs, division parity table, field utilization chart, flex-lever log, and Rules Compliance Report (with active Guidelines version + Drive link).
+2. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, and flex rules alongside Excel `.xlsx` upload & export.
+3. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** for Google Calendar, Outlook, and Apple iCal.
+4. **Rainout Rescheduler:** Minimal-Disruption Re-Solve, Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
+5. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
+6. **What-If & Q&A:** Read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat).
+7. **Audit Log:** Season-scoped chronological audit trail with user/action filters, expandable before/after JSON diffs, CSV export, and Admin "Archive & Reset for Next Season" rollover.
+8. **Admin (Admins Only):** Manage the 5–8 authorized BLL users (add, reset password, activate/deactivate, remove; last active admin protected).
+
+---
+
+## 6. Verified Benchmarks
+
+- **Generic Non-BLL Spring League (12 teams):** Solved in ~6s, 0 hard failures.
+- **Minimal-Disruption Rainout Test (3 mid-season games rained out):** OPTIMAL in ~0.3s, 55/55 completed events locked, 18/18 future events unchanged, 0 bystander teams affected.
+- **Fall 2026 Template Workbook (31 teams):** Solved cleanly, 0 hard failures, 0 teams ending on a practice.
+- **Fall 2026 Sept 11 Published Benchmark (38 teams, 6 divisions):** 100% match on published game/practice counts, strict 3rd-meeting sequencing and H/A alternation, 0 hard failures.
+
+---
+
+## 7. Quick Start & Environment Variables
+
+```sh
+# Local dev without login gate
+BLL_AUTH_DISABLED=1 streamlit run app.py
+
+# Optional production environment variables
+# BLL_DATA_DIR=/data
+# BLL_ADMIN_EMAIL=you@bellairell.org
+# BLL_ADMIN_PASSWORD=<strong-password>
+# BLL_SMTP_HOST=smtp.gmail.com  BLL_SMTP_PORT=587  BLL_SMTP_USER=...  BLL_SMTP_PASSWORD=...
+# RESEND_API_KEY=...            # Alternative free-tier email provider
+# XAI_API_KEY=...               # Optional: enables live Grok LLM in What-If & Q&A tab
+```

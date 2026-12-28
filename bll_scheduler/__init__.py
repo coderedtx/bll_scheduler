@@ -45,3 +45,37 @@ __all__ = [
     "reoptimize_minimal_disruption",
     "verify_schedule_independent",
 ]
+
+from .assistant import (
+    answer_local,
+    answer_question,
+    is_llm_configured,
+    search_guidelines,
+    simulate_field_closure,
+)
+from .audit import (
+    archive_and_reset_audit_log,
+    audit_log_to_csv,
+    diff_configs,
+    load_audit_log,
+    record_audit_event,
+)
+from .exports import build_ics_filename, export_ics_bytes
+from .guidelines import (
+    get_current_guidelines,
+    get_guideline_version,
+    list_guideline_versions,
+    save_new_guideline_version,
+)
+from .notifications import (
+    build_eml_bytes,
+    build_rainedout_sms_blurb,
+    build_rainout_email_draft,
+    contacts_from_csv,
+    contacts_to_csv,
+    is_email_configured,
+    load_contacts,
+    save_contacts,
+    select_affected_recipients,
+    send_email_notification,
+)

@@ -1,0 +1,313 @@
+"""
+Tests for BLL Scheduler v2 app features:
+  - Season-scoped Audit Log & config diffing + rollover/archival
+  - Filtered RFC 5545 .ics calendar export (Google, Outlook, iCal)
+  - Free Email notifications, contact CSV, targeted recipients, RainedOut blurb, .eml dry-run
+  - Versioned & historized Guidelines + storage guidelines_version stamping
+  - Deterministic What-If & Guidelines Assistant (covered rule, uncovered topic, field closure sim)
+  - Streamlit AppTest smoke test verifying all 8 tabs render with 0 errors
+
+Runnable with pytest or directly via:
+  python tests/test_app_features.py
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from bll_scheduler import (
+    answer_local,
+    archive_and_reset_audit_log,
+    audit_log_to_csv,
+    build_ics_filename,
+    build_rainedout_sms_blurb,
+    build_rainout_email_draft,
+    contacts_from_csv,
+    contacts_to_csv,
+    diff_configs,
+    export_ics_bytes,
+    generate_schedule,
+    get_current_guidelines,
+    get_guideline_version,
+    list_guideline_versions,
+    load_audit_log,
+    load_contacts,
+    load_generic_spring_sample,
+    record_audit_event,
+    save_contacts,
+    save_new_guideline_version,
+    select_affected_recipients,
+    send_email_notification,
+    simulate_field_closure,
+    storage,
+)
+from bll_scheduler.audit import list_audit_archives
+
+_ENV_KEYS = (
+    "BLL_DATA_DIR",
+    "BLL_AUTH_DISABLED",
+    "XAI_API_KEY",
+    "OPENAI_API_KEY",
+    "RESEND_API_KEY",
+    "BLL_SMTP_HOST",
+)
+
+
+class _TempEnv:
+    def __enter__(self) -> Path:
+        self._saved = {k: os.environ.get(k) for k in _ENV_KEYS}
+        self._tmp = tempfile.TemporaryDirectory(prefix="bll_v2_test_")
+        for k in _ENV_KEYS:
+            os.environ.pop(k, None)
+        os.environ["BLL_DATA_DIR"] = self._tmp.name
+        return Path(self._tmp.name)
+
+    def __exit__(self, *_exc) -> None:
+        self._tmp.cleanup()
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+_CACHED_SOLVE = None
+
+
+def _get_sample_solved():
+    global _CACHED_SOLVE
+    if _CACHED_SOLVE is None:
+        cfg = load_generic_spring_sample()
+        res = generate_schedule(cfg, stage_time_limit_sec=30.0, polish_time_limit_sec=2.0)
+        _CACHED_SOLVE = (cfg, res.schedule_df)
+    return _CACHED_SOLVE
+
+
+def test_audit_log_record_diff_and_rollover():
+    with _TempEnv():
+        cfg1 = load_generic_spring_sample()
+        cfg2 = copy.deepcopy(cfg1)
+        cfg2.season_label = "Spring 2027 Updated"
+        cfg2.divisions[0].target_games = cfg1.divisions[0].target_games + 1
+
+        diff = diff_configs(cfg1, cfg2)
+        assert diff["changed"] is True
+        assert diff["top_level"]["season_label"]["before"] == cfg1.season_label
+        assert diff["top_level"]["season_label"]["after"] == "Spring 2027 Updated"
+        div_code = cfg1.divisions[0].code
+        assert diff["divisions"][div_code]["status"] == "modified"
+        assert diff["divisions"][div_code]["changes"]["target_games"]["after"] == cfg1.divisions[0].target_games + 1
+
+        e1 = record_audit_event(
+            "spring-2027",
+            action="config_updated",
+            summary="Changed target games",
+            user_email="cody@bellairell.org",
+            user_name="Cody",
+            diff=diff,
+        )
+        e2 = record_audit_event(
+            "spring-2027",
+            action="schedule_generated",
+            summary="Solved schedule",
+            user_email="cody@bellairell.org",
+            user_name="Cody",
+        )
+        entries = load_audit_log("spring-2027")
+        assert len(entries) == 2
+        assert entries[0]["id"] == e1["id"]
+        assert entries[1]["id"] == e2["id"]
+
+        csv_bytes = audit_log_to_csv(entries)
+        assert b"config_updated" in csv_bytes and b"schedule_generated" in csv_bytes
+
+        roll = archive_and_reset_audit_log("spring-2027", archived_by="Cody <cody@bellairell.org>")
+        assert roll["archived_count"] == 2
+        assert roll["archive_path"] is not None and Path(roll["archive_path"]).exists()
+        assert load_audit_log("spring-2027") == []
+        assert len(list_audit_archives("spring-2027")) == 1
+
+
+def test_ics_export_full_and_filtered():
+    cfg, sched_df = _get_sample_solved()
+    active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
+    assert len(active) > 0
+
+    full_ics = export_ics_bytes(sched_df, calendar_name="BLL Test", tz_name="America/Chicago", config=cfg).decode("utf-8")
+    assert "BEGIN:VCALENDAR" in full_ics
+    assert "END:VCALENDAR" in full_ics
+    assert "BEGIN:VTIMEZONE" in full_ics
+    assert "TZID:America/Chicago" in full_ics
+    assert "DTSTART;TZID=America/Chicago:" in full_ics
+    assert "DTEND;TZID=America/Chicago:" in full_ics
+    assert full_ics.count("BEGIN:VEVENT") == len(active)
+
+    team = cfg.divisions[0].teams[0]
+    team_df = active[(active["Home"] == team) | (active["Away"] == team)]
+    team_ics = export_ics_bytes(team_df, calendar_name=f"BLL {team}", tz_name="America/Chicago", config=cfg).decode("utf-8")
+    assert team_ics.count("BEGIN:VEVENT") == len(team_df)
+    assert team_ics.count("BEGIN:VEVENT") < full_ics.count("BEGIN:VEVENT")
+
+    first_date = min(active["Date"])
+    week1_df = active[active["Date"].map(lambda d: (d - first_date).days < 7)]
+    week1_ics = export_ics_bytes(week1_df, tz_name="America/Chicago", config=cfg).decode("utf-8")
+    assert week1_ics.count("BEGIN:VEVENT") == len(week1_df)
+
+    fname = build_ics_filename("Fall 2026", ["AL"], ["AL", "NL"], sel_team="AL-3", sel_types=["Game"], sel_weeks=["Week 1"], all_weeks=["Week 1", "Week 2"])
+    assert fname == "BLL_AL-3_Week1_Games.ics"
+
+
+def test_notifications_recipients_draft_blurb_and_dry_run():
+    with _TempEnv():
+        raw_csv = (
+            "name,email,role,division,team\n"
+            "Board Pres,board@bellairell.org,board,,\n"
+            "AL Commish,comm_al@bellairell.org,commissioner,AL,\n"
+            "NL Commish,comm_nl@bellairell.org,commissioner,NL,\n"
+            "Coach AL-3,coach3@bellairell.org,coach,AL,AL-3\n"
+            "Parent AL-3,parent3@example.com,family,AL,AL-3\n"
+            "Coach NL-1,coachnl1@bellairell.org,coach,NL,NL-1\n"
+        )
+        parsed = contacts_from_csv(raw_csv)
+        saved = save_contacts("fall-2026", parsed)
+        assert len(saved) == 6
+        assert len(load_contacts("fall-2026")) == 6
+        assert b"coach3@bellairell.org" in contacts_to_csv(saved)
+
+        recips = select_affected_recipients(saved, ["AL: AL-3"], include_board=True, include_commissioners=True)
+        emails = {r["email"] for r in recips}
+        assert "board@bellairell.org" in emails
+        assert "comm_al@bellairell.org" in emails
+        assert "coach3@bellairell.org" in emails
+        assert "parent3@example.com" in emails
+        assert "coachnl1@bellairell.org" not in emails
+        assert "comm_nl@bellairell.org" not in emails
+
+        rep = {
+            "rained_out_count": 1,
+            "teams_affected_list": ["AL: AL-3", "AL: AL-5"],
+            "moved_events_df": pd.DataFrame([
+                {"Change": "Rained Out (Removed)", "Division": "AL", "Type": "Game", "Date": date(2026, 10, 3), "Time": "18:00", "Field": "Weston", "Home": "AL-3", "Away": "AL-5"},
+                {"Change": "Scheduled (New Slot)", "Division": "AL", "Type": "Game", "Date": date(2026, 10, 10), "Time": "16:00", "Field": "Weston", "Home": "AL-3", "Away": "AL-5"},
+            ]),
+        }
+        draft = build_rainout_email_draft("Fall 2026", rep, as_of_date=date(2026, 10, 3))
+        assert "Fall 2026" in draft["subject"]
+        assert "AL-3 vs AL-5" in draft["text_body"]
+        assert "UNCHANGED" in draft["text_body"]
+        assert "<ul>" in draft["html_body"]
+
+        blurb = build_rainedout_sms_blurb("Fall 2026", rep)
+        assert "BLL Fall 2026 Rainout Update" in blurb
+        assert "AL-3" in blurb
+        assert "All other teams unchanged." in blurb
+
+        res = send_email_notification(list(emails), draft["subject"], draft["text_body"], html_body=draft["html_body"], dry_run=True)
+        assert res["sent"] is False
+        assert res["dry_run"] is True
+        assert res["recipient_count"] == len(emails)
+        assert b"Subject:" in res["eml_bytes"] and b"AL-3 vs AL-5" in res["eml_bytes"]
+
+
+def test_guidelines_versioning_and_storage_stamp():
+    with _TempEnv():
+        cfg, sched_df = _get_sample_solved()
+        v1 = get_current_guidelines()
+        assert v1["version_label"] == "Fall 2026 RevA"
+        assert len(v1["content_md"]) > 100
+        assert "docs.google.com" in v1["drive_doc_url"]
+
+        v2 = save_new_guideline_version(
+            version_label="Spring 2027 v1.0",
+            content_md="# Spring 2027 Guidelines\n\nUpdated field rules for Spring 2027.",
+            changelog="Added Spring 2027 field windows.",
+            updated_by="Cody <cody@bellairell.org>",
+        )
+        assert v2["version_label"] == "Spring 2027 v1.0"
+        versions = list_guideline_versions()
+        assert len(versions) == 2
+        assert versions[0]["version_id"] == v2["version_id"]
+        assert versions[1]["version_id"] == v1["version_id"]
+
+        archived_v1 = get_guideline_version(v1["version_id"])
+        assert archived_v1["content_md"] == v1["content_md"]
+
+        meta = storage.save_season_state("spring-2027", cfg, sched_df, saved_by="Cody")
+        assert meta["guidelines_version"] == "Spring 2027 v1.0"
+        loaded = storage.load_season_state("spring-2027")
+        assert loaded["metadata"]["guidelines_version"] == "Spring 2027 v1.0"
+
+
+def test_assistant_guidelines_and_field_closure():
+    with _TempEnv():
+        cfg, sched_df = _get_sample_solved()
+        orig_len = len(sched_df)
+
+        ans_cov = answer_local("What is the rule on home and away alternation?", cfg, schedule_df=sched_df)
+        assert ans_cov["mode"] == "local_guidelines"
+        assert ans_cov["found"] is True
+        assert "Matching Guidelines" in ans_cov["answer"]
+
+        ans_uncov = answer_local("What is the snack bar reimbursement mileage rate?", cfg, schedule_df=sched_df)
+        assert ans_uncov["mode"] == "local_guidelines"
+        assert ans_uncov["found"] is False
+        assert "Not covered in the current guidelines" in ans_uncov["answer"]
+
+        team = cfg.divisions[0].teams[0]
+        ans_team = answer_local(f"How many games does {team} have?", cfg, schedule_df=sched_df)
+        assert ans_team["mode"] == "local_stats"
+        assert team in ans_team["answer"]
+
+        active = sched_df[sched_df["Type"].isin(["Game", "Practice"])]
+        first_row = active.iloc[0]
+        sim = simulate_field_closure(cfg, sched_df, first_row["Field"], first_row["Date"], allow_overflow=True)
+        assert sim["affected_count"] >= 1
+        assert len(sim["affected_teams"]) >= 1
+        assert "What-If Simulation" in sim["summary_markdown"]
+        assert len(sched_df) == orig_len
+
+
+def test_streamlit_app_renders_all_v2_tabs():
+    from streamlit.testing.v1 import AppTest
+
+    with _TempEnv():
+        os.environ["BLL_AUTH_DISABLED"] = "1"
+        cfg, sched_df = _get_sample_solved()
+        storage.save_season_state("smoke-spring", cfg, sched_df, saved_by="SmokeTest")
+        storage.set_active_season_id("smoke-spring")
+
+        app_path = REPO_ROOT / "app.py"
+        at = AppTest.from_file(str(app_path), default_timeout=30)
+        at.run()
+        assert not at.exception, f"AppTest raised exceptions: {at.exception}"
+        tab_labels = [t.label for t in at.tabs]
+        for expected in ["Dashboard", "Season Inputs", "Schedule Explorer", "Rainout Rescheduler", "Guidelines", "What-If & Q&A", "Audit Log", "Admin"]:
+            assert expected in tab_labels, f"Missing tab {expected!r} in {tab_labels}"
+
+
+if __name__ == "__main__":
+    tests = [
+        test_audit_log_record_diff_and_rollover,
+        test_ics_export_full_and_filtered,
+        test_notifications_recipients_draft_blurb_and_dry_run,
+        test_guidelines_versioning_and_storage_stamp,
+        test_assistant_guidelines_and_field_closure,
+        test_streamlit_app_renders_all_v2_tabs,
+    ]
+    passed = 0
+    for fn in tests:
+        fn()
+        passed += 1
+        print(f"PASS: {fn.__name__}")
+    print(f"\nALL {passed}/{len(tests)} V2 APP FEATURE TESTS PASSED")

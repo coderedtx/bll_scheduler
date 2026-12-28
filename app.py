@@ -34,7 +34,15 @@ from bll_scheduler import (
     verify_schedule_independent,
 )
 from bll_scheduler.config import format_weekdays_list, parse_weekdays_list
-from bll_scheduler import auth, storage
+from bll_scheduler import (
+    audit,
+    auth,
+    build_ics_filename,
+    export_ics_bytes,
+    guidelines,
+    storage,
+    ui_tabs,
+)
 from bll_scheduler.auth import AuthError
 from bll_scheduler.storage import StorageError
 
@@ -55,6 +63,37 @@ def _init_state() -> None:
         st.session_state["schedule_df"] = None
     if "rainout_preview" not in st.session_state:
         st.session_state["rainout_preview"] = None
+    if "last_rainout_report" not in st.session_state:
+        st.session_state["last_rainout_report"] = None
+    if "last_rainout_as_of" not in st.session_state:
+        st.session_state["last_rainout_as_of"] = None
+
+
+def _active_season_id() -> str:
+    loaded = st.session_state.get("loaded_shared_season")
+    if loaded:
+        return str(loaded)
+    cfg = st.session_state.get("season_config")
+    label = getattr(cfg, "season_label", "") if cfg else ""
+    try:
+        return storage.slugify_season_id(label or "default-season")
+    except Exception:
+        return "default-season"
+
+
+def _log_audit(action: str, summary: str, diff: Dict[str, Any] | None = None) -> None:
+    u = _current_user()
+    try:
+        audit.record_audit_event(
+            _active_season_id(),
+            action=action,
+            summary=summary,
+            user_email=str(u.get("email", "")),
+            user_name=str(u.get("name", "")),
+            diff=diff,
+        )
+    except Exception:
+        pass
 
 
 def _inject_brand_css(primary_color: str) -> None:
@@ -91,6 +130,10 @@ def _render_sidebar() -> None:
         st.caption(f"Active Config: **{cfg.season_label}** ({st.session_state.get('config_source', 'Custom')})")
         st.divider()
         _render_sidebar_account()
+        cur_gl = guidelines.get_current_guidelines()
+        st.caption(f"Master Guidelines: **{cur_gl['version_label']}**")
+        st.link_button("Open Guidelines (Google Drive)", cur_gl["drive_doc_url"], width="stretch")
+        st.divider()
         _render_sidebar_shared_seasons()
 
         st.subheader("1. Load Season Config")
@@ -110,6 +153,11 @@ def _render_sidebar() -> None:
                     st.session_state["schedule_df"] = None
                     st.session_state["solve_result"] = None
                     st.session_state["rainout_preview"] = None
+                    _log_audit(
+                        "workbook_uploaded",
+                        f"Uploaded workbook '{uploaded.name}' ({loaded.season_label}, {len(loaded.divisions)} divisions).",
+                        {"filename": uploaded.name, "season_label": loaded.season_label, "divisions": len(loaded.divisions)},
+                    )
                     st.success(f"Loaded {loaded.season_label} ({len(loaded.divisions)} divisions)")
                     st.rerun()
                 except Exception as exc:
@@ -163,6 +211,11 @@ def _render_sidebar() -> None:
                         st.session_state["solve_result"] = res
                         st.session_state["schedule_df"] = res.schedule_df
                         st.session_state["rainout_preview"] = None
+                        _log_audit(
+                            "schedule_generated",
+                            f"Generated schedule for {cfg_now.season_label} in {res.solve_seconds:.1f}s ({len(res.schedule_df)} rows).",
+                            {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df)},
+                        )
                         st.success(f"Solved in {res.solve_seconds:.1f}s!")
                     except Exception as exc:
                         st.error(f"Solver error: {exc}")
@@ -245,7 +298,9 @@ def _render_dashboard_tab() -> None:
             fu = active.groupby(["Field", "Type"]).size().unstack(fill_value=0)
             st.bar_chart(fu)
 
+    cur_gl = guidelines.get_current_guidelines()
     st.subheader("Full Rules Compliance Report")
+    st.caption(f"Evaluated against Master Guidelines **{cur_gl['version_label']}** — [Open in Google Drive]({cur_gl['drive_doc_url']})")
     st.dataframe(rules_df, width="stretch", hide_index=True)
 
 
@@ -445,8 +500,14 @@ def _render_season_inputs_tab() -> None:
         try:
             updated = _build_edited_config()
             updated.validate_or_raise()
+            cfg_diff = audit.diff_configs(cfg, updated)
             st.session_state["season_config"] = updated
             st.session_state["config_source"] = "Edited in UI"
+            _log_audit(
+                "config_updated",
+                f"Updated Season Inputs for {updated.season_label}.",
+                cfg_diff,
+            )
             st.success("Season Inputs saved! Click **Generate Schedule** in the sidebar to solve.")
         except Exception as exc:
             st.error(f"Validation error: {exc}")
@@ -472,29 +533,66 @@ def _render_schedule_explorer_tab() -> None:
         return
 
     st.subheader("Schedule Explorer")
-    f1, f2, f3, f4 = st.columns(4)
-    all_divs = sorted(sched_df["League"].dropna().unique().tolist())
-    sel_divs = f1.multiselect("Division", all_divs, default=all_divs)
-    all_types = ["Game", "Practice", "Open Time Slot"]
-    sel_types = f2.multiselect("Event Type", all_types, default=["Game", "Practice"])
-    all_fields = sorted(sched_df["Field"].dropna().unique().tolist())
-    sel_fields = f3.multiselect("Field", all_fields, default=all_fields)
+    work_df = sched_df.copy()
+    work_df["_date"] = pd.to_datetime(work_df["Date"], errors="coerce").dt.date
+    valid_dates = sorted([d for d in work_df["_date"].dropna().unique().tolist()])
+    season_origin = cfg.practice_start if isinstance(cfg.practice_start, date) else (valid_dates[0] if valid_dates else date.today())
+    work_df["Week"] = work_df["_date"].map(
+        lambda d: f"Week {max(1, ((d - season_origin).days // 7) + 1)}" if isinstance(d, date) else "Week 1"
+    )
 
+    preset = st.radio(
+        "Quick View Preset",
+        ["All Events", "Games Only", "Practices Only", "Upcoming 7 Days"],
+        horizontal=True,
+        key="explorer_quick_preset",
+    )
+
+    f1, f2, f3, f4 = st.columns(4)
+    all_divs = sorted(work_df["League"].dropna().unique().tolist())
+    sel_divs = f1.multiselect("Division / League", all_divs, default=all_divs)
+    all_types = ["Game", "Practice", "Open Time Slot"]
+    default_types = ["Game"] if preset == "Games Only" else (["Practice"] if preset == "Practices Only" else ["Game", "Practice"])
+    sel_types = f2.multiselect("Event Type", all_types, default=default_types)
+    all_fields = sorted(work_df["Field"].dropna().unique().tolist())
+    sel_fields = f3.multiselect("Field", all_fields, default=all_fields)
     teams_avail = sorted({t for d in cfg.divisions if d.code in sel_divs for t in d.teams})
     sel_team = f4.selectbox("Filter by Team (optional)", ["All Teams"] + teams_avail)
 
-    filtered = sched_df[
-        sched_df["League"].isin(sel_divs)
-        & sched_df["Type"].isin(sel_types)
-        & sched_df["Field"].isin(sel_fields)
+    g1, g2, g3, g4 = st.columns(4)
+    day_order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    avail_days = [d for d in day_order if d in set(work_df["Day"].dropna().tolist())] or day_order
+    sel_days = g1.multiselect("Day of Week", avail_days, default=avail_days)
+    all_weeks = sorted(work_df["Week"].dropna().unique().tolist(), key=lambda w: int(w.split()[-1]) if w.split()[-1].isdigit() else 999)
+    sel_weeks = g2.multiselect("Week of Season", all_weeks, default=all_weeks)
+    min_d = valid_dates[0] if valid_dates else date.today()
+    max_d = valid_dates[-1] if valid_dates else date.today()
+    if preset == "Upcoming 7 Days":
+        today_d = date.today()
+        start_default = max(min_d, min(today_d, max_d))
+        end_default = min(max_d, start_default + timedelta(days=7))
+    else:
+        start_default, end_default = min_d, max_d
+    sel_start = g3.date_input("From Date", value=start_default, min_value=min_d, max_value=max_d)
+    sel_end = g4.date_input("To Date", value=end_default, min_value=min_d, max_value=max_d)
+
+    filtered = work_df[
+        work_df["League"].isin(sel_divs)
+        & work_df["Type"].isin(sel_types)
+        & work_df["Field"].isin(sel_fields)
+        & work_df["Day"].isin(sel_days)
+        & work_df["Week"].isin(sel_weeks)
+        & (work_df["_date"] >= sel_start)
+        & (work_df["_date"] <= sel_end)
     ].copy()
     if sel_team != "All Teams":
         filtered = filtered[(filtered["Home"] == sel_team) | (filtered["Away"] == sel_team)]
+    display_df = filtered.drop(columns=["_date"], errors="ignore")
 
     sub_master, sub_today, sub_team = st.tabs(["Master Schedule", "Upcoming / Date View", "Team Summary"])
     with sub_master:
-        st.caption(f"Showing {len(filtered)} event(s)")
-        st.dataframe(filtered, width="stretch", hide_index=True)
+        st.caption(f"Showing {len(display_df)} event(s)")
+        st.dataframe(display_df, width="stretch", hide_index=True)
 
     with sub_today:
         avail_dates = sorted(sched_df["Date"].unique().tolist())
@@ -506,25 +604,51 @@ def _render_schedule_explorer_tab() -> None:
         if sel_team == "All Teams":
             st.info("Pick a specific team in the filter above to inspect its full season timeline.")
         else:
-            st.markdown(f"#### {sel_team} — {len(filtered)} event(s)")
-            st.dataframe(filtered, width="stretch", hide_index=True)
+            st.markdown(f"#### {sel_team} — {len(display_df)} event(s)")
+            st.dataframe(display_df, width="stretch", hide_index=True)
 
     st.divider()
-    e1, e2 = st.columns(2)
+    ics_fname = build_ics_filename(
+        cfg.season_label,
+        sel_divs=sel_divs,
+        all_divs=all_divs,
+        sel_team=sel_team,
+        sel_types=sel_types,
+        sel_weeks=sel_weeks,
+        all_weeks=all_weeks,
+    )
+    cal_title = f"{cfg.league_name} {cfg.season_label}" + (f" — {sel_team}" if sel_team != "All Teams" else "")
+    ics_bytes = export_ics_bytes(display_df, calendar_name=cal_title, tz_name="America/Chicago", config=cfg)
+
+    e1, e2, e3 = st.columns(3)
     e1.download_button(
+        "Export Filtered View to Calendar (.ics)",
+        data=ics_bytes,
+        file_name=ics_fname,
+        mime="text/calendar",
+        type="primary",
+        width="stretch",
+    )
+    e2.download_button(
         "Download Schedule CSV",
         data=export_schedule_csv(sched_df),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.csv",
         mime="text/csv",
         width="stretch",
     )
-    e2.download_button(
+    e3.download_button(
         "Download Multi-Sheet Excel (.xlsx)",
         data=export_schedule_excel(sched_df, cfg),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         width="stretch",
     )
+    with st.expander("How to import .ics into Google Calendar, Outlook & Apple iCal"):
+        st.markdown(
+            "- **Google Calendar:** Open Settings → *Import & export* → select the `.ics` file → choose a calendar → *Import*.\n"
+            "- **Microsoft Outlook:** Open Calendar → *Add calendar* → *Upload from file* → select the `.ics` file.\n"
+            "- **Apple Calendar (iCal / iPhone / Mac):** Double-click (or tap) the `.ics` file to add all filtered events directly."
+        )
 
 
 def _render_rainout_tab() -> None:
@@ -604,7 +728,20 @@ def _render_rainout_tab() -> None:
 
             if st.button("Apply Rescheduled Plan to Active Schedule", type="primary"):
                 st.session_state["schedule_df"] = new_df
+                st.session_state["last_rainout_report"] = rep
+                st.session_state["last_rainout_as_of"] = as_of_d
                 st.session_state["rainout_preview"] = None
+                _log_audit(
+                    "rainout_rescheduled",
+                    f"Applied minimal-disruption rainout re-solve (as of {as_of_d}): {rep['rained_out_count']} rained out, {rep['teams_affected_count']} team(s) affected, {rep['events_moved_count']} future event(s) moved.",
+                    {
+                        "as_of_date": str(as_of_d),
+                        "rained_out_count": rep["rained_out_count"],
+                        "teams_affected": rep["teams_affected_list"],
+                        "events_moved_count": rep["events_moved_count"],
+                        "flex_levers_used": rep["flex_levers_used"],
+                    },
+                )
                 st.success("Applied rescheduled plan!")
                 st.rerun()
     else:
@@ -633,8 +770,26 @@ def _render_rainout_tab() -> None:
             if chosen_moves and st.button("Apply Selected Surgical Makeups", type="primary"):
                 st.session_state["schedule_df"] = apply_surgical_makeups(sched_df, cfg, chosen_moves)
                 st.session_state["surgical_cands"] = None
+                _log_audit(
+                    "rainout_rescheduled",
+                    f"Applied {len(chosen_moves)} surgical makeup(s) (as of {as_of_d}).",
+                    {"as_of_date": str(as_of_d), "surgical_moves": len(chosen_moves)},
+                )
                 st.success("Surgical makeups applied!")
                 st.rerun()
+
+    active_rep = (
+        st.session_state["rainout_preview"][1]
+        if st.session_state.get("rainout_preview") is not None
+        else st.session_state.get("last_rainout_report")
+    )
+    ui_tabs.render_rainout_notifications_panel(
+        season_id=_active_season_id(),
+        cfg=cfg,
+        disruption_report=active_rep,
+        as_of_date=st.session_state.get("last_rainout_as_of") or as_of_d,
+        log_audit=_log_audit,
+    )
 
 
 
@@ -861,6 +1016,11 @@ def _render_sidebar_shared_seasons() -> None:
                 if make_active:
                     storage.set_active_season_id(sid)
                 st.session_state["loaded_shared_season"] = sid
+                _log_audit(
+                    "season_saved",
+                    f"Saved shared season '{sid}' v{meta['version']} (guidelines: {meta.get('guidelines_version', '')}).",
+                    {"season_id": sid, "version": meta["version"], "guidelines_version": meta.get("guidelines_version", ""), "note": note},
+                )
                 st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
             except Exception as exc:
                 st.error(f"Save failed: {exc}")
@@ -913,6 +1073,7 @@ def _render_admin_tab() -> None:
             if st.form_submit_button("Add User", type="primary"):
                 try:
                     auth.create_user(new_email, new_name, new_pw, new_role)
+                    _log_audit("user_managed", f"Added user {auth.normalize_email(new_email)} ({new_role}).", {"op": "add", "target": auth.normalize_email(new_email), "role": new_role})
                     st.success(f"Added {auth.normalize_email(new_email)} as {new_role}.")
                     st.rerun()
                 except AuthError as exc:
@@ -931,6 +1092,7 @@ def _render_admin_tab() -> None:
             if st.form_submit_button("Reset Password"):
                 try:
                     auth.reset_password(target, pw)
+                    _log_audit("user_managed", f"Reset password for {target}.", {"op": "reset_password", "target": target})
                     st.success(f"Password reset for {target}.")
                 except AuthError as exc:
                     st.error(str(exc))
@@ -944,6 +1106,7 @@ def _render_admin_tab() -> None:
         if st.button(label, key="admin_active_btn"):
             try:
                 auth.set_user_active(target2, not rec["active"])
+                _log_audit("user_managed", f"Set user {target2} active={not rec['active']}.", {"op": "toggle_active", "target": target2, "active": not rec["active"]})
                 st.rerun()
             except AuthError as exc:
                 st.error(str(exc))
@@ -955,6 +1118,7 @@ def _render_admin_tab() -> None:
     if st.button("Remove User", key="admin_delete_btn", disabled=not confirm):
         try:
             auth.delete_user(target3)
+            _log_audit("user_managed", f"Removed user {target3}.", {"op": "delete", "target": target3})
             st.success(f"Removed {target3}.")
             st.rerun()
         except AuthError as exc:
@@ -983,7 +1147,15 @@ def main() -> None:
     )
 
     is_admin = _current_user().get("role") == "admin"
-    labels = ["Dashboard", "Season Inputs", "Schedule Explorer", "Rainout Rescheduler"]
+    labels = [
+        "Dashboard",
+        "Season Inputs",
+        "Schedule Explorer",
+        "Rainout Rescheduler",
+        "Guidelines",
+        "What-If & Q&A",
+        "Audit Log",
+    ]
     if is_admin:
         labels.append("Admin")
     tabs = st.tabs(labels)
@@ -995,8 +1167,14 @@ def main() -> None:
         _render_schedule_explorer_tab()
     with tabs[3]:
         _render_rainout_tab()
+    with tabs[4]:
+        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
+    with tabs[5]:
+        ui_tabs.render_whatif_tab(cfg, st.session_state.get("schedule_df"))
+    with tabs[6]:
+        ui_tabs.render_audit_tab(_active_season_id(), _current_user())
     if is_admin:
-        with tabs[4]:
+        with tabs[7]:
             _render_admin_tab()
 
 

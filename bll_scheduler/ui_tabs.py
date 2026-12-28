@@ -1,0 +1,376 @@
+"""
+Streamlit UI tab renderers for v2 features:
+  - Rainout Email & Copy-Paste RainedOut Notifications panel
+  - Versioned & Historized Guidelines tab
+  - Interactive What-If & Guidelines Assistant tab
+  - Season-Scoped Audit Log tab
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Callable, Dict, List, Optional
+
+import pandas as pd
+import streamlit as st
+
+from . import assistant, audit, guidelines, notifications
+from .config import SeasonConfig
+
+AuditFn = Callable[[str, str, Optional[Dict[str, Any]]], None]
+
+
+def render_rainout_notifications_panel(
+    season_id: str,
+    cfg: SeasonConfig,
+    disruption_report: Optional[Dict[str, Any]],
+    as_of_date: Any,
+    log_audit: AuditFn,
+) -> None:
+    """Render the free Email Notification + Copy-Paste RainedOut blurb panel."""
+    st.divider()
+    st.markdown("### Notify Affected Coaches, Families & Board (Free Email + RainedOut Blurb)")
+
+    contacts = notifications.load_contacts(season_id)
+    with st.expander(f"Manage Season Contacts ({len(contacts)} saved)", expanded=(len(contacts) == 0)):
+        st.caption(
+            "Maintain coaches, families, commissioners, and board members for targeted rainout emails. "
+            "You can edit rows directly below or import/export CSV."
+        )
+        c_imp, c_exp = st.columns([2, 1])
+        csv_up = c_imp.file_uploader("Import Contacts CSV (name, email, role, division, team)", type=["csv"], key="contacts_csv_upload")
+        if csv_up is not None:
+            up_key = f"{csv_up.name}:{csv_up.size}"
+            if st.session_state.get("_last_contacts_csv") != up_key:
+                imported = notifications.contacts_from_csv(csv_up.getvalue())
+                merged = notifications.save_contacts(season_id, list(contacts) + imported)
+                st.session_state["_last_contacts_csv"] = up_key
+                st.success(f"Imported {len(imported)} contact(s). Total saved: {len(merged)}.")
+                st.rerun()
+        c_exp.download_button(
+            "Export Contacts CSV",
+            data=notifications.contacts_to_csv(contacts),
+            file_name=f"{season_id}_contacts.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+
+        base_df = (
+            pd.DataFrame(contacts)
+            if contacts
+            else pd.DataFrame(columns=["name", "email", "role", "division", "team"])
+        )
+        edited_contacts = st.data_editor(
+            base_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "role": st.column_config.SelectboxColumn("role", options=list(notifications.VALID_ROLES)),
+            },
+            key="season_contacts_editor",
+        )
+        if st.button("Save Season Contacts", key="save_contacts_btn"):
+            saved = notifications.save_contacts(season_id, edited_contacts.to_dict(orient="records"))
+            st.success(f"Saved {len(saved)} contact(s) for this season.")
+            st.rerun()
+
+    if not disruption_report:
+        st.info("Run a Rainout Re-Solve preview (or apply a reschedule) above to auto-populate affected recipients, email draft, and RainedOut text blurb.")
+        return
+
+    affected_teams = disruption_report.get("teams_affected_list") or []
+    o1, o2 = st.columns(2)
+    inc_board = o1.checkbox("Include Board Members", value=True, key="notif_inc_board")
+    inc_comm = o2.checkbox("Include Division Commissioners", value=True, key="notif_inc_comm")
+
+    matched = notifications.select_affected_recipients(
+        contacts,
+        affected_teams,
+        include_board=inc_board,
+        include_commissioners=inc_comm,
+    )
+    matched_emails = [c["email"] for c in matched]
+    extra_raw = st.text_input(
+        "Additional recipient emails (comma-separated, optional)",
+        value="",
+        key="notif_extra_emails",
+    )
+    extra_emails = [e.strip() for e in extra_raw.split(",") if e.strip() and "@" in e]
+    all_recipients = list(dict.fromkeys(matched_emails + extra_emails))
+
+    st.caption(f"Matched **{len(matched_emails)}** contact(s) for affected teams ({len(affected_teams)} team(s)) + **{len(extra_emails)}** manual email(s) = **{len(all_recipients)}** recipient(s).")
+    if matched:
+        with st.expander("Preview Targeted Recipients"):
+            st.dataframe(pd.DataFrame(matched), width="stretch", hide_index=True)
+
+    draft = notifications.build_rainout_email_draft(cfg.season_label, disruption_report, as_of_date=as_of_date)
+    blurb = notifications.build_rainedout_sms_blurb(cfg.season_label, disruption_report)
+
+    st.markdown("#### Copy-Paste RainedOut SMS Blurb ($0)")
+    st.text_area("Ready to paste into RainedOut", value=blurb, height=90, key="rainedout_blurb_box")
+
+    st.markdown("#### Email Draft Preview & Send")
+    subj = st.text_input("Email Subject", value=draft["subject"], key="notif_email_subject")
+    body = st.text_area("Email Body", value=draft["text_body"], height=220, key="notif_email_body")
+
+    email_cfg = notifications.is_email_configured()
+    if email_cfg["configured"]:
+        st.caption(f"Email delivery provider ready: **{email_cfg['provider'].upper()}**.")
+    else:
+        st.info(
+            "Direct email sending is not configured on this server yet (set BLL_SMTP_HOST / BLL_SMTP_USER / BLL_SMTP_PASSWORD or RESEND_API_KEY). "
+            "You can preview and download a ready-to-send .eml draft right now."
+        )
+
+    eml_bytes = notifications.build_eml_bytes(subj, body, all_recipients, html_body=draft.get("html_body"))
+    confirm_send = st.checkbox(
+        f"I have reviewed the draft and confirm sending to {len(all_recipients)} recipient(s).",
+        value=False,
+        key="notif_confirm_send",
+    )
+    b1, b2 = st.columns(2)
+    if b1.button("Send Email Notification", type="primary", width="stretch", disabled=not confirm_send, key="notif_send_btn"):
+        try:
+            res = notifications.send_email_notification(
+                all_recipients,
+                subj,
+                body,
+                html_body=draft.get("html_body"),
+                dry_run=(not email_cfg["configured"]),
+            )
+            if res["sent"]:
+                st.success(res["message"])
+                log_audit(
+                    "email_sent",
+                    f"Sent rainout email '{subj}' to {res['recipient_count']} recipient(s) via {res['provider']}.",
+                    {"subject": subj, "recipient_count": res["recipient_count"], "provider": res["provider"]},
+                )
+            else:
+                st.warning(res["message"])
+        except Exception as exc:
+            st.error(f"Email error: {exc}")
+
+    b2.download_button(
+        "Download .eml Draft",
+        data=eml_bytes,
+        file_name=f"{season_id}_rainout_notice.eml",
+        mime="message/rfc822",
+        width="stretch",
+    )
+
+
+def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn) -> None:
+    """Render the Versioned & Historized Master Guidelines tab."""
+    st.subheader("Master Scheduling Guidelines (Versioned & Historized)")
+    versions = guidelines.list_guideline_versions()
+    current = guidelines.get_current_guidelines()
+
+    top1, top2, top3 = st.columns([2, 1, 1])
+    top1.markdown(
+        f"**Active Version:** `{current['version_label']}` · Updated `{current['created_at']}` by **{current['updated_by']}**"
+    )
+    top2.link_button("Open Google Doc (Drive)", current["drive_doc_url"], width="stretch")
+    top3.link_button("Open Master .docx (Drive)", current["drive_docx_url"], width="stretch")
+
+    st.divider()
+    labels = [f"{v['version_label']} ({v['version_id']}) — {v['created_at'][:10]}" for v in versions]
+    pick_idx = st.selectbox(
+        "Select Guidelines Version to View",
+        options=list(range(len(versions))),
+        format_func=lambda i: labels[i],
+        key="guidelines_version_picker",
+    )
+    chosen_meta = versions[pick_idx]
+    chosen = guidelines.get_guideline_version(chosen_meta["version_id"])
+
+    st.caption(f"**Changelog:** {chosen.get('changelog', '')} · **Author:** {chosen.get('updated_by', '')}")
+    st.download_button(
+        f"Download {chosen['version_label']} (.md)",
+        data=chosen["content_md"].encode("utf-8"),
+        file_name=f"{chosen['version_id']}.md",
+        mime="text/markdown",
+    )
+    with st.expander("Read Full Guidelines Document", expanded=True):
+        st.markdown(chosen["content_md"])
+
+    if user.get("role") == "admin":
+        st.divider()
+        st.markdown("#### Publish New Guidelines Revision (Admin)")
+        st.caption("Every previous version is automatically archived and stays readable above. Newly saved seasons will be stamped with the new version.")
+        with st.form("publish_guidelines_form"):
+            new_label = st.text_input("New Version Label (e.g. Spring 2027 v1.0)", value="")
+            new_changelog = st.text_input("Changelog Summary", value="")
+            new_md = st.text_area("Guidelines Markdown Content", value=current["content_md"], height=260)
+            if st.form_submit_button("Publish New Revision", type="primary"):
+                try:
+                    who = f"{user.get('name', '')} <{user.get('email', '')}>".strip()
+                    rec = guidelines.save_new_guideline_version(
+                        version_label=new_label,
+                        content_md=new_md,
+                        changelog=new_changelog,
+                        updated_by=who,
+                    )
+                    log_audit(
+                        "guidelines_updated",
+                        f"Published guidelines revision '{rec['version_label']}' ({rec['version_id']}).",
+                        {"version_id": rec["version_id"], "version_label": rec["version_label"], "changelog": rec["changelog"]},
+                    )
+                    st.success(f"Published {rec['version_label']}! Prior revision archived.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+
+
+def render_whatif_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
+    """Render the Interactive What-If & Guidelines Assistant tab."""
+    st.subheader("Interactive What-If & Guidelines Assistant")
+    llm_status = assistant.is_llm_configured()
+    cur_gl = guidelines.get_current_guidelines()
+
+    if llm_status["configured"]:
+        st.caption(
+            f"Mode: **Live AI ({llm_status['provider'].upper()} / {llm_status['model']})** · "
+            f"Grounded in Guidelines **{cur_gl['version_label']}** + active config & schedule."
+        )
+    else:
+        st.caption(
+            f"Mode: **Built-In Local Assistant (Zero API Key)** · "
+            f"Grounded in Guidelines **{cur_gl['version_label']}**, live schedule stats, and read-only field-closure simulations."
+        )
+
+    with st.expander("How to optionally enable full conversational AI (LLM API Key)"):
+        st.markdown(
+            "This tab works out of the box with no API key for rule lookups, team/field stats, and read-only field-closure simulations. "
+            "If an admin later wants full natural-language AI chat, sign in at **console.x.ai** (or OpenAI), add a small prepaid credit ($5–$10 goes a long way for 5–8 users), "
+            "generate an API key, and set `XAI_API_KEY` (or `OPENAI_API_KEY`) in the app server environment variables. Users never see the key or need their own accounts."
+        )
+
+    # Quick-Action Read-Only What-If Field Closure Simulator
+    st.markdown("#### Quick What-If: Field Closure / Rainout Simulator (Read-Only)")
+    all_fields: List[str] = []
+    for d in cfg.divisions:
+        for fn in list(d.game_fields) + list(d.overflow_game_fields) + list(d.practice_fields) + list(d.overflow_practice_fields):
+            if fn and fn not in all_fields:
+                all_fields.append(fn)
+    if sched_df is not None and not sched_df.empty:
+        for fn in sched_df["Field"].dropna().unique().tolist():
+            if fn and fn not in all_fields:
+                all_fields.append(fn)
+    all_fields = sorted(all_fields)
+
+    q1, q2, q3 = st.columns([2, 2, 1])
+    sim_field = q1.selectbox("Field", all_fields or ["Weston"], key="whatif_sim_field")
+    default_dt = cfg.games_start
+    if sched_df is not None and not sched_df.empty:
+        act_dates = sorted(sched_df[sched_df["Type"].isin(["Game", "Practice"])]["Date"].unique().tolist())
+        if act_dates:
+            default_dt = act_dates[min(len(act_dates) // 2, len(act_dates) - 1)]
+    sim_date = q2.date_input("Date", value=default_dt if isinstance(default_dt, date) else cfg.games_start, key="whatif_sim_date")
+    if q3.button("Simulate Closure", type="primary", width="stretch", key="whatif_sim_btn"):
+        sim = assistant.simulate_field_closure(cfg, sched_df, sim_field, sim_date, allow_overflow=True)
+        st.session_state["whatif_last_sim"] = sim
+
+    if st.session_state.get("whatif_last_sim") is not None:
+        st.markdown(st.session_state["whatif_last_sim"]["summary_markdown"])
+
+    st.divider()
+    st.markdown("#### Ask About Guidelines, Teams, or What-If Scenarios")
+    if "whatif_chat_history" not in st.session_state:
+        st.session_state["whatif_chat_history"] = []
+
+    for msg in st.session_state["whatif_chat_history"]:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    with st.form("whatif_chat_form", clear_on_submit=True):
+        prompt = st.text_input(
+            "Ask a question (e.g. 'What is the rule on third meetings?', 'What if Weston is closed 2026-10-03?', or 'How many games does AL-1 have?')",
+            key="whatif_prompt_input",
+        )
+        c_ask, c_clr = st.columns([3, 1])
+        asked = c_ask.form_submit_button("Ask Assistant", type="primary", width="stretch")
+        cleared = c_clr.form_submit_button("Clear Chat", width="stretch")
+        if cleared:
+            st.session_state["whatif_chat_history"] = []
+            st.rerun()
+        if asked and prompt.strip():
+            st.session_state["whatif_chat_history"].append({"role": "user", "content": prompt.strip()})
+            ans = assistant.answer_question(
+                prompt.strip(),
+                cfg,
+                schedule_df=sched_df,
+                guidelines=cur_gl,
+                chat_history=st.session_state["whatif_chat_history"][:-1],
+            )
+            st.session_state["whatif_chat_history"].append({"role": "assistant", "content": ans["answer"]})
+            st.rerun()
+
+
+def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
+    """Render the Season-Scoped Audit Log tab."""
+    st.subheader(f"Season Audit Log — `{season_id}`")
+    st.caption("Tracks who changed the configuration, solved schedules, ran rainouts, published guidelines, or sent emails for this season.")
+
+    entries = audit.load_audit_log(season_id, newest_first=True)
+    if not entries:
+        st.info("No audit entries recorded for this season yet. Actions you take (saving Season Inputs, generating schedules, applying rainouts, etc.) will appear here automatically.")
+    else:
+        users_avail = sorted({(e.get("user_name") or e.get("user_email") or "Unknown") for e in entries})
+        actions_avail = sorted({str(e.get("action") or "") for e in entries})
+        f1, f2, f3 = st.columns([2, 2, 1])
+        sel_users = f1.multiselect("Filter by User", users_avail, default=users_avail, key="audit_filter_users")
+        sel_actions = f2.multiselect("Filter by Action", actions_avail, default=actions_avail, key="audit_filter_actions")
+
+        shown = [
+            e for e in entries
+            if (e.get("user_name") or e.get("user_email") or "Unknown") in sel_users
+            and str(e.get("action") or "") in sel_actions
+        ]
+        f3.download_button(
+            "Download CSV",
+            data=audit.audit_log_to_csv(shown),
+            file_name=f"{season_id}_audit_log.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Timestamp (UTC)": e.get("timestamp_utc", ""),
+                    "User": e.get("user_name") or e.get("user_email") or "Unknown",
+                    "Action": e.get("action", ""),
+                    "Summary": e.get("summary", ""),
+                }
+                for e in shown
+            ]),
+            width="stretch",
+            hide_index=True,
+        )
+
+        st.markdown("#### Detailed Change Diffs")
+        for e in shown[:25]:
+            label = f"{e.get('timestamp_utc', '')} · {e.get('action', '')} · {e.get('summary', '')}"
+            with st.expander(label):
+                st.write(f"**User:** {e.get('user_name', '')} (`{e.get('user_email', '')}`)")
+                if e.get("diff"):
+                    st.json(e["diff"])
+                else:
+                    st.caption("No structured diff payload for this entry.")
+
+    archives = audit.list_audit_archives(season_id)
+    if archives:
+        with st.expander(f"Archived Prior-Season Audit Logs ({len(archives)})"):
+            for a in archives:
+                st.write(f"- `{a}`")
+
+    if user.get("role") == "admin":
+        st.divider()
+        st.markdown("#### Roll Over for Next Season (Admin)")
+        st.caption("Archives the current audit entries safely to disk and resets the active log for a fresh season.")
+        confirm_roll = st.checkbox("Confirm archive & reset of current season audit log", key="audit_rollover_confirm")
+        if st.button("Archive & Reset for Next Season", disabled=not confirm_roll, key="audit_rollover_btn"):
+            who = f"{user.get('name', '')} <{user.get('email', '')}>".strip()
+            res = audit.archive_and_reset_audit_log(season_id, archived_by=who)
+            st.success(f"Archived {res['archived_count']} entry(ies) and reset audit log for next season.")
+            st.rerun()

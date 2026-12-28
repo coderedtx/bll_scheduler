@@ -173,6 +173,7 @@ def save_season_state(
     schedule_df: Optional[pd.DataFrame],
     saved_by: str,
     note: str = "",
+    guidelines_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Save (or overwrite) a named shared season. Overwrites keep a versioned backup.
 
@@ -190,8 +191,16 @@ def save_season_state(
     df = schedule_df if schedule_df is not None else pd.DataFrame(columns=SCHEDULE_COLUMNS)
     attrs = _json_safe(dict(getattr(df, "attrs", {}) or {}))
 
+    if not guidelines_version:
+        try:
+            from .guidelines import get_current_guidelines
+            guidelines_version = str(get_current_guidelines().get("version_label") or "Fall 2026 RevA")
+        except Exception:
+            guidelines_version = "Fall 2026 RevA"
+
     metadata = {
         "season_id": sid,
+        "guidelines_version": str(guidelines_version),
         "season_label": cfg.season_label,
         "league_name": cfg.league_name,
         "saved_by": str(saved_by or ""),

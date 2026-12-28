@@ -30,3 +30,10 @@
   - **UI (`app.py`):** Bellaire-branded sign-in gate, sidebar account + Sign Out, Shared Seasons controls, and an admin-only **Admin** tab.
   - **Deployment:** `Dockerfile`, `.dockerignore`, `render.yaml` (persistent 1 GB disk at `/data`), and `docs/DEPLOYMENT_GUIDE.md` covering hosting, user setup, the `scheduler.bellairell.org` CNAME, and linking from the WordPress site.
   - **Affected tests:** `tests/test_auth_and_storage.py` (new); `tests/test_generic_engine_and_rainouts.py` Streamlit smoke now sets `BLL_AUTH_DISABLED=1` because sign-in is on by default.
+
+- 2026-12-28 (v2 Operational Features — Audit Log, Free Email/RainedOut Alerts, Filtered `.ics` Calendar Export, Versioned Guidelines, What-If Assistant, Living Master Context):
+  - **Approval:** Authorized by Cody Moore in conversation (decided on free email + copy-paste RainedOut blurb for now, season-scoped audit log, filtered calendar granularity, versioned guidelines, and ongoing `.md` context in Drive).
+  - **Added modules:** `bll_scheduler/audit.py`, `bll_scheduler/guidelines.py`, `bll_scheduler/notifications.py`, `bll_scheduler/assistant.py`, `bll_scheduler/ui_tabs.py`.
+  - **Updated modules:** `bll_scheduler/exports.py` (RFC 5545 `.ics` export with `America/Chicago` VTIMEZONE), `bll_scheduler/storage.py` (`guidelines_version` stamping), `bll_scheduler/__init__.py`, `app.py` (expanded Schedule Explorer filters + `.ics` button, sidebar/dashboard Guidelines links, rainout notification panel, and new `Guidelines`, `What-If & Q&A`, and `Audit Log` tabs).
+  - **Docs:** Added `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive `Bellaire Little League/Scheduling App`).
+  - **Affected tests:** `tests/test_app_features.py` (6 new tests including 8-tab Streamlit `AppTest` smoke test); all existing suites verified with zero regressions.
