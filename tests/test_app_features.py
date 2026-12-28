@@ -223,8 +223,13 @@ def test_notifications_recipients_draft_blurb_and_dry_run():
 def test_guidelines_versioning_and_storage_stamp():
     with _TempEnv():
         cfg, sched_df = _get_sample_solved()
-        v1 = get_current_guidelines()
+        active = get_current_guidelines()
+        assert active["version_label"] == "RevB — Dec 28, 2026"
+        versions_seeded = list_guideline_versions()
+        assert len(versions_seeded) == 2
+        v1 = get_guideline_version(versions_seeded[-1]["version_id"])
         assert v1["version_label"] == "Fall 2026 RevA"
+        assert v1["version_id"].startswith("v001")
         assert len(v1["content_md"]) > 100
         assert "docs.google.com" in v1["drive_doc_url"]
 
@@ -236,9 +241,10 @@ def test_guidelines_versioning_and_storage_stamp():
         )
         assert v2["version_label"] == "Spring 2027 v1.0"
         versions = list_guideline_versions()
-        assert len(versions) == 2
+        assert len(versions) == 3
         assert versions[0]["version_id"] == v2["version_id"]
-        assert versions[1]["version_id"] == v1["version_id"]
+        assert versions[-1]["version_id"] == v1["version_id"]
+        assert v2["version_number"] == 3
 
         archived_v1 = get_guideline_version(v1["version_id"])
         assert archived_v1["content_md"] == v1["content_md"]
@@ -277,6 +283,151 @@ def test_assistant_guidelines_and_field_closure():
         assert "What-If Simulation" in sim["summary_markdown"]
         assert len(sched_df) == orig_len
 
+
+
+
+
+def _write_legacy_v001_store(data_dir: Path) -> str:
+    """Simulate Cody's live Render disk before RevB: history contains only v001."""
+    import json
+    from bll_scheduler.guidelines import guidelines_dir
+
+    gdir = guidelines_dir()
+    gdir.mkdir(parents=True, exist_ok=True)
+    baseline = (REPO_ROOT / "MASTER_RULES.md").read_text(encoding="utf-8")
+    filename = "v001_fall-2026-reva.md"
+    (gdir / filename).write_text(baseline, encoding="utf-8")
+    rec = {
+        "version_id": "v001_fall-2026-reva",
+        "version_label": "Fall 2026 RevA",
+        "version_number": 1,
+        "created_at": "2026-09-04T12:00:00+00:00",
+        "updated_by": "System (Baseline)",
+        "changelog": "Initial baseline imported from Bellaire Little League Master Scheduling Reference (04 September 2026, RevA).",
+        "drive_doc_url": "https://docs.google.com/document/d/1oJASCRHK2VSZ45MLQIFoaEzb6lsReTHgRvbnKZ16PrE/edit",
+        "drive_docx_url": "https://drive.google.com/file/d/1GvSQPXxiEumS7IPOZWqfGqf-2tCOH_o5/view",
+        "filename": filename,
+    }
+    (gdir / "history.json").write_text(json.dumps([rec], indent=2), encoding="utf-8")
+    return baseline
+
+
+def test_fresh_store_seeds_reva_and_revb():
+    with _TempEnv():
+        versions = list_guideline_versions()  # newest first
+        assert len(versions) == 2
+        assert versions[0]["version_label"] == "RevB — Dec 28, 2026"
+        assert versions[0]["version_id"].startswith("v002")
+        assert versions[0]["version_number"] == 2
+        assert versions[1]["version_label"] == "Fall 2026 RevA"
+        assert versions[1]["version_id"] == "v001_fall-2026-reva"
+
+        current = get_current_guidelines()
+        assert current["version_label"] == "RevB — Dec 28, 2026"
+        assert "Revision B Addendum (December 28, 2026)" in current["content_md"]
+        assert "soft, relaxable preference" in current["content_md"]
+        # September 4 baseline rules remain in the RevB document.
+        assert "Hard end-of-season rule" in current["content_md"]
+
+        v1 = get_guideline_version("v001_fall-2026-reva")
+        assert v1["content_md"] == (REPO_ROOT / "MASTER_RULES.md").read_text(encoding="utf-8")
+
+        # Re-reading must not duplicate RevB.
+        assert len(list_guideline_versions()) == 2
+
+
+def test_existing_v001_store_upgrades_to_revb():
+    with _TempEnv() as data_dir:
+        baseline = _write_legacy_v001_store(data_dir)
+        versions = list_guideline_versions()
+        assert len(versions) == 2
+        assert versions[0]["version_label"] == "RevB — Dec 28, 2026"
+        assert versions[0]["version_id"].startswith("v002")
+        assert versions[1]["version_id"] == "v001_fall-2026-reva"
+        assert versions[1]["version_label"] == "Fall 2026 RevA"
+
+        current = get_current_guidelines()
+        assert current["version_label"] == "RevB — Dec 28, 2026"
+        archived = get_guideline_version("v001_fall-2026-reva")
+        assert archived["content_md"] == baseline
+        assert archived["created_at"] == "2026-09-04T12:00:00+00:00"
+
+        # A later user revision becomes active and is never reset by re-initialization.
+        v3 = save_new_guideline_version(
+            version_label="RevC — Board edit",
+            content_md=current["content_md"] + "\n\nBoard note.\n",
+            changelog="Board edit after RevB.",
+            updated_by="Cody",
+        )
+        assert v3["version_number"] == 3
+        again = list_guideline_versions()
+        assert len(again) == 3
+        assert get_current_guidelines()["version_label"] == "RevC — Board edit"
+        assert [v["version_label"] for v in reversed(again)] == [
+            "Fall 2026 RevA",
+            "RevB — Dec 28, 2026",
+            "RevC — Board edit",
+        ]
+
+
+def test_user_revision_after_v001_is_not_overwritten_by_revb_seed():
+    with _TempEnv() as data_dir:
+        import json
+        from bll_scheduler.guidelines import guidelines_dir
+
+        _write_legacy_v001_store(data_dir)
+        gdir = guidelines_dir()
+        history = json.loads((gdir / "history.json").read_text(encoding="utf-8"))
+        user_file = "v002_spring-2027-board.md"
+        (gdir / user_file).write_text("# Spring 2027 Board Guidelines\n", encoding="utf-8")
+        history.append({
+            "version_id": "v002_spring-2027-board",
+            "version_label": "Spring 2027 Board",
+            "version_number": 2,
+            "created_at": "2026-12-20T12:00:00+00:00",
+            "updated_by": "Cody",
+            "changelog": "User revision published before RevB shipped.",
+            "drive_doc_url": history[0]["drive_doc_url"],
+            "drive_docx_url": history[0]["drive_docx_url"],
+            "filename": user_file,
+        })
+        (gdir / "history.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
+
+        versions = list_guideline_versions()
+        assert len(versions) == 2
+        assert get_current_guidelines()["version_label"] == "Spring 2027 Board"
+        assert all("RevB" not in v["version_label"] for v in versions)
+
+
+def test_assistant_answers_revb_rules():
+    with _TempEnv():
+        cfg, sched_df = _get_sample_solved()
+        current = get_current_guidelines()
+        assert current["version_label"] == "RevB — Dec 28, 2026"
+
+        coach = answer_local(
+            "Are multi-team coach conflicts a soft constraint?",
+            cfg,
+            schedule_df=sched_df,
+        )
+        assert coach["mode"] == "local_guidelines"
+        assert coach["found"] is True
+        assert coach["guidelines_version"] == "RevB — Dec 28, 2026"
+        coach_text = coach["answer"].lower()
+        assert "coach" in coach_text
+        assert "soft" in coach_text
+
+        rain = answer_local(
+            "On rainout rescheduling, does the scheduler prefer moving practices over games?",
+            cfg,
+            schedule_df=sched_df,
+        )
+        assert rain["mode"] == "local_guidelines"
+        assert rain["found"] is True
+        rain_text = rain["answer"].lower()
+        assert "practice" in rain_text
+        assert "game" in rain_text
+        assert "prefer" in rain_text
 
 
 def _assert_about_tab(at) -> None:
@@ -343,7 +494,11 @@ if __name__ == "__main__":
         test_ics_export_full_and_filtered,
         test_notifications_recipients_draft_blurb_and_dry_run,
         test_guidelines_versioning_and_storage_stamp,
+        test_fresh_store_seeds_reva_and_revb,
+        test_existing_v001_store_upgrades_to_revb,
+        test_user_revision_after_v001_is_not_overwritten_by_revb_seed,
         test_assistant_guidelines_and_field_closure,
+        test_assistant_answers_revb_rules,
         test_streamlit_app_renders_all_v2_tabs,
     ]
     passed = 0

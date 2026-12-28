@@ -11,6 +11,7 @@ The **Bellaire Little League Scheduling App** is a generic, configuration-driven
 - **Primary Users:** 5–8 authorized BLL schedulers / board members (email + password allowlist).
 - **Google Drive Home:** `Bellaire Little League/Scheduling App`
 - **Master Rules Reference (Baseline):** `Fall 2026 RevA` ([Google Doc](https://docs.google.com/document/d/1oJASCRHK2VSZ45MLQIFoaEzb6lsReTHgRvbnKZ16PrE/edit) | [Master .docx](https://drive.google.com/file/d/1GvSQPXxiEumS7IPOZWqfGqf-2tCOH_o5/view))
+- **Active Master Scheduling Guidelines:** `RevB (Dec 28, 2026)` is now the active guidelines version (`v002`, label `RevB — Dec 28, 2026`). It keeps every September 4, 2026 Revision A rule and adds the Revision B Addendum: end-of-season game preference is soft; ordered flex rules are fallback-only and reported; multi-team coach conflict avoidance is soft; rainout rescheduling locks completed events and prefers moving practices over games; and the scheduler supports Fall, Spring, or any custom BLL season. `Fall 2026 RevA` remains archived as `v001` in Guidelines history. Source: `docs/Master_Scheduling_Rules_RevB_28Dec2026.md`. Drive copy: [Bellaire Little League Master Scheduling Guidelines - RevB (28 Dec 2026)](https://docs.google.com/document/d/1L_zvBvEvKQRt-Vk7ef7fDhgQ3QRB8MMAwsKDzW3xJV8/edit). The September 4 RevA Google Doc and `.docx` remain the historical archive. On an existing Render `/data` disk that still has only `v001`, the app appends RevB as the active `v002` on startup and does not overwrite a later user-published revision.
 
 ---
 
@@ -29,7 +30,7 @@ bll_scheduler/
   auth.py                          # Salted PBKDF2-SHA256 allowlist auth & user management
   storage.py                       # Atomic shared season storage + versioned backups + guidelines stamping
   audit.py                         # Season-scoped Audit Log, config before/after diffs, season rollover
-  guidelines.py                    # Versioned & historized Master Guidelines store (auto-bootstrapped)
+  guidelines.py                    # Versioned & historized Master Guidelines store (seeds v001 RevA + active v002 RevB)
   notifications.py                 # Free Email (SMTP / Resend / .eml) + Copy-Paste RainedOut SMS blurb
   assistant.py                     # What-If & Guidelines Q&A (Local zero-API-key mode + optional Live LLM)
   ui_tabs.py                       # Streamlit renderers for About the Scheduler (incl. Ask the Scheduler), Guidelines, Daily Field Sheets, Audit Log, Notifications
@@ -43,7 +44,7 @@ tests/
   test_generic_engine_and_rainouts.py # 4 tests: non-BLL league, minimal-disruption rainouts, Fall 2026, Sept 11
   test_sept11_replication.py       # 6 tests: 38-team Sept 11 published schedule benchmark
   test_auth_and_storage.py         # 8 tests: PBKDF2 auth, last-admin protection, shared storage + login gate
-  test_app_features.py             # 6 tests: Audit Log, .ics export, Email/RainedOut, Guidelines, Assistant, About-tab UI smoke
+  test_app_features.py             # 10 tests: Audit Log, .ics export, Email/RainedOut, Guidelines incl. RevB seeding/upgrade, Assistant, About-tab UI smoke
   test_v3_coach_and_daily_sheets.py # 10 tests: soft coach conflicts, filtered CSV, Daily Field Sheets, practice-first rainouts, BLL Website JSON export
 ```
 

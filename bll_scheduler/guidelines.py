@@ -5,7 +5,14 @@ Stores versioned Markdown files and metadata under BLL_DATA_DIR/guidelines/:
     history.json               Ordered list of version records (oldest -> newest)
     v001_fall-2026-reva.md     Archived Markdown text for each revision
 
-Automatically bootstraps from the repository MASTER_RULES.md as Fall 2026 RevA.
+Automatically bootstraps from the repository MASTER_RULES.md as Fall 2026 RevA
+(v001), then registers docs/Master_Scheduling_Rules_RevB_28Dec2026.md as
+RevB — Dec 28, 2026 (v002, active).
+
+An already-initialized disk that still has only the v001 baseline is upgraded
+in place: RevB is appended as v002 and becomes active, while v001 stays in
+history unchanged. If any later revision already exists (a user-authored
+revision, or RevB itself), history is left exactly as it is.
 """
 
 from __future__ import annotations
@@ -26,6 +33,22 @@ DEFAULT_DRIVE_DOCX_URL = (
 )
 DEFAULT_VERSION_LABEL = "Fall 2026 RevA"
 HISTORY_FILENAME = "history.json"
+
+REVB_VERSION_LABEL = "RevB — Dec 28, 2026"
+REVB_SOURCE_RELPATH = Path("docs") / "Master_Scheduling_Rules_RevB_28Dec2026.md"
+REVB_CHANGELOG = (
+    "Revision B (December 28, 2026). Retains every September 4, 2026 Revision A rule and adds five refinements: "
+    "(1) ending the season on a game is a soft, relaxable preference; "
+    "(2) ordered flex rules activate one by one, in priority order, only when strict rules cannot produce a feasible schedule, and every activated flex rule is reported; "
+    "(3) multi-team coach conflict avoidance, including across divisions, is a soft, relaxable preference; "
+    "(4) minimal-disruption rainout rescheduling locks completed events and prefers shifting practices over moving games; "
+    "(5) generic multi-season support for Fall, Spring, or any custom BLL season, with filtered exports, Daily Field Sheets, and BLL Website JSON export."
+)
+REVB_DRIVE_DOC_URL = (
+    "https://docs.google.com/document/d/1L_zvBvEvKQRt-Vk7ef7fDhgQ3QRB8MMAwsKDzW3xJV8/edit"
+)
+# RevB was published as a native Google Doc; there is no separate RevB .docx.
+REVB_DRIVE_DOCX_URL = REVB_DRIVE_DOC_URL
 
 
 def _repo_root() -> Path:
@@ -56,10 +79,96 @@ def _read_history_raw() -> List[Dict[str, Any]]:
         return []
 
 
+def _baseline_record(content_md: str) -> Dict[str, Any]:
+    version_id = f"v001_{_slug(DEFAULT_VERSION_LABEL)}"
+    return {
+        "version_id": version_id,
+        "version_label": DEFAULT_VERSION_LABEL,
+        "version_number": 1,
+        "created_at": _now_iso(),
+        "updated_by": "System (Baseline)",
+        "changelog": "Initial baseline imported from Bellaire Little League Master Scheduling Reference (04 September 2026, RevA).",
+        "drive_doc_url": DEFAULT_DRIVE_DOC_URL,
+        "drive_docx_url": DEFAULT_DRIVE_DOCX_URL,
+        "filename": f"{version_id}.md",
+    }
+
+
+def _load_revb_markdown(repo_root: Optional[Path] = None) -> Optional[str]:
+    root = Path(repo_root) if repo_root else _repo_root()
+    path = root / REVB_SOURCE_RELPATH
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8").strip()
+    return text or None
+
+
+def _history_has_revb(history: List[Dict[str, Any]]) -> bool:
+    for rec in history:
+        label = str(rec.get("version_label") or "").strip().lower()
+        vid = str(rec.get("version_id") or "").strip().lower()
+        if label == REVB_VERSION_LABEL.lower() or "revb" in vid or label.startswith("revb"):
+            return True
+    return False
+
+
+def _is_baseline_only(history: List[Dict[str, Any]]) -> bool:
+    """True when history is exactly the untouched v001 Fall 2026 RevA baseline."""
+    if len(history) != 1:
+        return False
+    rec = history[0]
+    vid = str(rec.get("version_id") or "")
+    label = str(rec.get("version_label") or "").strip()
+    try:
+        number = int(rec.get("version_number", 1))
+    except (TypeError, ValueError):
+        number = 1
+    return number == 1 and (vid.startswith("v001") or label == DEFAULT_VERSION_LABEL)
+
+
+def _append_revb(history: List[Dict[str, Any]], repo_root: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Append RevB as the next version (v002 on a baseline-only store) and make it active."""
+    content_md = _load_revb_markdown(repo_root)
+    if content_md is None:
+        return history
+
+    prev = history[-1]
+    next_num = int(prev.get("version_number", len(history))) + 1
+    version_id = f"v{next_num:03d}_{_slug(REVB_VERSION_LABEL)}"
+    filename = f"{version_id}.md"
+    gdir = guidelines_dir()
+    gdir.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(gdir / filename, content_md + "\n")
+
+    rec: Dict[str, Any] = {
+        "version_id": version_id,
+        "version_label": REVB_VERSION_LABEL,
+        "version_number": next_num,
+        "created_at": _now_iso(),
+        "updated_by": "System (Revision B)",
+        "changelog": REVB_CHANGELOG,
+        "drive_doc_url": REVB_DRIVE_DOC_URL,
+        "drive_docx_url": REVB_DRIVE_DOCX_URL,
+        "filename": filename,
+    }
+    updated = list(history) + [rec]
+    _atomic_write_text(_history_path(), json.dumps(updated, indent=2))
+    return updated
+
+
 def ensure_guidelines_initialized(repo_root: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Bootstrap v001 from MASTER_RULES.md if no guideline history exists yet."""
+    """Bootstrap guidelines, and seed RevB without disturbing later user revisions.
+
+    - Brand-new disk: seed v001 (Fall 2026 RevA), then v002 (RevB — Dec 28, 2026, active).
+    - Existing disk with only v001: append RevB as v002 (active) and keep v001 in history.
+    - Any store that already has RevB, or any revision after v001: leave history unchanged.
+    """
     history = _read_history_raw()
     if history:
+        if _history_has_revb(history):
+            return history
+        if _is_baseline_only(history):
+            return _append_revb(history, repo_root)
         return history
 
     root = Path(repo_root) if repo_root else _repo_root()
@@ -74,23 +183,10 @@ def ensure_guidelines_initialized(repo_root: Optional[Path] = None) -> List[Dict
 
     gdir = guidelines_dir()
     gdir.mkdir(parents=True, exist_ok=True)
-    version_id = f"v001_{_slug(DEFAULT_VERSION_LABEL)}"
-    filename = f"{version_id}.md"
-    _atomic_write_text(gdir / filename, content_md)
-
-    rec: Dict[str, Any] = {
-        "version_id": version_id,
-        "version_label": DEFAULT_VERSION_LABEL,
-        "version_number": 1,
-        "created_at": _now_iso(),
-        "updated_by": "System (Baseline)",
-        "changelog": "Initial baseline imported from Bellaire Little League Master Scheduling Reference (04 September 2026, RevA).",
-        "drive_doc_url": DEFAULT_DRIVE_DOC_URL,
-        "drive_docx_url": DEFAULT_DRIVE_DOCX_URL,
-        "filename": filename,
-    }
+    rec = _baseline_record(content_md)
+    _atomic_write_text(gdir / rec["filename"], content_md)
     _atomic_write_text(_history_path(), json.dumps([rec], indent=2))
-    return [rec]
+    return _append_revb([rec], repo_root)
 
 
 def list_guideline_versions() -> List[Dict[str, Any]]:
