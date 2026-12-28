@@ -25,6 +25,7 @@ from .config import (
     format_time_str,
     parse_optional_date,
     time_to_minutes,
+    field_prefers_solo_practices,
 )
 from .solver import (
     add_game_spacing_constraints,
@@ -403,6 +404,7 @@ def reoptimize_minimal_disruption(
         moved_game_vars: List[cp_model.IntVar] = []
         moved_practice_vars: List[cp_model.IntVar] = []
         overflow_occ_vars: List[cp_model.IntVar] = []
+        prefer_solo_shared_vars: List[cp_model.IntVar] = []
         last_prac_vars: List[cp_model.IntVar] = []
         ha_imb_vars: List[cp_model.IntVar] = []
         ha_viol_vars: List[cp_model.IntVar] = []
@@ -658,11 +660,16 @@ def reoptimize_minimal_disruption(
                         team_pre_f[t].append(tv)
                     else:
                         team_in_f[t].append(tv)
-                if allow_solo:
+                prefer_solo_here = field_prefers_solo_practices(config, ps["field"])
+                if allow_solo or prefer_solo_here:
                     model.Add(sum(tvs) >= occ)
                     model.Add(sum(tvs) <= 2 * occ)
                 else:
                     model.Add(sum(tvs) == 2 * occ)
+                if prefer_solo_here:
+                    shared = model.NewBoolVar(f"rpsolo_{_safe_name(code)}_{pidx}")
+                    model.Add(shared >= sum(tvs) - 1)
+                    prefer_solo_shared_vars.append(shared)
                 iv = model.NewOptionalIntervalVar(
                     ps["start"], ps["duration"], ps["start"] + ps["duration"],
                     occ, f"rpiv_{_safe_name(code)}_{pidx}",
@@ -857,6 +864,8 @@ def reoptimize_minimal_disruption(
             + 5 * sum(ha_imb_vars)
             + 500 * sum(ha_viol_vars)
             + 500 * sum(prem_3rd_vars)
+            # Soft Prefer Solo Practices tie-breaker (far below any disruption weight)
+            + 2 * sum(prefer_solo_shared_vars)
         )
 
         solver = cp_model.CpSolver()

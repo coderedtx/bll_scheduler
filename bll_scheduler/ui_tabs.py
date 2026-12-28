@@ -601,6 +601,7 @@ ABOUT_SOFT_PREFERENCES: List[tuple] = [
     ("Multi-team coach avoidance:", "Minimizes overlapping games or practices for coaches managing two or more teams, including across divisions."),
     ("Minimal-disruption rainouts (practices over games):", "Disturbs the fewest possible teams when re-solving rainouts and strongly prefers shifting practices rather than moving games."),
     ("Standard slots before overflow:", "Fills regular weekly slots first and uses overflow slots only when needed."),
+    ("Prefer solo practices:", "On any field marked Prefer Solo Practices (for example Bayland 1 and Bayland 2), prefers practices with just one team on that field and still allows shared practices when needed to fit the season."),
 ]
 
 ABOUT_FLEX_RULES: List[tuple] = [

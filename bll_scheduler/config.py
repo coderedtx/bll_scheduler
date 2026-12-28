@@ -571,6 +571,94 @@ class CoachAssignment:
 
 
 @dataclass
+class FieldRule:
+    """Generic per-field settings (one row per physical field)."""
+    name: str
+    # Soft preference: reward practices with exactly 1 team on this field and
+    # penalize shared (multi-team) practices. Never a hard constraint.
+    prefer_solo_practices: bool = False
+    notes: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "prefer_solo_practices": bool(self.prefer_solo_practices),
+            "notes": self.notes,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["FieldRule", Dict[str, Any], str]) -> "FieldRule":
+        if isinstance(data, FieldRule):
+            return cls(name=str(data.name).strip(), prefer_solo_practices=bool(data.prefer_solo_practices), notes=str(data.notes or ""))
+        if isinstance(data, str):
+            return cls(name=data.strip())
+        data = dict(data or {})
+        notes = str(data.get("notes") or "").strip()
+        if notes.lower() in {"nan", "none"}:
+            notes = ""
+        return cls(
+            name=str(data.get("name") or data.get("field") or "").strip(),
+            prefer_solo_practices=_parse_bool(data.get("prefer_solo_practices"), False),
+            notes=notes,
+        )
+
+
+def _field_key(name: Any) -> str:
+    return str(name or "").strip().casefold()
+
+
+def _division_field_names(divisions: Sequence["DivisionConfig"]) -> List[str]:
+    """All physical field names referenced by divisions (overflow 'Field@time' specs unwrapped)."""
+    names: List[str] = []
+    seen: set = set()
+    for d in divisions or []:
+        specs = (
+            list(d.game_fields) + list(d.practice_fields)
+            + list(d.overflow_game_fields) + list(d.overflow_practice_fields)
+        )
+        for spec in specs:
+            try:
+                fname, _ = parse_overflow_field_spec(spec)
+            except Exception:
+                fname = str(spec).strip()
+            if fname and _field_key(fname) not in seen:
+                seen.add(_field_key(fname))
+                names.append(fname)
+    return names
+
+
+def merge_field_rules(raw: Any, divisions: Sequence["DivisionConfig"]) -> List[FieldRule]:
+    """Normalize explicit field rules and add any division field not listed (Prefer Solo = No)."""
+    rules: List[FieldRule] = []
+    seen: set = set()
+    if isinstance(raw, dict):
+        raw = [dict(v, name=k) if isinstance(v, dict) else {"name": k, "prefer_solo_practices": v} for k, v in raw.items()]
+    for item in raw or []:
+        fr = FieldRule.from_dict(item)
+        if not fr.name or _field_key(fr.name) in seen:
+            continue
+        seen.add(_field_key(fr.name))
+        rules.append(fr)
+    for name in _division_field_names(divisions):
+        if _field_key(name) not in seen:
+            seen.add(_field_key(name))
+            rules.append(FieldRule(name=name))
+    return rules
+
+
+def field_prefers_solo_practices(config: Any, field_name: Any) -> bool:
+    """True if the named physical field has Prefer Solo Practices turned on."""
+    key = _field_key(field_name)
+    if not key:
+        return False
+    for fr in getattr(config, "field_rules", None) or []:
+        fr = FieldRule.from_dict(fr)
+        if _field_key(fr.name) == key:
+            return bool(fr.prefer_solo_practices)
+    return False
+
+
+@dataclass
 class SeasonConfig:
     """Canonical configuration for any Little League season."""
     league_name: str
@@ -591,6 +679,8 @@ class SeasonConfig:
     coach_assignments: List[CoachAssignment] = field(default_factory=list)
     # Same-field start-to-start minimum minutes for ordered (first league, second league) game pairs.
     game_spacing_minutes: Dict[str, Dict[str, int]] = field(default_factory=default_game_spacing_minutes)
+    # Per-field settings (e.g. Prefer Solo Practices). Division fields missing here are added with defaults.
+    field_rules: List[FieldRule] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         normalized: List[CoachAssignment] = []
@@ -600,6 +690,7 @@ class SeasonConfig:
                 normalized.append(ca)
         self.coach_assignments = normalized
         self.game_spacing_minutes = coerce_game_spacing_minutes(self.game_spacing_minutes)
+        self.field_rules = merge_field_rules(self.field_rules, self.divisions)
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -716,6 +807,7 @@ class SeasonConfig:
             "flex": self.flex.to_dict(),
             "coach_assignments": [c.to_dict() for c in self.coach_assignments],
             "game_spacing_minutes": {k: dict(v) for k, v in (self.game_spacing_minutes or {}).items()},
+            "field_rules": [FieldRule.from_dict(f).to_dict() for f in (self.field_rules or [])],
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -745,6 +837,7 @@ class SeasonConfig:
             flex=FlexConfig.from_dict(data.get("flex") or {}),
             coach_assignments=[CoachAssignment.from_dict(c) for c in (data.get("coach_assignments") or [])],
             game_spacing_minutes=coerce_game_spacing_minutes(data.get("game_spacing_minutes")),
+            field_rules=data.get("field_rules") if data.get("field_rules") is not None else (data.get("fields") or []),
         )
 
     @classmethod
@@ -757,6 +850,12 @@ class SeasonConfig:
 # ---------------------------------------------------------------------------
 
 STRUCTURED_SHEETS = {"Season Overview", "Divisions", "Teams", "Blackouts", "Flex Rules"}
+FIELDS_RULES_SHEET = "Fields & Rules"
+# Template tab renamed Dec 28, 2026. The loader does not depend on this tab's name, so older
+# workbooks that still call it "Scrimmages & Special" continue to load unchanged.
+SCRIMMAGE_SHEET = "Scrimmage & Special Games"
+LEGACY_SCRIMMAGE_SHEET_NAMES = ("Scrimmages & Special",)
+FIELDS_RULES_HEADERS = ("Field", "Prefer Solo Practices", "Notes")
 
 
 def export_to_workbook(config: SeasonConfig) -> bytes:
@@ -887,9 +986,67 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
         _style_headers(ws_cc)
         _autofit(ws_cc)
 
+    # 7. Fields & Rules (generic per-field settings)
+    ws_fr = wb.create_sheet(FIELDS_RULES_SHEET)
+    ws_fr.append(list(FIELDS_RULES_HEADERS))
+    for fr in merge_field_rules(config.field_rules, config.divisions):
+        ws_fr.append([fr.name, "Yes" if fr.prefer_solo_practices else "No", fr.notes])
+    _style_headers(ws_fr)
+    _autofit(ws_fr)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def parse_fields_rules_table(xl: pd.ExcelFile) -> List[FieldRule]:
+    """
+    Read the per-field table on a 'Fields & Rules' sheet, if present.
+
+    Works for both the structured export (header on row 1) and the legacy BLL
+    template (table appended below the human reference notes). Returns [] when the
+    sheet or the 'Prefer Solo Practices' column is absent (older workbooks).
+    """
+    if FIELDS_RULES_SHEET not in xl.sheet_names:
+        return []
+    df = xl.parse(FIELDS_RULES_SHEET, header=None)
+    header_row = None
+    col_field = col_pref = col_notes = None
+    for i in range(len(df)):
+        vals = [str(v).strip().lower() if pd.notna(v) else "" for v in df.iloc[i].tolist()]
+        if "prefer solo practices" in vals and ("field" in vals or "field name" in vals):
+            header_row = i
+            col_pref = vals.index("prefer solo practices")
+            col_field = vals.index("field") if "field" in vals else vals.index("field name")
+            col_notes = vals.index("notes") if "notes" in vals else None
+            break
+    if header_row is None:
+        return []
+
+    def _cell(row: Any, idx: Optional[int]) -> Any:
+        if idx is None or idx >= len(row):
+            return None
+        v = row.iloc[idx]
+        return None if (v is None or (isinstance(v, float) and pd.isna(v))) else v
+
+    rules: List[FieldRule] = []
+    for i in range(header_row + 1, len(df)):
+        row = df.iloc[i]
+        raw_name = _cell(row, col_field)
+        if raw_name is None:
+            # Stop at the first blank field cell after the table starts.
+            if rules:
+                break
+            continue
+        name = str(raw_name).strip()
+        if not name or name.lower() == "nan" or name.startswith(("*", "•")):
+            continue
+        rules.append(FieldRule(
+            name=name,
+            prefer_solo_practices=_parse_bool(_cell(row, col_pref), False),
+            notes=str(_cell(row, col_notes) or "").strip(),
+        ))
+    return rules
 
 
 def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
@@ -1029,6 +1186,7 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         blackouts=blackouts,
         flex=FlexConfig.from_dict(flex_dict),
         coach_assignments=coach_assignments,
+        field_rules=parse_fields_rules_table(xl),
     )
     cfg.validate_or_raise()
     return cfg
@@ -1427,6 +1585,7 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         divisions=divisions,
         blackouts=blackouts,
         flex=FlexConfig(enabled=True),
+        field_rules=parse_fields_rules_table(xl),
     )
     cfg.validate_or_raise()
     return cfg
@@ -1564,6 +1723,7 @@ def load_bll_sept11_benchmark(repo_root: Optional[Union[str, Path]] = None) -> S
         divisions=divisions,
         blackouts=blackouts,
         flex=FlexConfig(enabled=True),
+        field_rules=list(base.field_rules),
     )
     cfg.validate_or_raise()
     return cfg

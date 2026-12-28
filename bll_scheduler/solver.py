@@ -43,7 +43,12 @@ from .config import (
     parse_overflow_field_spec,
     time_to_minutes,
     get_min_game_spacing_minutes,
+    field_prefers_solo_practices,
 )
+
+
+# Soft penalty per shared (2-team) practice slot on a field with Prefer Solo Practices = Yes.
+PREFER_SOLO_PRACTICE_WEIGHT = 8
 
 
 @dataclass
@@ -545,6 +550,8 @@ def generate_schedule(
             "in_prac_count": {},
             "last_event_practice_vars": {},
             "physical_intervals": defaultdict(list),
+            # Soft Prefer Solo Practices: shared (2-team) practice slots on flagged fields
+            "prefer_solo_shared_vars": [],
             "game_slot_occs": [],
             "home_count_vars": {},
             "away_count_vars": {},
@@ -831,13 +838,20 @@ def generate_schedule(
                         else:
                             team_in_vars[t].append(tv)
 
-                    if allow_solo:
+                    # Fields flagged Prefer Solo Practices may host a 1-team practice even when
+                    # the division otherwise requires paired practices (permission only, never forced).
+                    prefer_solo_here = field_prefers_solo_practices(config, ps["field"])
+                    if allow_solo or prefer_solo_here:
                         # 0, 1, or 2 teams may share a practice slot
                         model.Add(sum(slot_tvs) >= occ)
                         model.Add(sum(slot_tvs) <= 2 * occ)
                     else:
                         # Strict shared practice: either empty (0) or exactly 2 teams
                         model.Add(sum(slot_tvs) == 2 * occ)
+                    if prefer_solo_here:
+                        shared = model.NewBoolVar(f"psolo_{_safe_name(code)}_{pidx}")
+                        model.Add(shared >= sum(slot_tvs) - 1)
+                        ctx["prefer_solo_shared_vars"].append(shared)
 
                     iv = model.NewOptionalIntervalVar(
                         ps["start"], ps["duration"], ps["start"] + ps["duration"],
@@ -1267,6 +1281,10 @@ def generate_schedule(
             - 10 * sum(v for lst in c["overflow_prac_occ_by_div"].values() for v in lst)
             - (400 * sum(c["last_event_practice_vars"].values()) if (config.flex.soft_last_event_is_game and c["last_event_practice_vars"]) else 0)
             - (250 * sum(coach_conflict_vars) if coach_conflict_vars else 0)
+            # Soft Prefer Solo Practices (fields flagged in Fields & Rules): penalize shared
+            # practices there; weight stays below overflow-practice (10) so it never pushes
+            # practices onto overflow fields, and it can never cause infeasibility.
+            - (PREFER_SOLO_PRACTICE_WEIGHT * sum(c["prefer_solo_shared_vars"]) if c.get("prefer_solo_shared_vars") else 0)
         )
         m.Maximize(obj)
         slv = _make_solver(polish_time_limit_sec)

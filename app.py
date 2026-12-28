@@ -34,7 +34,7 @@ from bll_scheduler import (
     reoptimize_minimal_disruption,
     verify_schedule_independent,
 )
-from bll_scheduler.config import format_weekdays_list, parse_weekdays_list
+from bll_scheduler.config import FieldRule, format_weekdays_list, parse_weekdays_list
 from bll_scheduler import (
     audit,
     auth,
@@ -420,6 +420,35 @@ def _render_season_inputs_tab() -> None:
         f_ha = fc2.checkbox("5. Home/Away Alternation Flex", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled)
         f_last = fc2.checkbox("Soft Rule: Last Event Must Be a Game", value=cfg.flex.soft_last_event_is_game)
 
+    with st.expander("6. Fields & Rules — Prefer Solo Practices", expanded=False):
+        st.caption(
+            "Per-field soft preference. When **Prefer Solo Practices** is on for a field, the solver prefers "
+            "practices with just one team on that field (for example Bayland 1 and Bayland 2) and still allows "
+            "shared two-team practices there when needed to fit the season. Add a row to register a new field."
+        )
+        field_rows = [
+            {
+                "Field": fr.name,
+                "Prefer Solo Practices": bool(fr.prefer_solo_practices),
+                "Notes": fr.notes,
+            }
+            for fr in (cfg.field_rules or [])
+        ]
+        fields_df = (
+            pd.DataFrame(field_rows)
+            if field_rows
+            else pd.DataFrame(columns=["Field", "Prefer Solo Practices", "Notes"])
+        )
+        edited_fields_df = st.data_editor(
+            fields_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Prefer Solo Practices": st.column_config.CheckboxColumn("Prefer Solo Practices"),
+            },
+            key="season_inputs_fields_editor",
+        )
+
     st.markdown("#### Multi-Team Coaches (Soft Constraint)")
     st.caption(
         "Link any coach who manages 2+ teams (even across different divisions). "
@@ -517,6 +546,18 @@ def _render_season_inputs_tab() -> None:
                 max_consecutive_practices=int(r.get("Max Consec Practices", 3)),
             ))
 
+        new_field_rules: List[FieldRule] = []
+        for _, r in edited_fields_df.iterrows():
+            fname = str(r.get("Field", "") or "").strip()
+            if not fname or fname.lower() == "nan":
+                continue
+            notes = str(r.get("Notes", "") or "").strip()
+            if notes.lower() == "nan":
+                notes = ""
+            pref = r.get("Prefer Solo Practices", False)
+            pref = bool(pref) if pref is not None and not (isinstance(pref, float) and pd.isna(pref)) else False
+            new_field_rules.append(FieldRule(name=fname, prefer_solo_practices=pref, notes=notes))
+
         new_bos: List[BlackoutRule] = []
         for _, r in edited_bo_df.iterrows():
             d_val = r.get("Date")
@@ -555,6 +596,8 @@ def _render_season_inputs_tab() -> None:
                 soft_last_event_is_game=f_last,
             ),
             coach_assignments=list(cfg.coach_assignments or []),
+            field_rules=new_field_rules,
+            game_spacing_minutes=cfg.game_spacing_minutes,
         )
 
     b1, b2 = st.columns([1, 1])
