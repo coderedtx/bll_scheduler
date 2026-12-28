@@ -1237,12 +1237,12 @@ def main() -> None:
     is_admin = _current_user().get("role") == "admin"
     labels = [
         "Dashboard",
+        "About the Scheduler",
         "Season Inputs",
         "Schedule Explorer",
         "Daily Field Sheets",
         "Rainout Rescheduler",
         "Guidelines",
-        "What-If & Q&A",
         "Audit Log",
     ]
     if is_admin:
@@ -1251,17 +1251,17 @@ def main() -> None:
     with tabs[0]:
         _render_dashboard_tab()
     with tabs[1]:
-        _render_season_inputs_tab()
+        ui_tabs.render_about_tab(cfg, st.session_state.get("schedule_df"))
     with tabs[2]:
-        _render_schedule_explorer_tab()
+        _render_season_inputs_tab()
     with tabs[3]:
-        ui_tabs.render_daily_field_sheets_tab(cfg, st.session_state.get("schedule_df"))
+        _render_schedule_explorer_tab()
     with tabs[4]:
-        _render_rainout_tab()
+        ui_tabs.render_daily_field_sheets_tab(cfg, st.session_state.get("schedule_df"))
     with tabs[5]:
-        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
+        _render_rainout_tab()
     with tabs[6]:
-        ui_tabs.render_whatif_tab(cfg, st.session_state.get("schedule_df"))
+        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
     with tabs[7]:
         ui_tabs.render_audit_tab(_active_season_id(), _current_user())
     if is_admin:

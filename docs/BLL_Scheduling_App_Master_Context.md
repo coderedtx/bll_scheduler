@@ -17,7 +17,7 @@ The **Bellaire Little League Scheduling App** is a generic, configuration-driven
 ## 2. Repository & Package Architecture
 
 ```text
-app.py                             # Streamlit dashboard UI (8 tabs, Bellaire Red #ED2D3A)
+app.py                             # Streamlit dashboard UI (8 tabs + Admin, Bellaire Red #ED2D3A)
 bll_scheduler/
   __init__.py                      # Public Python API
   __main__.py                      # CLI: python -m bll_scheduler --workbook ... / --preset ...
@@ -32,9 +32,10 @@ bll_scheduler/
   guidelines.py                    # Versioned & historized Master Guidelines store (auto-bootstrapped)
   notifications.py                 # Free Email (SMTP / Resend / .eml) + Copy-Paste RainedOut SMS blurb
   assistant.py                     # What-If & Guidelines Q&A (Local zero-API-key mode + optional Live LLM)
-  ui_tabs.py                       # Streamlit renderers for Guidelines, What-If & Q&A, Audit Log, Notifications
+  ui_tabs.py                       # Streamlit renderers for About the Scheduler (incl. Ask the Scheduler), Guidelines, Daily Field Sheets, Audit Log, Notifications
 docs/
   BLL_Scheduling_App_Master_Context.md  # This living master context file (synced to Google Drive)
+  BLL_About_the_Scheduler_Draft.docx  # Cody-approved About the Scheduler text + Constraints & Rules We Handle list
   DEPLOYMENT_GUIDE.md              # Render / Railway / Fly.io + scheduler.bellairell.org CNAME guide
 tests/
   test_third_meeting_sequencing.py # 6 tests: strict 3rd-meeting sequencing & relaxation
@@ -42,7 +43,8 @@ tests/
   test_generic_engine_and_rainouts.py # 4 tests: non-BLL league, minimal-disruption rainouts, Fall 2026, Sept 11
   test_sept11_replication.py       # 6 tests: 38-team Sept 11 published schedule benchmark
   test_auth_and_storage.py         # 8 tests: PBKDF2 auth, last-admin protection, shared storage + login gate
-  test_app_features.py             # 6 tests: Audit Log, .ics export, Email/RainedOut, Guidelines, Assistant, 8-tab UI smoke
+  test_app_features.py             # 6 tests: Audit Log, .ics export, Email/RainedOut, Guidelines, Assistant, About-tab UI smoke
+  test_v3_coach_and_daily_sheets.py # 7 tests: soft coach conflicts, filtered CSV, Daily Field Sheets, practice-first rainouts
 ```
 
 ---
@@ -80,15 +82,15 @@ Families plan around the published schedule early in the season. `bll_scheduler/
 
 ---
 
-## 5. Streamlit UI Tabs (v3)
+## 5. Streamlit UI Tabs (v3 + About the Scheduler)
 
 1. **Dashboard:** KPIs, division parity table, field utilization chart, flex-lever log, and Rules Compliance Report (with active Guidelines version + Drive link).
-2. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, flex rules, and **Multi-Team Coaches (Soft Constraint)** alongside Excel `.xlsx` upload & export (including optional `Coach Conflicts` sheet).
-3. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** and **Filtered CSV Export (`.csv`)** matching the exact active filter granularity (alongside Full Season CSV and Multi-Sheet Excel).
-4. **Daily Field Sheets:** Dedicated umpire, field-crew, and park-coordinator view filtered by single date or date range, field(s), and event type, showing chronological Start/End times, Duration, Gap to Next (highlighting tight turnarounds < 15 min), and a blank Notes/Umpire column, with `.csv` and Bellaire-branded print-ready `.html` (`@media print` page breaks per field) downloads.
-5. **Rainout Rescheduler:** Minimal-Disruption Re-Solve (prefers moving practices over games; shows Games Moved vs Practices Moved), Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
-6. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
-7. **What-If & Q&A:** Read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat).
+2. **About the Scheduler:** Cody's approved overview ("What You Can Do Here"), the **Constraints & Rules We Handle** one-line list (Hard Constraints, Soft Preferences, Ordered Flex Rules), three side-by-side **Quick Links** buttons (BLL Scheduling Guidelines, Season Configuration Spreadsheet, Scheduling App Shared Folder on Google Drive), and the embedded **Ask the Scheduler** interactive chat window: read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat). The former standalone **What-If & Q&A** tab was consolidated into this tab.
+3. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, flex rules, and **Multi-Team Coaches (Soft Constraint)** alongside Excel `.xlsx` upload & export (including optional `Coach Conflicts` sheet).
+4. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** and **Filtered CSV Export (`.csv`)** matching the exact active filter granularity (alongside Full Season CSV and Multi-Sheet Excel).
+5. **Daily Field Sheets:** Dedicated umpire, field-crew, and park-coordinator view filtered by single date or date range, field(s), and event type, showing chronological Start/End times, Duration, Gap to Next (highlighting tight turnarounds < 15 min), and a blank Notes/Umpire column, with `.csv` and Bellaire-branded print-ready `.html` (`@media print` page breaks per field) downloads.
+6. **Rainout Rescheduler:** Minimal-Disruption Re-Solve (prefers moving practices over games; shows Games Moved vs Practices Moved), Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
+7. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
 8. **Audit Log:** Season-scoped chronological audit trail with user/action filters, expandable before/after JSON diffs, CSV export, and Admin "Archive & Reset for Next Season" rollover.
 9. **Admin (Admins Only):** Manage the 5–8 authorized BLL users (add, reset password, activate/deactivate, remove; last active admin protected).
 
@@ -117,5 +119,5 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 # BLL_ADMIN_PASSWORD=<strong-password>
 # BLL_SMTP_HOST=smtp.gmail.com  BLL_SMTP_PORT=587  BLL_SMTP_USER=...  BLL_SMTP_PASSWORD=...
 # RESEND_API_KEY=...            # Alternative free-tier email provider
-# XAI_API_KEY=...               # Optional: enables live Grok LLM in What-If & Q&A tab
+# XAI_API_KEY=...               # Optional: enables live Grok LLM in Ask the Scheduler (About the Scheduler tab)
 ```

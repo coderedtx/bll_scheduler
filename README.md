@@ -93,7 +93,7 @@ python tests/test_auth_and_storage.py
 - **Free Email Notifications & Copy-Paste RainedOut Blurb (`bll_scheduler/notifications.py`):** Per-season contacts store (`board`, `commissioner`, `coach`, `family`) with CSV import/export, targeted recipient selection from the rainout diff, preview-and-confirm sending via free SMTP or Resend, downloadable `.eml` drafts, and a $0 copy-paste RainedOut SMS blurb.
 - **Expanded Schedule Explorer Filters + Filtered `.ics` Export (`bll_scheduler/exports.py`):** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets, plus RFC 5545 `.ics` calendar export (`America/Chicago`) compatible with Google Calendar, Outlook, and Apple iCal.
 - **Versioned & Historized Guidelines (`bll_scheduler/guidelines.py`, `Guidelines` tab):** Auto-bootstrapped from `MASTER_RULES.md` (`Fall 2026 RevA`) with Google Drive links, full archived revision history, Admin revision publishing, and automatic `guidelines_version` stamping in `storage.py`.
-- **Interactive What-If & Guidelines Assistant (`bll_scheduler/assistant.py`, `What-If & Q&A` tab):** Zero-API-key deterministic mode for Master Guidelines Q&A (explicitly reporting uncovered topics), team/field stats, and read-only field-closure simulations, with optional live LLM mode when `XAI_API_KEY` or `OPENAI_API_KEY` is set.
+- **Interactive What-If & Guidelines Assistant (`bll_scheduler/assistant.py`, now embedded as **Ask the Scheduler** inside the `About the Scheduler` tab):** Zero-API-key deterministic mode for Master Guidelines Q&A (explicitly reporting uncovered topics), team/field stats, and read-only field-closure simulations, with optional live LLM mode when `XAI_API_KEY` or `OPENAI_API_KEY` is set.
 - **Living Master Context:** `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive under `Bellaire Little League/Scheduling App`).
 
 ```sh
@@ -106,3 +106,8 @@ python tests/test_app_features.py
 - **Filtered `.csv` Export:** `build_csv_filename()` in `bll_scheduler/exports.py` and primary **Download Filtered CSV (.csv)** button in **Schedule Explorer** matching the exact granularity of `.ics`, alongside **Download Full Season CSV**.
 - **Daily Field Sheets Tab:** Dedicated `Daily Field Sheets` tab in `app.py` / `bll_scheduler/ui_tabs.py` with Start/End/Duration/Gap-to-Next (<15 min tight-turnaround highlighting), blank Notes/Umpire column, `.csv` export, and print-ready Bellaire-branded `.html` export (`@media print` page breaks per field).
 - **Tests:** `PYTHONPATH=. /workspace/bll-scheduler/.venv/bin/python tests/test_v3_coach_and_daily_sheets.py`
+
+## About the Scheduler Tab (2026-12-28)
+- **About the Scheduler:** New tab directly after **Dashboard** (`render_about_tab` in `bll_scheduler/ui_tabs.py`) with Cody's approved overview text, the **Constraints & Rules We Handle** one-line list (Hard Constraints, Soft Preferences, Ordered Flex Rules), and three side-by-side **Quick Links** buttons to the BLL Scheduling Guidelines, Season Configuration Spreadsheet, and Scheduling App Shared Folder on Google Drive.
+- **Ask the Scheduler:** The former standalone **What-If & Q&A** tab is consolidated into **About the Scheduler**; the interactive chat window and read-only field-closure simulator render below the Quick Links (`render_assistant_tab`, alias `render_whatif_tab`).
+- **Word draft:** `docs/BLL_About_the_Scheduler_Draft.docx` updated with Cody's final text and the constraints list.

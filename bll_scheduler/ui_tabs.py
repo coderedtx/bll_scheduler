@@ -2,7 +2,8 @@
 Streamlit UI tab renderers for v2 features:
   - Rainout Email & Copy-Paste RainedOut Notifications panel
   - Versioned & Historized Guidelines tab
-  - Interactive What-If & Guidelines Assistant tab
+  - Interactive What-If & Guidelines Assistant (embedded in About the Scheduler)
+  - About the Scheduler tab (overview, constraints, Quick Links, Ask the Scheduler)
   - Season-Scoped Audit Log tab
 """
 
@@ -221,9 +222,9 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn) -> None:
                     st.error(str(exc))
 
 
-def render_whatif_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
-    """Render the Interactive What-If & Guidelines Assistant tab."""
-    st.subheader("Interactive What-If & Guidelines Assistant")
+def render_assistant_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
+    """Render the Ask the Scheduler interactive chat window (Guidelines Q&A + read-only what-if checks)."""
+    st.subheader("Ask the Scheduler")
     llm_status = assistant.is_llm_configured()
     cur_gl = guidelines.get_current_guidelines()
 
@@ -304,6 +305,10 @@ def render_whatif_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> No
             )
             st.session_state["whatif_chat_history"].append({"role": "assistant", "content": ans["answer"]})
             st.rerun()
+
+
+# Backward-compatible alias for the former standalone "What-If & Q&A" tab renderer.
+render_whatif_tab = render_assistant_tab
 
 
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
@@ -547,3 +552,87 @@ def render_daily_field_sheets_tab(
         width="stretch",
         key="daily_sheet_dl_html",
     )
+
+
+# ---------------------------------------------------------------------------
+# About the Scheduler
+# ---------------------------------------------------------------------------
+
+ABOUT_GUIDELINES_URL = "https://docs.google.com/document/d/1oJASCRHK2VSZ45MLQIFoaEzb6lsReTHgRvbnKZ16PrE/edit"
+ABOUT_SPREADSHEET_URL = "https://drive.google.com/file/d/1s2XlLDbc1cFmu73IiSWVYKxUyk8jej1F/view"
+ABOUT_SHARED_FOLDER_URL = "https://drive.google.com/drive/folders/1FDvoEgRqakg4_vjFgo-WZ4wfWIiWH02i"
+
+# Cody's approved tab text (Dec 28, 2026). The draft subtitle line is intentionally omitted.
+ABOUT_INTRO = (
+    "The BLL Scheduler builds, validates, and updates complete season schedules for Bellaire Little League "
+    "\u2014 across Fall, Spring, or any custom season \u2014 balancing games, practices, batting cages, field availability, "
+    "home/away matchups, and all of the other desired constraints in one place."
+)
+
+ABOUT_FEATURES: List[tuple] = [
+    ("Create a Season Schedule:", "Use the Season Configuration Spreadsheet or the native interface in the app to populate the season parameters, then watch the app work."),
+    ("Dashboard & Rules Report:", "Review the active season at a glance and verify how the schedule performs against every hard rule and soft preference, including any flex rules used to make a tight season fit."),
+    ("Schedule Explorer & Exports:", "Filter the schedule by division, team, field, week, date range, or event type, then export that exact filtered view to calendar files (.ics for Google, Outlook, and Apple Calendar) or .csv / Excel."),
+    ("Daily Field Sheets:", "Pull clean, chronological field-by-field sheets for umpires and field crews with start/end times, durations, and turnaround gaps between events, ready to print or download."),
+    ("Rainout Rescheduler:", "Mark rained-out dates or fields and automatically reschedule the rest of the season while keeping completed games locked and changing as few teams' plans as possible."),
+    ("Notifications:", "Preview and send email updates to affected coaches, board members, and families, and copy a ready-to-paste RainedOut text alert."),
+    ("Guidelines & History:", "Read the current BLL Scheduling Guidelines, track version history across seasons, and see which rules version governed each published schedule."),
+    ("Audit Log & Admin:", "Review a season-long audit log of schedule changes and manage access for authorized BLL leaders."),
+    ("Utilize \u201cAsk the Scheduler\u201d interactive chat window:", "Use the chat box below to ask what is (or isn't) in the current BLL Scheduling Guidelines, or run read-only \"what-if\" checks \u2014 like seeing which teams and fields would be affected if a field closes on a given day \u2014 without changing the live schedule."),
+]
+
+ABOUT_HARD_CONSTRAINTS: List[tuple] = [
+    ("No field overlaps:", "No two games or practices share the same physical field at the same time."),
+    ("One event per team per day:", "No team is scheduled for more than one game or practice on the same day."),
+    ("Weekly event caps:", "Every team stays within its division's weekly limits for total events, games, and practices."),
+    ("Season game & practice targets:", "Every team hits its configured game count and practice count, including pre-season practices before games begin."),
+    ("No back-to-back games or practices:", "Teams do not play games on consecutive days or practice on consecutive days (unless a flex rule is activated)."),
+    ("Division field & time windows:", "Each division uses only its assigned fields, allowed days of the week, and configured start times."),
+    ("Blackout dates:", "League-wide and division-specific blackouts (holidays, school breaks, special events) stay completely clear."),
+    ("Balanced opponent matchups:", "Every team plays each opponent in its division evenly before repeating matchups."),
+    ("Home/away balance:", "Total home and away games stay balanced across every team over the season."),
+    ("Third-meeting sequencing:", "No two teams play a third time until every pair in the division has met at least twice (unless flexed)."),
+    ("Home/away alternation:", "Repeat matchups between the same two teams alternate home and away (unless flexed)."),
+    ("Rainout history lock:", "Completed games and practices on or before a rainout date remain locked and untouched."),
+]
+
+ABOUT_SOFT_PREFERENCES: List[tuple] = [
+    ("End on a game:", "Prefers finishing each team's season with a game rather than a practice."),
+    ("Multi-team coach avoidance:", "Minimizes overlapping games or practices for coaches managing two or more teams, including across divisions."),
+    ("Minimal-disruption rainouts (practices over games):", "Disturbs the fewest possible teams when re-solving rainouts and strongly prefers shifting practices rather than moving games."),
+    ("Standard slots before overflow:", "Fills regular weekly slots first and uses overflow slots only when needed."),
+]
+
+ABOUT_FLEX_RULES: List[tuple] = [
+    ("Step-by-step relaxation:", "Only if a strict schedule cannot mathematically fit, the solver unlocks configured flex levers in priority order (overflow slots, shorter practices, home/away alternation, third-meeting sequencing, or back-to-back limits) and clearly reports every flex rule used."),
+]
+
+
+def _about_bullets(items: List[tuple]) -> str:
+    return "\n".join(f"- **{label}** {text}" for label, text in items)
+
+
+def render_about_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
+    """Render the About the Scheduler tab: overview, constraints, Quick Links, and Ask the Scheduler."""
+    st.header("About the Bellaire Little League Scheduler")
+    st.markdown(ABOUT_INTRO)
+
+    st.subheader("What You Can Do Here")
+    st.markdown(_about_bullets(ABOUT_FEATURES))
+
+    st.subheader("Constraints & Rules We Handle")
+    st.markdown("**Hard Constraints (Always Enforced)**")
+    st.markdown(_about_bullets(ABOUT_HARD_CONSTRAINTS))
+    st.markdown("**Soft Preferences (Optimized, Never Block a Schedule)**")
+    st.markdown(_about_bullets(ABOUT_SOFT_PREFERENCES))
+    st.markdown("**Ordered Flex Rules (Fallback Only)**")
+    st.markdown(_about_bullets(ABOUT_FLEX_RULES))
+
+    st.subheader("Quick Links")
+    q1, q2, q3 = st.columns(3)
+    q1.link_button("BLL Scheduling Guidelines (Google Drive)", ABOUT_GUIDELINES_URL, width="stretch")
+    q2.link_button("Season Configuration Spreadsheet (Google Drive)", ABOUT_SPREADSHEET_URL, width="stretch")
+    q3.link_button("Scheduling App Shared Folder (Google Drive)", ABOUT_SHARED_FOLDER_URL, width="stretch")
+
+    st.divider()
+    render_assistant_tab(cfg, sched_df)
