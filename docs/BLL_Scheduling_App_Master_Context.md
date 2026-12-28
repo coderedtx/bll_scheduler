@@ -25,7 +25,7 @@ bll_scheduler/
   solver.py                        # 4-stage generic CP-SAT scheduling engine
   rainouts.py                      # Minimal-disruption CP-SAT rainout rescheduler + surgical makeups
   validator.py                     # Independent hard-rule verifier & Rules Compliance Report
-  exports.py                       # CSV, formatted multi-sheet Excel (.xlsx), RFC 5545 Calendar (.ics)
+  exports.py                       # CSV, formatted multi-sheet Excel (.xlsx), RFC 5545 Calendar (.ics), Daily Field Sheets, BLL Website JSON
   auth.py                          # Salted PBKDF2-SHA256 allowlist auth & user management
   storage.py                       # Atomic shared season storage + versioned backups + guidelines stamping
   audit.py                         # Season-scoped Audit Log, config before/after diffs, season rollover
@@ -44,7 +44,7 @@ tests/
   test_sept11_replication.py       # 6 tests: 38-team Sept 11 published schedule benchmark
   test_auth_and_storage.py         # 8 tests: PBKDF2 auth, last-admin protection, shared storage + login gate
   test_app_features.py             # 6 tests: Audit Log, .ics export, Email/RainedOut, Guidelines, Assistant, About-tab UI smoke
-  test_v3_coach_and_daily_sheets.py # 7 tests: soft coach conflicts, filtered CSV, Daily Field Sheets, practice-first rainouts
+  test_v3_coach_and_daily_sheets.py # 10 tests: soft coach conflicts, filtered CSV, Daily Field Sheets, practice-first rainouts, BLL Website JSON export
 ```
 
 ---
@@ -87,7 +87,7 @@ Families plan around the published schedule early in the season. `bll_scheduler/
 1. **Dashboard:** KPIs, division parity table, field utilization chart, flex-lever log, and Rules Compliance Report (with active Guidelines version + Drive link).
 2. **About the Scheduler:** Cody's approved overview ("What You Can Do Here"), the **Constraints & Rules We Handle** one-line list (Hard Constraints, Soft Preferences, Ordered Flex Rules), three side-by-side **Quick Links** buttons (BLL Scheduling Guidelines, Season Configuration Spreadsheet, Scheduling App Shared Folder on Google Drive), and the embedded **Ask the Scheduler** interactive chat window: read-only Field Closure Simulator + Guidelines/Schedule Q&A assistant (works with zero API key out of the box; optional `XAI_API_KEY` or `OPENAI_API_KEY` unlocks full conversational LLM chat). The former standalone **What-If & Q&A** tab was consolidated into this tab.
 3. **Season Inputs:** Full direct UI editors for dates, divisions, rosters, blackouts, flex rules, and **Multi-Team Coaches (Soft Constraint)** alongside Excel `.xlsx` upload & export (including optional `Coach Conflicts` sheet).
-4. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** and **Filtered CSV Export (`.csv`)** matching the exact active filter granularity (alongside Full Season CSV and Multi-Sheet Excel).
+4. **Schedule Explorer:** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets (`All Events`, `Games Only`, `Practices Only`, `Upcoming 7 Days`), plus **Filtered Calendar Export (`.ics`)** and **Filtered CSV Export (`.csv`)** matching the exact active filter granularity (alongside Full Season CSV and Multi-Sheet Excel). Also includes **Download BLL Website JSON (.json)**, which exports the current filtered view (or the full season when unfiltered) in the exact `bellairell.org/schedule/` WordPress `const data=[...]` format: 8 keys (`type`, `division`, `home`, `away`, `team`, `date`, `time`, `venue`); games as `"G"` with `team` = home; one `"P"` record per practicing team with blank home/away (shared practices emit two records); Open Time Slots excluded; standard website division names (`TX League`, `National League`, `American League`, `Rookie Ball`, `Tee Ball`); times like `5:30 PM`; sorted by date, time, venue, division, team. Implemented by `build_bll_website_records()` / `export_bll_website_json()` with filter-aware `build_json_filename()` (e.g. `BLL_Website_Schedule.json`, `BLL_Website_AL-3_Games.json`).
 5. **Daily Field Sheets:** Dedicated umpire, field-crew, and park-coordinator view filtered by single date or date range, field(s), and event type, showing chronological Start/End times, Duration, Gap to Next (highlighting tight turnarounds < 15 min), and a blank Notes/Umpire column, with `.csv` and Bellaire-branded print-ready `.html` (`@media print` page breaks per field) downloads.
 6. **Rainout Rescheduler:** Minimal-Disruption Re-Solve (prefers moving practices over games; shows Games Moved vs Practices Moved), Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
 7. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.

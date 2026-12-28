@@ -5,6 +5,7 @@ CSV, formatted multi-sheet Excel, and RFC 5545 iCalendar (.ics) exports for gene
 from __future__ import annotations
 
 import hashlib
+import json
 import io
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -625,3 +626,198 @@ def export_daily_sheets_html(
 </html>
 """
     return html_doc.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# BLL Website JSON export (bellairell.org/schedule/ WordPress `const data=[...]`)
+# ---------------------------------------------------------------------------
+
+BLL_WEBSITE_JSON_KEYS = ("type", "division", "home", "away", "team", "date", "time", "venue")
+
+
+def _cell_str(v: Any) -> str:
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(v).strip()
+
+
+def _norm_div_key(s: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def bll_website_division_name(league: Any, config: Optional[SeasonConfig] = None) -> str:
+    """
+    Map a schedule `League` value (division code or name) to the division label used on
+    bellairell.org/schedule/. Known BLL divisions use the website's standard names
+    (TX League, National League, American League, Rookie Ball, Tee Ball); any other
+    division falls back to its configured display name, then the raw League string.
+    """
+    raw = _cell_str(league)
+    div = None
+    if config is not None:
+        for d in getattr(config, "divisions", []) or []:
+            if raw in (_cell_str(d.code), _cell_str(d.name)):
+                div = d
+                break
+    code_key = _norm_div_key(div.code if div is not None else raw)
+    name_key = _norm_div_key(div.name if div is not None else raw)
+    raw_key = _norm_div_key(raw)
+    keys = {code_key, name_key, raw_key}
+
+    if keys & {"tx", "txleague", "texasleague", "texas"}:
+        return "TX League"
+    if keys & {"nl", "nationalleague", "national"}:
+        return "National League"
+    if keys & {"al", "americanleague", "american"}:
+        return "American League"
+    if keys & {"rl", "rookie", "rookieball", "rookieleague"} or code_key.startswith("rl") and code_key[2:].isdigit():
+        return "Rookie Ball"
+    if (
+        keys & {"tb", "tball", "teeball"}
+        or code_key.startswith("tb")
+        or name_key.startswith("teeball")
+        or raw_key.startswith("teeball")
+    ):
+        return "Tee Ball"
+    if div is not None and _cell_str(div.name):
+        return _cell_str(div.name)
+    return raw
+
+
+def _website_time_str(t: Any) -> tuple[str, int]:
+    """Return ('5:30 PM', minutes) for a schedule time; fall back to the raw string."""
+    raw = _cell_str(t)
+    try:
+        mins = time_to_minutes(raw)
+    except Exception:
+        return raw, 24 * 60 + 1
+    hh, mm = divmod(mins, 60)
+    suffix = "AM" if hh < 12 else "PM"
+    h12 = hh % 12 or 12
+    return f"{h12}:{mm:02d} {suffix}", mins
+
+
+def _website_date_str(v: Any) -> str:
+    d = _to_date_val(v)
+    return d.isoformat() if d is not None else _cell_str(v)
+
+
+def build_bll_website_records(
+    schedule_df: Optional[pd.DataFrame],
+    config: Optional[SeasonConfig] = None,
+) -> List[Dict[str, str]]:
+    """
+    Build the list of 8-key records matching the `const data=[...]` array embedded in
+    bellairell.org/schedule/:
+      {"type": "G"|"P", "division", "home", "away", "team", "date": "YYYY-MM-DD",
+       "time": "5:30 PM", "venue"}
+
+    - Only Game (-> "G") and Practice (-> "P") rows are exported; Open Time Slots are skipped.
+    - Games: home/away populated, team = home.
+    - Practices: one "P" record per practicing team (shared practices with both Home and
+      Away emit two records), each with home = "" and away = "".
+    - Sorted by (date, time, venue, division, team).
+    """
+    records: List[tuple] = []
+    if schedule_df is None or schedule_df.empty:
+        return []
+
+    for _, row in schedule_df.iterrows():
+        ev_type = _cell_str(row.get("Type"))
+        if ev_type not in ("Game", "Practice"):
+            continue
+        division = bll_website_division_name(row.get("League"), config)
+        date_str = _website_date_str(row.get("Date"))
+        time_str, mins = _website_time_str(row.get("Time"))
+        venue = _cell_str(row.get("Field"))
+        home = _cell_str(row.get("Home"))
+        away = _cell_str(row.get("Away"))
+
+        if ev_type == "Game":
+            rec = {
+                "type": "G",
+                "division": division,
+                "home": home,
+                "away": away,
+                "team": home,
+                "date": date_str,
+                "time": time_str,
+                "venue": venue,
+            }
+            records.append(((date_str, mins, venue, division, home), rec))
+        else:
+            teams: List[str] = []
+            for t in (home, away):
+                if t and t not in teams:
+                    teams.append(t)
+            for t in teams:
+                rec = {
+                    "type": "P",
+                    "division": division,
+                    "home": "",
+                    "away": "",
+                    "team": t,
+                    "date": date_str,
+                    "time": time_str,
+                    "venue": venue,
+                }
+                records.append(((date_str, mins, venue, division, t), rec))
+
+    records.sort(key=lambda x: x[0])
+    return [rec for _, rec in records]
+
+
+def export_bll_website_json(
+    schedule_df: Optional[pd.DataFrame],
+    config: Optional[SeasonConfig] = None,
+    indent: int = 2,
+) -> str:
+    """Return a UTF-8 JSON array string in the bellairell.org/schedule/ website format."""
+    return json.dumps(build_bll_website_records(schedule_df, config), indent=indent, ensure_ascii=False)
+
+
+def build_json_filename(
+    filters_dict: Any = None,
+    sel_divs: Sequence[str] = (),
+    all_divs: Sequence[str] = (),
+    sel_team: str = "All Teams",
+    sel_types: Sequence[str] = (),
+    sel_weeks: Sequence[str] = (),
+    all_weeks: Sequence[str] = (),
+    sel_fields: Sequence[str] = (),
+    all_fields: Sequence[str] = (),
+) -> str:
+    """
+    Build a descriptive BLL Website .json filename mirroring build_csv_filename's filter
+    granularity, e.g. "BLL_Website_Schedule.json" (unfiltered) or
+    "BLL_Website_AL-3_Games.json" (team AL-3, games only).
+
+    Accepts a filters dict (same keys as build_csv_filename) or keyword arguments.
+    """
+    if isinstance(filters_dict, dict):
+        f = dict(filters_dict)
+    else:
+        f = {
+            "sel_divs": sel_divs,
+            "all_divs": all_divs,
+            "sel_team": sel_team,
+            "sel_types": sel_types,
+            "sel_weeks": sel_weeks,
+            "all_weeks": all_weeks,
+            "sel_fields": sel_fields,
+            "all_fields": all_fields,
+        }
+    # Use a neutral season label so the unfiltered name is always BLL_Website_Schedule.json.
+    f["season_label"] = "Schedule"
+    stem = build_csv_filename(f)
+    if stem.endswith(".csv"):
+        stem = stem[: -len(".csv")]
+    if stem.endswith("_Filtered"):
+        stem = stem[: -len("_Filtered")]
+    suffix = stem[len("BLL_"):] if stem.startswith("BLL_") else stem
+    return f"BLL_Website_{suffix or 'Schedule'}.json"

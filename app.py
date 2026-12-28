@@ -40,6 +40,8 @@ from bll_scheduler import (
     auth,
     build_csv_filename,
     build_ics_filename,
+    build_json_filename,
+    export_bll_website_json,
     export_ics_bytes,
     guidelines,
     storage,
@@ -692,7 +694,21 @@ def _render_schedule_explorer_tab() -> None:
         "all_fields": all_fields,
     })
 
-    e1, e2, e3, e4 = st.columns(4)
+    json_filters = {
+        "season_label": cfg.season_label,
+        "sel_divs": sel_divs,
+        "all_divs": all_divs,
+        "sel_team": sel_team,
+        "sel_types": sel_types,
+        "sel_weeks": sel_weeks,
+        "all_weeks": all_weeks,
+        "sel_fields": sel_fields,
+        "all_fields": all_fields,
+    }
+    json_fname = build_json_filename(json_filters)
+    website_json = export_bll_website_json(display_df, config=cfg)
+
+    e1, e2, e3, e4, e5 = st.columns(5)
     e1.download_button(
         "Export Filtered View to Calendar (.ics)",
         data=ics_bytes,
@@ -722,6 +738,18 @@ def _render_schedule_explorer_tab() -> None:
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         width="stretch",
+    )
+    e5.download_button(
+        "Download BLL Website JSON (.json)",
+        data=website_json.encode("utf-8"),
+        file_name=json_fname,
+        mime="application/json",
+        width="stretch",
+    )
+    st.caption(
+        "The BLL Website JSON matches the `bellairell.org/schedule/` WordPress JSON format "
+        "(`const data=[...]`) for the current filtered view, or the full season when no filters are set. "
+        "Paste it into the schedule page block to publish."
     )
     with st.expander("How to import .ics into Google Calendar, Outlook & Apple iCal"):
         st.markdown(

@@ -20,14 +20,19 @@ from pathlib import Path
 
 import pandas as pd
 
+from bll_scheduler.exports import bll_website_division_name
+
 from bll_scheduler import (
     CoachAssignment,
     DivisionConfig,
     FlexConfig,
     SeasonConfig,
+    build_bll_website_records,
     build_csv_filename,
     build_daily_field_sheet_df,
     build_ics_filename,
+    build_json_filename,
+    export_bll_website_json,
     build_rules_report,
     export_daily_sheets_html,
     export_ics_bytes,
@@ -37,6 +42,7 @@ from bll_scheduler import (
     generate_schedule,
     load_from_workbook,
     load_generic_spring_sample,
+    load_bll_fall_2026_template,
     reoptimize_minimal_disruption,
     storage,
     verify_schedule_independent,
@@ -376,6 +382,125 @@ def test_rainout_prefers_moving_practices_over_games():
 
 
 
+def test_bll_website_json_schema_games_practices_and_open_slots():
+    import json
+
+    cfg = load_bll_fall_2026_template()
+    sched = pd.DataFrame([
+        {"Date": date(2026, 9, 14), "Day": "Mon", "Time": "5:30pm", "Field": "Weston", "League": "AL", "Type": "Game", "Home": "AL Blue Jays", "Away": "AL Mariners"},
+        {"Date": date(2026, 8, 31), "Day": "Mon", "Time": "5:30pm", "Field": "Bayland", "League": "AL", "Type": "Practice", "Home": "AL Team 3", "Away": "AL Team 5"},
+        {"Date": date(2026, 8, 31), "Day": "Mon", "Time": "5:00pm", "Field": "Gee", "League": "TB-MW", "Type": "Practice", "Home": "TB Team 1", "Away": ""},
+        {"Date": date(2026, 8, 31), "Day": "Mon", "Time": "05:00pm", "Field": "Gee", "League": "TB-TTh", "Type": "Open Time Slot", "Home": "", "Away": ""},
+        {"Date": "2026-09-01", "Day": "Tue", "Time": "12:00pm", "Field": "Fox", "League": "TX", "Type": "Game", "Home": "TX Aggies", "Away": "TX Cougars"},
+        {"Date": date(2026, 9, 1), "Day": "Tue", "Time": "9:00am", "Field": "Kindle", "League": "RL", "Type": "Practice", "Home": "", "Away": "Rookie Angels"},
+        {"Date": date(2026, 9, 1), "Day": "Tue", "Time": "7:00pm", "Field": "Tiras", "League": "NL", "Type": "Open Time Slot", "Home": "", "Away": ""},
+        {"Date": date(2026, 9, 2), "Day": "Wed", "Time": "6:15pm", "Field": "Fox", "League": "CUSTOM", "Type": "Game", "Home": "C1", "Away": "C2"},
+    ])
+    recs = build_bll_website_records(sched, cfg)
+    keys = ["type", "division", "home", "away", "team", "date", "time", "venue"]
+    assert recs, "expected records"
+    for r in recs:
+        assert list(r.keys()) == keys, r
+        assert all(isinstance(v, str) for v in r.values()), r
+        assert r["type"] in ("G", "P")
+
+    # Open slots excluded: 3 games + shared practice (2) + single practices (2) = 7
+    assert len(recs) == 7, recs
+
+    games = [r for r in recs if r["type"] == "G"]
+    g = [r for r in games if r["home"] == "AL Blue Jays"][0]
+    assert g == {
+        "type": "G", "division": "American League", "home": "AL Blue Jays", "away": "AL Mariners",
+        "team": "AL Blue Jays", "date": "2026-09-14", "time": "5:30 PM", "venue": "Weston",
+    }, g
+    noon = [r for r in games if r["home"] == "TX Aggies"][0]
+    assert noon["time"] == "12:00 PM" and noon["division"] == "TX League" and noon["date"] == "2026-09-01"
+    custom = [r for r in games if r["home"] == "C1"][0]
+    assert custom["division"] == "CUSTOM" and custom["team"] == "C1"
+
+    practices = [r for r in recs if r["type"] == "P"]
+    shared = [r for r in practices if r["venue"] == "Bayland"]
+    assert len(shared) == 2, shared
+    assert {r["team"] for r in shared} == {"AL Team 3", "AL Team 5"}
+    for r in shared:
+        assert r["home"] == "" and r["away"] == "" and r["division"] == "American League"
+        assert r["date"] == "2026-08-31" and r["time"] == "5:30 PM"
+    single = [r for r in practices if r["team"] == "TB Team 1"][0]
+    assert single["division"] == "Tee Ball" and single["home"] == "" and single["away"] == ""
+    away_only = [r for r in practices if r["team"] == "Rookie Angels"][0]
+    assert away_only["division"] == "Rookie Ball" and away_only["time"] == "9:00 AM"
+
+    # Chronological sort by (date, time, venue, division, team)
+    order = [(r["date"], r["time"], r["venue"]) for r in recs]
+    assert order[0][0] == "2026-08-31"
+    dates = [r["date"] for r in recs]
+    assert dates == sorted(dates), dates
+
+    text = export_bll_website_json(sched, cfg)
+    parsed = json.loads(text)
+    assert parsed == recs
+    assert '"time": "5:30 PM"' in text
+    assert build_bll_website_records(sched.iloc[0:0], cfg) == []
+    assert json.loads(export_bll_website_json(None)) == []
+
+    # Division naming: website names for known BLL codes, config display name otherwise
+    assert bll_website_division_name("TX", cfg) == "TX League"
+    assert bll_website_division_name("NL", cfg) == "National League"
+    assert bll_website_division_name("AL", cfg) == "American League"
+    assert bll_website_division_name("RL", cfg) == "Rookie Ball"
+    assert bll_website_division_name("TB-MW", cfg) == "Tee Ball"
+    assert bll_website_division_name("T-Ball") == "Tee Ball"
+    spring = load_generic_spring_sample()
+    d0 = spring.divisions[0]
+    expected = bll_website_division_name(d0.code, spring)
+    assert expected in (d0.name, "TX League", "National League", "American League", "Rookie Ball", "Tee Ball"), (d0.code, d0.name, expected)
+
+
+def test_build_json_filename_matches_csv_granularity():
+    assert build_json_filename() == "BLL_Website_Schedule.json"
+    assert build_json_filename({}) == "BLL_Website_Schedule.json"
+    assert build_json_filename({"season_label": "Fall 2026"}) == "BLL_Website_Schedule.json"
+    assert build_json_filename({"season_label": "Fall 2026", "sel_team": "AL-3", "sel_types": ["Game"]}) == "BLL_Website_AL-3_Games.json"
+    assert build_json_filename(
+        {"season_label": "Fall 2026", "sel_divs": ["TX"], "all_divs": ["AL", "NL", "TX"], "sel_types": ["Practice"]}
+    ) == "BLL_Website_TX_Practices.json"
+    csv_name = build_csv_filename({"sel_team": "AL-3", "sel_types": ["Game"]})
+    assert build_json_filename({"sel_team": "AL-3", "sel_types": ["Game"]}) == "BLL_Website_" + csv_name[len("BLL_"):-len(".csv")] + ".json"
+
+
+def test_streamlit_schedule_explorer_has_bll_website_json_button():
+    from streamlit.testing.v1 import AppTest
+
+    prev_dir = os.environ.get("BLL_DATA_DIR")
+    prev_auth = os.environ.get("BLL_AUTH_DISABLED")
+    with tempfile.TemporaryDirectory(prefix="bll_json_ui_") as tmp:
+        try:
+            os.environ["BLL_DATA_DIR"] = tmp
+            os.environ["BLL_AUTH_DISABLED"] = "1"
+            cfg = _make_mini_two_div_config(single_slot_unavoidable=False, coaches=[])
+            res = generate_schedule(cfg, stage_time_limit_sec=15.0, polish_time_limit_sec=15.0)
+            storage.save_season_state("json-smoke", cfg, res.schedule_df, saved_by="SmokeTest")
+            storage.set_active_season_id("json-smoke")
+
+            at = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=30)
+            at.run()
+            assert not at.exception, f"AppTest raised exceptions: {at.exception}"
+            labels = [getattr(b, "label", None) for b in at.get("download_button")]
+            assert "Download BLL Website JSON (.json)" in labels, labels
+            assert "Download Filtered CSV (.csv)" in labels, labels
+            captions = "\n".join(c.value for c in at.caption)
+            assert "bellairell.org/schedule/" in captions, captions
+        finally:
+            if prev_dir is None:
+                os.environ.pop("BLL_DATA_DIR", None)
+            else:
+                os.environ["BLL_DATA_DIR"] = prev_dir
+            if prev_auth is None:
+                os.environ.pop("BLL_AUTH_DISABLED", None)
+            else:
+                os.environ["BLL_AUTH_DISABLED"] = prev_auth
+
+
 if __name__ == "__main__":
     tests = [
         test_coach_assignments_json_and_workbook_roundtrip,
@@ -385,6 +510,9 @@ if __name__ == "__main__":
         test_daily_field_sheet_builder_and_print_html,
         test_streamlit_app_renders_daily_field_sheets_and_coach_editor,
         test_rainout_prefers_moving_practices_over_games,
+        test_bll_website_json_schema_games_practices_and_open_slots,
+        test_build_json_filename_matches_csv_granularity,
+        test_streamlit_schedule_explorer_has_bll_website_json_button,
     ]
     passed = 0
     for fn in tests:
