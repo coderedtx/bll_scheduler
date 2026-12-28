@@ -1248,6 +1248,10 @@ def main() -> None:
         layout="wide",
     )
     _inject_brand_css(BELLAIRE_RED)
+    try:
+        storage.ensure_game_spacing_rules()  # seed Fall 2026 game spacing matrix on the persistent disk if missing
+    except OSError:
+        pass
     if not _require_login():
         return
     _init_state()

@@ -27,6 +27,7 @@ from .config import (
     time_to_minutes,
 )
 from .solver import (
+    add_game_spacing_constraints,
     build_division_game_slots,
     build_division_practice_slots,
     build_open_slots,
@@ -393,6 +394,7 @@ def reoptimize_minimal_disruption(
         pair_date_home_i: Dict[Tuple[str, int, date], cp_model.IntVar] = {}
         team_prac_vars: Dict[Tuple[str, str, int], cp_model.IntVar] = {}
         phys_intervals: Dict[Tuple[date, str], List[cp_model.IntervalVar]] = defaultdict(list)
+        rain_game_occs: List[Tuple[str, Dict[str, Any], Any]] = []
 
         # Split by event type so rainout re-solves prefer moving practices over games
         # (Cody, Dec 28 2026: "the preference is to move and change practices rather than games").
@@ -454,6 +456,7 @@ def reoptimize_minimal_disruption(
                     continue
                 occ = model.NewBoolVar(f"rgocc_{_safe_name(code)}_{sidx}")
                 model.Add(sum(sv) == occ)
+                rain_game_occs.append((code, s, occ))
                 if s.get("is_overflow"):
                     overflow_occ_vars.append(occ)
                 iv = model.NewOptionalIntervalVar(
@@ -840,6 +843,7 @@ def reoptimize_minimal_disruption(
         for ivs in phys_intervals.values():
             if len(ivs) > 1:
                 model.AddNoOverlap(ivs)
+        add_game_spacing_constraints(model, config, rain_game_occs)
 
         # Primary: avoid disrupting bystander teams' GAMES, then their practices;
         # Secondary: minimize moved games, then moved practices (practices absorb rainouts first).

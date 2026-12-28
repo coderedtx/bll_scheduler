@@ -42,6 +42,7 @@ from .config import (
     format_time_str,
     parse_overflow_field_spec,
     time_to_minutes,
+    get_min_game_spacing_minutes,
 )
 
 
@@ -77,6 +78,47 @@ def _division_times_for_date(div: DivisionConfig, d: date, event_type: str) -> L
     else:
         src = div.weekday_game_times or div.weekend_game_times
     return [format_time_str(t) for t in src]
+
+
+def add_game_spacing_constraints(
+    model: cp_model.CpModel,
+    config: SeasonConfig,
+    game_occs: Sequence[Tuple[str, Dict[str, Any], Any]],
+) -> int:
+    """Forbid two games on the same field and date whose start-to-start gap is below
+    the configured minimum for (first league, second league).
+
+    ``game_occs`` is a sequence of (division_code, game_slot, occupancy BoolVar).
+    Returns the number of spacing constraints added.
+    """
+    matrix = getattr(config, "game_spacing_minutes", None)
+    div_map = config.division_map()
+    by_field_date: Dict[Tuple[date, str], List[Tuple[str, Dict[str, Any], Any]]] = defaultdict(list)
+    for code, slot, occ in game_occs:
+        by_field_date[(slot["date"], slot["field"])].append((code, slot, occ))
+
+    added = 0
+    for items in by_field_date.values():
+        if len(items) < 2:
+            continue
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                c1, s1, o1 = items[i]
+                c2, s2, o2 = items[j]
+                if o1 is o2:
+                    continue
+                if s1["start"] <= s2["start"]:
+                    first, second = (c1, s1), (c2, s2)
+                else:
+                    first, second = (c2, s2), (c1, s1)
+                gap = int(second[1]["start"]) - int(first[1]["start"])
+                fdiv = div_map.get(first[0])
+                fallback = int(fdiv.game_duration_min) if fdiv is not None else None
+                required = get_min_game_spacing_minutes(first[0], second[0], matrix, game_length_minutes=fallback)
+                if gap < required:
+                    model.Add(o1 + o2 <= 1)
+                    added += 1
+    return added
 
 
 def build_division_game_slots(
@@ -363,6 +405,7 @@ def generate_schedule(
     def _solve_games_only_feasibility(counts: Dict[str, int]) -> Tuple[bool, Optional[cp_model.CpSolver]]:
         model = cp_model.CpModel()
         phys_intervals: Dict[Tuple[date, str], List[cp_model.IntervalVar]] = defaultdict(list)
+        s1_game_occs: List[Tuple[str, Dict[str, Any], Any]] = []
 
         for code in div_codes:
             d = div_map[code]
@@ -384,6 +427,7 @@ def generate_schedule(
                 )
                 phys_intervals[(s["date"], s["field"])].append(iv)
             model.Add(sum(all_occ) == total_games_needed)
+            s1_game_occs.extend((code, s, occ) for s, occ in zip(slots, all_occ))
             for dt, ovars in occ_by_date.items():
                 model.Add(sum(ovars) <= n // 2)
 
@@ -402,6 +446,7 @@ def generate_schedule(
         for ivs in phys_intervals.values():
             if len(ivs) > 1:
                 model.AddNoOverlap(ivs)
+        add_game_spacing_constraints(model, config, s1_game_occs)
 
         solver = _make_solver(min(30.0, stage_time_limit_sec), num_workers=4)
         status = solver.Solve(model)
@@ -500,6 +545,7 @@ def generate_schedule(
             "in_prac_count": {},
             "last_event_practice_vars": {},
             "physical_intervals": defaultdict(list),
+            "game_slot_occs": [],
             "home_count_vars": {},
             "away_count_vars": {},
         }
@@ -562,6 +608,7 @@ def generate_schedule(
                     continue
                 occ = model.NewBoolVar(f"gocc_{_safe_name(code)}_{sidx}")
                 model.Add(sum(sv) == occ)
+                ctx["game_slot_occs"].append((code, s, occ))
                 if s.get("is_overflow"):
                     ctx["overflow_game_occ_by_div"][code].append(occ)
                 iv = model.NewOptionalIntervalVar(
@@ -932,6 +979,9 @@ def generate_schedule(
         for ivs in ctx["physical_intervals"].values():
             if len(ivs) > 1:
                 model.AddNoOverlap(ivs)
+
+        # Same-field start-to-start game spacing matrix (intra- and inter-league)
+        add_game_spacing_constraints(model, config, ctx["game_slot_occs"])
 
         return model, ctx
 

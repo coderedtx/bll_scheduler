@@ -224,9 +224,9 @@ def test_guidelines_versioning_and_storage_stamp():
     with _TempEnv():
         cfg, sched_df = _get_sample_solved()
         active = get_current_guidelines()
-        assert active["version_label"] == "RevB — Dec 28, 2026"
+        assert active["version_label"] == "RevC — Dec 28, 2026"
         versions_seeded = list_guideline_versions()
-        assert len(versions_seeded) == 2
+        assert len(versions_seeded) == 3
         v1 = get_guideline_version(versions_seeded[-1]["version_id"])
         assert v1["version_label"] == "Fall 2026 RevA"
         assert v1["version_id"].startswith("v001")
@@ -241,10 +241,10 @@ def test_guidelines_versioning_and_storage_stamp():
         )
         assert v2["version_label"] == "Spring 2027 v1.0"
         versions = list_guideline_versions()
-        assert len(versions) == 3
+        assert len(versions) == 4
         assert versions[0]["version_id"] == v2["version_id"]
         assert versions[-1]["version_id"] == v1["version_id"]
-        assert v2["version_number"] == 3
+        assert v2["version_number"] == 4
 
         archived_v1 = get_guideline_version(v1["version_id"])
         assert archived_v1["content_md"] == v1["content_md"]
@@ -315,15 +315,20 @@ def _write_legacy_v001_store(data_dir: Path) -> str:
 def test_fresh_store_seeds_reva_and_revb():
     with _TempEnv():
         versions = list_guideline_versions()  # newest first
-        assert len(versions) == 2
-        assert versions[0]["version_label"] == "RevB — Dec 28, 2026"
-        assert versions[0]["version_id"].startswith("v002")
-        assert versions[0]["version_number"] == 2
-        assert versions[1]["version_label"] == "Fall 2026 RevA"
-        assert versions[1]["version_id"] == "v001_fall-2026-reva"
+        assert len(versions) == 3
+        assert versions[0]["version_label"] == "RevC — Dec 28, 2026"
+        assert versions[0]["version_id"].startswith("v003")
+        assert versions[0]["version_number"] == 3
+        assert versions[1]["version_label"] == "RevB — Dec 28, 2026"
+        assert versions[1]["version_id"].startswith("v002")
+        assert versions[2]["version_label"] == "Fall 2026 RevA"
+        assert versions[2]["version_id"] == "v001_fall-2026-reva"
+
+        revb = get_guideline_version(versions[1]["version_id"])
+        assert "Revision B Addendum (December 28, 2026)" in revb["content_md"]
 
         current = get_current_guidelines()
-        assert current["version_label"] == "RevB — Dec 28, 2026"
+        assert current["version_label"] == "RevC — Dec 28, 2026"
         assert "Revision B Addendum (December 28, 2026)" in current["content_md"]
         assert "soft, relaxable preference" in current["content_md"]
         # September 4 baseline rules remain in the RevB document.
@@ -332,22 +337,24 @@ def test_fresh_store_seeds_reva_and_revb():
         v1 = get_guideline_version("v001_fall-2026-reva")
         assert v1["content_md"] == (REPO_ROOT / "MASTER_RULES.md").read_text(encoding="utf-8")
 
-        # Re-reading must not duplicate RevB.
-        assert len(list_guideline_versions()) == 2
+        # Re-reading must not duplicate RevB or RevC.
+        assert len(list_guideline_versions()) == 3
 
 
 def test_existing_v001_store_upgrades_to_revb():
     with _TempEnv() as data_dir:
         baseline = _write_legacy_v001_store(data_dir)
         versions = list_guideline_versions()
-        assert len(versions) == 2
-        assert versions[0]["version_label"] == "RevB — Dec 28, 2026"
-        assert versions[0]["version_id"].startswith("v002")
-        assert versions[1]["version_id"] == "v001_fall-2026-reva"
-        assert versions[1]["version_label"] == "Fall 2026 RevA"
+        assert len(versions) == 3
+        assert versions[0]["version_label"] == "RevC — Dec 28, 2026"
+        assert versions[0]["version_id"].startswith("v003")
+        assert versions[1]["version_label"] == "RevB — Dec 28, 2026"
+        assert versions[1]["version_id"].startswith("v002")
+        assert versions[2]["version_id"] == "v001_fall-2026-reva"
+        assert versions[2]["version_label"] == "Fall 2026 RevA"
 
         current = get_current_guidelines()
-        assert current["version_label"] == "RevB — Dec 28, 2026"
+        assert current["version_label"] == "RevC — Dec 28, 2026"
         archived = get_guideline_version("v001_fall-2026-reva")
         assert archived["content_md"] == baseline
         assert archived["created_at"] == "2026-09-04T12:00:00+00:00"
@@ -359,13 +366,14 @@ def test_existing_v001_store_upgrades_to_revb():
             changelog="Board edit after RevB.",
             updated_by="Cody",
         )
-        assert v3["version_number"] == 3
+        assert v3["version_number"] == 4
         again = list_guideline_versions()
-        assert len(again) == 3
+        assert len(again) == 4
         assert get_current_guidelines()["version_label"] == "RevC — Board edit"
         assert [v["version_label"] for v in reversed(again)] == [
             "Fall 2026 RevA",
             "RevB — Dec 28, 2026",
+            "RevC — Dec 28, 2026",
             "RevC — Board edit",
         ]
 
@@ -403,7 +411,7 @@ def test_assistant_answers_revb_rules():
     with _TempEnv():
         cfg, sched_df = _get_sample_solved()
         current = get_current_guidelines()
-        assert current["version_label"] == "RevB — Dec 28, 2026"
+        assert current["version_label"] == "RevC — Dec 28, 2026"
 
         coach = answer_local(
             "Are multi-team coach conflicts a soft constraint?",
@@ -412,7 +420,7 @@ def test_assistant_answers_revb_rules():
         )
         assert coach["mode"] == "local_guidelines"
         assert coach["found"] is True
-        assert coach["guidelines_version"] == "RevB — Dec 28, 2026"
+        assert coach["guidelines_version"] == "RevC — Dec 28, 2026"
         coach_text = coach["answer"].lower()
         assert "coach" in coach_text
         assert "soft" in coach_text

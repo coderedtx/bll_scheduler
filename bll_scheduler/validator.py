@@ -19,6 +19,7 @@ from .config import (
     parse_optional_date,
     parse_overflow_field_spec,
     time_to_minutes,
+    get_min_game_spacing_minutes,
 )
 
 
@@ -150,6 +151,48 @@ def find_coach_conflicts(schedule_df: pd.DataFrame, config: SeasonConfig) -> Lis
                             })
     conflicts.sort(key=lambda c: (c["date"], c["coach_name"], c["team_1"], c["team_2"]))
     return conflicts
+
+
+def find_game_spacing_violations(schedule_df: pd.DataFrame, config: SeasonConfig) -> List[Dict[str, Any]]:
+    """Find consecutive games on the same field and date whose start-to-start gap is
+    strictly less than the configured minimum for (first league, second league).
+
+    Uses ``config.game_spacing_minutes`` (the Fall 2026 intra/inter-league matrix by
+    default). Exact duplicate rows of the same game are ignored. A custom division not
+    in the matrix falls back to the first game's configured game length.
+    """
+    df = _active_events(schedule_df)
+    games = df[df["Type"] == "Game"]
+    if games.empty:
+        return []
+    div_map = config.division_map()
+    matrix = getattr(config, "game_spacing_minutes", None)
+    violations: List[Dict[str, Any]] = []
+
+    for (dt, fld), grp in games.groupby(["Date", "Field"], sort=True):
+        grp = grp.drop_duplicates(subset=["Time", "League", "Home", "Away"])
+        rows = grp.sort_values(["_start_min"], kind="stable").to_dict("records")
+        for a, b in zip(rows, rows[1:]):
+            first_div = div_map.get(a["League"])
+            fallback = int(first_div.game_duration_min) if first_div is not None else None
+            required = get_min_game_spacing_minutes(
+                a["League"], b["League"], matrix, game_length_minutes=fallback
+            )
+            gap = int(b["_start_min"]) - int(a["_start_min"])
+            if gap < required:
+                violations.append({
+                    "date": dt,
+                    "field": fld,
+                    "first_league": a["League"],
+                    "second_league": b["League"],
+                    "first_time": a["Time"],
+                    "second_time": b["Time"],
+                    "first_game": f"{a['Home']} vs {a['Away']}".strip(),
+                    "second_game": f"{b['Home']} vs {b['Away']}".strip(),
+                    "gap_minutes": gap,
+                    "required_minutes": int(required),
+                })
+    return violations
 
 
 def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig) -> Dict[str, Any]:
@@ -350,6 +393,15 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
             + ("..." if len(last_event_prac_teams) > 6 else "")
         )
 
+    # 6b. Same-field consecutive game spacing (Fall 2026 intra/inter-league matrix)
+    spacing_viols = find_game_spacing_violations(df, config)
+    for v in spacing_viols:
+        hard_failures.append(
+            f"Game spacing on {v['date']} at {v['field']}: {v['first_league']} {v['first_time']} -> "
+            f"{v['second_league']} {v['second_time']} is {v['gap_minutes']} min start-to-start, "
+            f"below the {v['required_minutes']} min minimum for {v['first_league']} -> {v['second_league']}"
+        )
+
     # 7. Multi-team coach conflicts (strictly soft)
     coach_conflicts = find_coach_conflicts(df, config)
     if coach_conflicts:
@@ -378,6 +430,8 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         "ha_alternation_violations": ha_alt_viols,
         "last_event_practice_teams": last_event_prac_teams,
         "coach_conflicts": len(coach_conflicts),
+        "game_spacing_violations": len(spacing_viols),
+        "game_spacing_violation_details": spacing_viols,
         "coach_conflict_details": coach_conflicts,
         "ha_imbalance_by_div": ha_imbalance_by_div,
         "division_summary": division_summary,
@@ -435,6 +489,16 @@ def build_rules_report(schedule_df: pd.DataFrame, config: SeasonConfig) -> pd.Da
             "Category": "Hard",
             "Status": "Pass" if res["field_violations"] == 0 else "Fail",
             "Details": "All events on primary or authorized overflow fields" if res["field_violations"] == 0 else f"{res['field_violations']} violation(s)",
+        },
+        {
+            "Rule": "Same-Field Game Spacing (Start-to-Start)",
+            "Category": "Hard",
+            "Status": "Pass" if res.get("game_spacing_violations", 0) == 0 else "Fail",
+            "Details": (
+                "Consecutive games on the same field meet the league spacing matrix"
+                if res.get("game_spacing_violations", 0) == 0
+                else f"{res['game_spacing_violations']} game pair(s) below the configured start-to-start spacing"
+            ),
         },
         {
             "Rule": "Friday-Late -> Saturday-Early Rest",

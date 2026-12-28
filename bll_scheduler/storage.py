@@ -298,3 +298,86 @@ def set_active_season_id(season_id: Optional[str]) -> None:
     if not (seasons_dir() / sid / "config.json").exists():
         raise StorageError(f"No saved season {season_id!r}.")
     _atomic_write_text(p, json.dumps({"active_season_id": sid, "updated_at": _now_iso()}, indent=2))
+
+
+# ---------------------------------------------------------------------------
+# Durable same-field game spacing rules (Fall 2026 intra/inter-league matrix)
+# ---------------------------------------------------------------------------
+
+GAME_SPACING_FILENAME = "game_spacing_rules.json"
+
+
+def game_spacing_rules_path() -> Path:
+    return get_data_dir() / GAME_SPACING_FILENAME
+
+
+def _default_game_spacing_payload() -> Dict[str, Any]:
+    from .config import (
+        DEFAULT_GAME_SPACING_MINUTES,
+        OBSERVED_FALL_2026_GAME_SPACING,
+        OBSERVED_FALL_2026_MIXED_HANDOFFS,
+        default_game_spacing_minutes,
+    )
+
+    return {
+        "rules_id": "fall-2026-game-spacing",
+        "description": (
+            "Minimum start-to-start minutes between consecutive games on the same field and date, "
+            "keyed by (first league, second league). Derived from the published Fall 2026 schedule."
+        ),
+        "source": "Published Fall 2026 schedule (bellairell.org/schedule/)",
+        "guidelines_revision": "RevC — Dec 28, 2026",
+        "seeded_at": _now_iso(),
+        "updated_at": _now_iso(),
+        "updated_by": "System (Seed)",
+        "game_spacing_minutes": default_game_spacing_minutes(),
+        "observed_fall_2026_game_pairs": [
+            {"first": a, "second": b, "minutes": int(v["minutes"]), "note": v["note"]}
+            for (a, b), v in OBSERVED_FALL_2026_GAME_SPACING.items()
+        ],
+        "observed_fall_2026_mixed_handoffs": [dict(h) for h in OBSERVED_FALL_2026_MIXED_HANDOFFS],
+        "default_game_spacing_minutes": {k: dict(v) for k, v in DEFAULT_GAME_SPACING_MINUTES.items()},
+    }
+
+
+def ensure_game_spacing_rules() -> Dict[str, Any]:
+    """Seed ``game_spacing_rules.json`` on the persistent data disk if missing, then return it.
+
+    An existing file (including one edited by an admin) is never overwritten.
+    """
+    from .config import coerce_game_spacing_minutes
+
+    p = game_spacing_rules_path()
+    data: Optional[Dict[str, Any]] = None
+    if p.exists():
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+        except (json.JSONDecodeError, OSError):
+            data = None
+    if data is None:
+        data = _default_game_spacing_payload()
+        _atomic_write_text(p, json.dumps(_json_safe(data), indent=2))
+    data["game_spacing_minutes"] = coerce_game_spacing_minutes(data.get("game_spacing_minutes"))
+    return data
+
+
+def load_game_spacing_rules() -> Dict[str, Dict[str, int]]:
+    """Return the persisted spacing matrix (seeding defaults on first use)."""
+    return ensure_game_spacing_rules()["game_spacing_minutes"]
+
+
+def save_game_spacing_rules(
+    matrix: Dict[str, Dict[str, int]],
+    updated_by: str = "",
+) -> Dict[str, Any]:
+    """Persist an updated spacing matrix (merged over the defaults) and return the stored record."""
+    from .config import coerce_game_spacing_minutes
+
+    data = ensure_game_spacing_rules()
+    data["game_spacing_minutes"] = coerce_game_spacing_minutes(matrix)
+    data["updated_at"] = _now_iso()
+    data["updated_by"] = str(updated_by or "")
+    _atomic_write_text(game_spacing_rules_path(), json.dumps(_json_safe(data), indent=2))
+    return data

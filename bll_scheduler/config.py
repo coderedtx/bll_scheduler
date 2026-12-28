@@ -240,6 +240,150 @@ class BlackoutRule:
         )
 
 
+# ---------------------------------------------------------------------------
+# Same-field game spacing (start-to-start minutes) — Fall 2026 observed matrix
+# ---------------------------------------------------------------------------
+
+SPACING_LEAGUE_CODES: Tuple[str, ...] = ("AL", "NL", "TX", "RL", "TB")
+
+# Default start-to-start slot spacing of the FIRST game's league, from the
+# published Fall 2026 schedule (AL/NL 5:30 -> 7:30, TX 5:30 -> 7:00,
+# Rookie 5:00 -> 6:20, Tee Ball 5:00 -> 6:15).
+FIRST_LEAGUE_SLOT_MINUTES: Dict[str, int] = {"AL": 120, "NL": 120, "TX": 90, "RL": 80, "TB": 75}
+
+# Ordered pairs (first league -> second league) whose same-field, same-day game
+# spacing was directly observed in the published Fall 2026 schedule.
+OBSERVED_FALL_2026_GAME_SPACING: Dict[Tuple[str, str], Dict[str, Any]] = {
+    ("AL", "AL"): {"minutes": 120, "note": "5:30 PM -> 7:30 PM, 15x"},
+    ("NL", "NL"): {"minutes": 120, "note": "5:30 PM -> 7:30 PM, 23x (1x 105 min: 5:30 PM -> 7:15 PM)"},
+    ("TX", "TX"): {"minutes": 90, "note": "5:30 PM -> 7:00 PM, 21x (4x 105 min: 5:30 PM -> 7:15 PM)"},
+    ("RL", "RL"): {"minutes": 80, "note": "5:00 PM -> 6:20 PM, 10x"},
+    ("TB", "TB"): {"minutes": 75, "note": "5:00 PM -> 6:15 PM, 10x"},
+    ("TX", "AL"): {"minutes": 120, "note": "Tiras Field, 5:30 PM -> 7:30 PM, 6x"},
+    ("AL", "TX"): {"minutes": 90, "note": "Tiras Field, 5:30 PM -> 7:00 PM, 3x final (5x Sept 11 snapshot)"},
+}
+
+# Observed inter-league mixed game/practice handoffs (documented; the game
+# spacing check itself applies to game -> game pairs only).
+OBSERVED_FALL_2026_MIXED_HANDOFFS: List[Dict[str, Any]] = [
+    {
+        "first": "TB (Game or Practice)",
+        "second": "TX Practice",
+        "minutes": 75,
+        "note": "Gee Field, 6:15 PM -> 7:30 PM",
+    },
+    {
+        "first": "AL Practice",
+        "second": "TX Practice",
+        "minutes": 90,
+        "note": "Tiras Field, 5:30 PM -> 7:00 PM (both directions observed)",
+    },
+]
+
+
+def _build_default_game_spacing() -> Dict[str, Dict[str, int]]:
+    matrix: Dict[str, Dict[str, int]] = {}
+    for first in SPACING_LEAGUE_CODES:
+        matrix[first] = {}
+        for second in SPACING_LEAGUE_CODES:
+            observed = OBSERVED_FALL_2026_GAME_SPACING.get((first, second))
+            matrix[first][second] = int(observed["minutes"]) if observed else int(FIRST_LEAGUE_SLOT_MINUTES[first])
+    return matrix
+
+
+DEFAULT_GAME_SPACING_MINUTES: Dict[str, Dict[str, int]] = _build_default_game_spacing()
+
+
+def normalize_spacing_division_code(code: Any) -> str:
+    """Map division codes to the spacing-matrix league key (TB-MW / TB-TTh / TB -> TB)."""
+    s = str(code or "").strip().upper().replace("_", "-")
+    compact = re.sub(r"[\s-]+", "", s)
+    if compact in {"TB", "TBMW", "TBTTH", "TBALL", "TEEBALL"} or compact.startswith("TB") or compact.startswith("TEEBALL") or compact.startswith("TBALL"):
+        return "TB"
+    aliases = {
+        "AMERICANLEAGUE": "AL",
+        "NATIONALLEAGUE": "NL",
+        "TEXASLEAGUE": "TX",
+        "TXLEAGUE": "TX",
+        "ROOKIELEAGUE": "RL",
+        "ROOKIEBALL": "RL",
+        "ROOKIE": "RL",
+    }
+    return aliases.get(compact, s)
+
+
+def default_game_spacing_minutes() -> Dict[str, Dict[str, int]]:
+    """Return a fresh deep copy of the default spacing matrix."""
+    return {k: dict(v) for k, v in DEFAULT_GAME_SPACING_MINUTES.items()}
+
+
+def coerce_game_spacing_minutes(raw: Any) -> Dict[str, Dict[str, int]]:
+    """Merge a (possibly partial or missing) spacing matrix over the defaults."""
+    matrix = default_game_spacing_minutes()
+    if not isinstance(raw, dict):
+        return matrix
+    for first, row in raw.items():
+        if not isinstance(row, dict):
+            continue
+        fkey = normalize_spacing_division_code(first)
+        target = matrix.setdefault(fkey, {})
+        for second, val in row.items():
+            try:
+                target[normalize_spacing_division_code(second)] = int(val)
+            except (TypeError, ValueError):
+                continue
+    return matrix
+
+
+def get_min_game_spacing_minutes(
+    first_div: Any,
+    second_div: Any,
+    matrix: Optional[Dict[str, Dict[str, int]]] = None,
+    game_length_minutes: Optional[int] = None,
+) -> int:
+    """Minimum start-to-start minutes between a game of ``first_div`` and the next
+    game of ``second_div`` on the same field and date.
+
+    TB-MW / TB-TTh / TB normalize to TB. If the first league is not in the matrix
+    (custom division), fall back to ``game_length_minutes`` when given, otherwise
+    to 0 (no spacing requirement beyond the physical no-overlap rule).
+    """
+    src = matrix if isinstance(matrix, dict) and matrix else DEFAULT_GAME_SPACING_MINUTES
+    a = normalize_spacing_division_code(first_div)
+    b = normalize_spacing_division_code(second_div)
+    row = src.get(a)
+    if not isinstance(row, dict):
+        # tolerate un-normalized keys in a custom matrix
+        for k, v in src.items():
+            if normalize_spacing_division_code(k) == a and isinstance(v, dict):
+                row = v
+                break
+    if isinstance(row, dict):
+        if b in row:
+            try:
+                return int(row[b])
+            except (TypeError, ValueError):
+                pass
+        for k, v in row.items():
+            if normalize_spacing_division_code(k) == b:
+                try:
+                    return int(v)
+                except (TypeError, ValueError):
+                    break
+        # First league known, second league custom: use the first league's own spacing.
+        if a in row:
+            try:
+                return int(row[a])
+            except (TypeError, ValueError):
+                pass
+    if game_length_minutes is not None:
+        try:
+            return max(0, int(game_length_minutes))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
 @dataclass
 class DivisionConfig:
     """Generic configuration for one Little League division."""
@@ -445,6 +589,8 @@ class SeasonConfig:
     logo_path: Optional[str] = "assets/bellaire_logo.png"
     max_events_per_team_per_week: Optional[int] = None
     coach_assignments: List[CoachAssignment] = field(default_factory=list)
+    # Same-field start-to-start minimum minutes for ordered (first league, second league) game pairs.
+    game_spacing_minutes: Dict[str, Dict[str, int]] = field(default_factory=default_game_spacing_minutes)
 
     def __post_init__(self) -> None:
         normalized: List[CoachAssignment] = []
@@ -453,6 +599,7 @@ class SeasonConfig:
             if ca.coach_name or ca.teams:
                 normalized.append(ca)
         self.coach_assignments = normalized
+        self.game_spacing_minutes = coerce_game_spacing_minutes(self.game_spacing_minutes)
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -568,6 +715,7 @@ class SeasonConfig:
             "blackouts": [b.to_dict() for b in self.blackouts],
             "flex": self.flex.to_dict(),
             "coach_assignments": [c.to_dict() for c in self.coach_assignments],
+            "game_spacing_minutes": {k: dict(v) for k, v in (self.game_spacing_minutes or {}).items()},
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -596,6 +744,7 @@ class SeasonConfig:
             blackouts=[BlackoutRule.from_dict(b) for b in (data.get("blackouts") or [])],
             flex=FlexConfig.from_dict(data.get("flex") or {}),
             coach_assignments=[CoachAssignment.from_dict(c) for c in (data.get("coach_assignments") or [])],
+            game_spacing_minutes=coerce_game_spacing_minutes(data.get("game_spacing_minutes")),
         )
 
     @classmethod
