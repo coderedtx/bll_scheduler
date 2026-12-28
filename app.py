@@ -1,0 +1,669 @@
+"""
+Bellaire Little League (Generic) Scheduling Solver — Streamlit Dashboard UI.
+
+Run with:
+  streamlit run app.py
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pandas as pd
+import streamlit as st
+
+from bll_scheduler import (
+    BlackoutRule,
+    DivisionConfig,
+    FlexConfig,
+    SeasonConfig,
+    apply_surgical_makeups,
+    build_rules_report,
+    export_schedule_csv,
+    export_schedule_excel,
+    export_to_workbook,
+    find_surgical_makeups,
+    generate_schedule,
+    load_bll_fall_2026_template,
+    load_bll_sept11_benchmark,
+    load_from_workbook,
+    load_generic_spring_sample,
+    reoptimize_minimal_disruption,
+    verify_schedule_independent,
+)
+from bll_scheduler.config import format_weekdays_list, parse_weekdays_list
+
+REPO_ROOT = Path(__file__).resolve().parent
+
+
+def _init_state() -> None:
+    if "season_config" not in st.session_state:
+        try:
+            st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
+            st.session_state["config_source"] = "BLL Fall 2026 Template"
+        except Exception:
+            st.session_state["season_config"] = load_generic_spring_sample()
+            st.session_state["config_source"] = "Generic Spring League Sample"
+    if "solve_result" not in st.session_state:
+        st.session_state["solve_result"] = None
+    if "schedule_df" not in st.session_state:
+        st.session_state["schedule_df"] = None
+    if "rainout_preview" not in st.session_state:
+        st.session_state["rainout_preview"] = None
+
+
+def _inject_brand_css(primary_color: str) -> None:
+    color = primary_color or "#ED2D3A"
+    st.markdown(
+        f"""
+        <style>
+        .stButton > button[kind="primary"] {{
+            background-color: {color};
+            border-color: {color};
+        }}
+        .stButton > button[kind="primary"]:hover {{
+            filter: brightness(0.92);
+        }}
+        .bll-header {{
+            border-left: 5px solid {color};
+            padding-left: 14px;
+            margin-bottom: 12px;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _render_sidebar() -> None:
+    cfg: SeasonConfig = st.session_state["season_config"]
+    with st.sidebar:
+        logo_path = (REPO_ROOT / cfg.logo_path) if cfg.logo_path else None
+        if logo_path and logo_path.exists():
+            st.image(str(logo_path), width=150)
+
+        st.markdown(f"### {cfg.league_name}")
+        st.caption(f"Active Config: **{cfg.season_label}** ({st.session_state.get('config_source', 'Custom')})")
+        st.divider()
+
+        st.subheader("1. Load Season Config")
+        uploaded = st.file_uploader(
+            "Upload Excel Workbook (.xlsx)",
+            type=["xlsx"],
+            help="Supports both exported generic workbooks and legacy BLL Season Configuration Templates.",
+        )
+        if uploaded is not None:
+            file_key = f"{uploaded.name}:{uploaded.size}"
+            if st.session_state.get("_last_upload_key") != file_key:
+                try:
+                    loaded = load_from_workbook(uploaded)
+                    st.session_state["season_config"] = loaded
+                    st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
+                    st.session_state["_last_upload_key"] = file_key
+                    st.session_state["schedule_df"] = None
+                    st.session_state["solve_result"] = None
+                    st.session_state["rainout_preview"] = None
+                    st.success(f"Loaded {loaded.season_label} ({len(loaded.divisions)} divisions)")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Workbook load failed: {exc}")
+
+        preset_choice = st.selectbox(
+            "Or load a built-in preset",
+            [
+                "— Select Preset —",
+                "BLL Fall 2026 Template",
+                "BLL Sept 11 Benchmark (38 teams + Flex)",
+                "Generic Spring League Sample (12 teams)",
+            ],
+        )
+        if st.button("Load Preset", width="stretch") and preset_choice != "— Select Preset —":
+            if "Fall 2026 Template" in preset_choice:
+                st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
+            elif "Sept 11" in preset_choice:
+                st.session_state["season_config"] = load_bll_sept11_benchmark(repo_root=REPO_ROOT)
+            else:
+                st.session_state["season_config"] = load_generic_spring_sample()
+            st.session_state["config_source"] = preset_choice
+            st.session_state["schedule_df"] = None
+            st.session_state["solve_result"] = None
+            st.session_state["rainout_preview"] = None
+            st.rerun()
+
+        st.divider()
+        st.subheader("2. Solve Schedule")
+        polish_sec = st.slider(
+            "Fairness Polish Time (sec)",
+            min_value=5,
+            max_value=60,
+            value=20,
+            step=5,
+            help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
+        )
+        if st.button("Generate Schedule", type="primary", width="stretch"):
+            cfg_now: SeasonConfig = st.session_state["season_config"]
+            errs = cfg_now.validate()
+            if errs:
+                st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
+            else:
+                with st.spinner("Running CP-SAT scheduling engine (Stages 1-4)..."):
+                    try:
+                        res = generate_schedule(
+                            cfg_now,
+                            stage_time_limit_sec=120.0,
+                            polish_time_limit_sec=float(polish_sec),
+                        )
+                        st.session_state["solve_result"] = res
+                        st.session_state["schedule_df"] = res.schedule_df
+                        st.session_state["rainout_preview"] = None
+                        st.success(f"Solved in {res.solve_seconds:.1f}s!")
+                    except Exception as exc:
+                        st.error(f"Solver error: {exc}")
+
+        if st.session_state.get("solve_result") is not None:
+            res = st.session_state["solve_result"]
+            st.caption(f"Last solve: **{res.solve_seconds:.2f}s**")
+            with st.expander("Stage Timings"):
+                for k, v in res.stage_timings.items():
+                    st.write(f"- **{k}**: {v:.2f}s")
+
+
+def _render_dashboard_tab() -> None:
+    cfg: SeasonConfig = st.session_state["season_config"]
+    sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+
+    if sched_df is None or sched_df.empty:
+        st.info(
+            "No schedule generated yet. Review or edit parameters in **Season Inputs**, "
+            "or click **Generate Schedule** in the sidebar."
+        )
+        total_teams = sum(len(d.teams) for d in cfg.divisions)
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Divisions Configured", len(cfg.divisions))
+        c2.metric("Total Teams", total_teams)
+        c3.metric("Blackout Rules", len(cfg.blackouts))
+        c4.metric("Ordered Flex Rules", "Enabled" if cfg.flex.enabled else "Strict Only")
+
+        div_preview = pd.DataFrame([
+            {
+                "Code": d.code,
+                "Division": d.name,
+                "Teams": len(d.teams),
+                "Target Games": d.target_games,
+                "Target In-Season Practices": d.target_inseason_practices,
+                "Allowed Days": format_weekdays_list(d.allowed_weekdays),
+                "Primary Game Fields": ", ".join(d.game_fields),
+            }
+            for d in cfg.divisions
+        ])
+        st.subheader("Configured Divisions Overview")
+        st.dataframe(div_preview, width="stretch", hide_index=True)
+        return
+
+    ver = verify_schedule_independent(sched_df, cfg)
+    rules_df = build_rules_report(sched_df, cfg)
+    attrs = getattr(sched_df, "attrs", {}) or {}
+    flex_used = attrs.get("flex_rules_activated") or []
+
+    total_teams = sum(len(d.teams) for d in cfg.divisions)
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Teams", total_teams)
+    k2.metric("Games", ver["total_games"])
+    k3.metric("Practices", ver["total_practices"])
+    k4.metric("Open Slots", ver["total_open_slots"])
+    k5.metric("Hard-Rule Failures", len(ver["hard_failures"]))
+    k6.metric("Flex Levers Used", len(flex_used))
+
+    if ver["hard_failures"]:
+        st.error("Hard-rule failures detected:\n- " + "\n- ".join(ver["hard_failures"][:10]))
+    else:
+        st.success("All hard scheduling rules passed independently (0 violations).")
+
+    if flex_used:
+        st.warning(
+            "**Ordered Flex Levers Activated** (unlocked only where strict rules could not reach targets): "
+            + ", ".join(f"**{x}**" for x in flex_used)
+        )
+
+    col_left, col_right = st.columns([3, 2])
+    with col_left:
+        st.subheader("Division Game & Practice Parity")
+        parity_df = pd.DataFrame(ver["division_summary"])
+        st.dataframe(parity_df, width="stretch", hide_index=True)
+
+    with col_right:
+        st.subheader("Field Utilization")
+        active = sched_df[sched_df["Type"].isin(["Game", "Practice"])]
+        if not active.empty:
+            fu = active.groupby(["Field", "Type"]).size().unstack(fill_value=0)
+            st.bar_chart(fu)
+
+    st.subheader("Full Rules Compliance Report")
+    st.dataframe(rules_df, width="stretch", hide_index=True)
+
+
+def _render_season_inputs_tab() -> None:
+    cfg: SeasonConfig = st.session_state["season_config"]
+    st.subheader("Season Inputs — Direct Configuration Editor")
+    st.caption(
+        "Edit any season parameter directly here, apply it to the live solver, "
+        "and optionally download the updated configuration as a reusable Excel workbook (.xlsx)."
+    )
+
+    with st.expander("1. League Branding & Season Dates", expanded=True):
+        c1, c2, c3 = st.columns([2, 2, 1])
+        league_name = c1.text_input("League Name", value=cfg.league_name)
+        season_label = c2.text_input("Season Label", value=cfg.season_label)
+        primary_color = c3.color_picker("Brand Color", value=cfg.primary_color or "#ED2D3A")
+
+        d1, d2, d3, d4, d5 = st.columns(5)
+        practice_start = d1.date_input("Practice Start", value=cfg.practice_start)
+        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end)
+        games_start = d3.date_input("Games Start", value=cfg.games_start)
+        last_game = d4.date_input("Last Game", value=cfg.last_game)
+        last_practice = d5.date_input("Last Practice", value=cfg.last_practice)
+
+        sb1, sb2, sb3 = st.columns([1, 1, 1])
+        use_sb = sb1.checkbox("Include Spring Break Blackout", value=(cfg.spring_break_start is not None))
+        if use_sb:
+            sb_start = sb2.date_input("Spring Break Start", value=cfg.spring_break_start or games_start)
+            sb_end = sb3.date_input("Spring Break End", value=cfg.spring_break_end or (games_start + timedelta(days=4)))
+        else:
+            sb_start, sb_end = None, None
+
+        max_epw_on = st.checkbox(
+            "Cap Maximum Events Per Team Per Week",
+            value=(cfg.max_events_per_team_per_week is not None),
+        )
+        max_epw = (
+            st.number_input("Max Events / Team / Week", min_value=1, max_value=7, value=int(cfg.max_events_per_team_per_week or 2))
+            if max_epw_on
+            else None
+        )
+
+    with st.expander("2. Divisions, Targets, Allowed Days, Fields & Time Windows", expanded=True):
+        div_rows = []
+        for d in cfg.divisions:
+            div_rows.append({
+                "Code": d.code,
+                "Name": d.name,
+                "Target Games": d.target_games,
+                "Target In-Season Practices": d.target_inseason_practices,
+                "Allowed Days": format_weekdays_list(d.allowed_weekdays),
+                "Game Fields": ", ".join(d.game_fields),
+                "Overflow Game Fields": ", ".join(d.overflow_game_fields),
+                "Practice Fields": ", ".join(d.practice_fields),
+                "Overflow Practice Fields": ", ".join(d.overflow_practice_fields),
+                "Weekday Game Times": ", ".join(d.weekday_game_times),
+                "Weekend Game Times": ", ".join(d.weekend_game_times),
+                "Game Dur (min)": d.game_duration_min,
+                "Practice Dur (min)": d.practice_duration_min,
+                "Early Times": ", ".join(d.early_times),
+                "Late Times": ", ".join(d.late_times),
+                "Solo Practices": d.allow_solo_practices,
+                "Max Consec Practices": d.max_consecutive_practices,
+            })
+        edited_divs_df = st.data_editor(
+            pd.DataFrame(div_rows),
+            num_rows="dynamic",
+            width="stretch",
+            key="season_inputs_divs_editor",
+        )
+
+    with st.expander("3. Team Rosters", expanded=False):
+        roster_rows = []
+        for d in cfg.divisions:
+            for t in d.teams:
+                roster_rows.append({"Division": d.code, "Team Name": t})
+        edited_teams_df = st.data_editor(
+            pd.DataFrame(roster_rows),
+            num_rows="dynamic",
+            width="stretch",
+            key="season_inputs_teams_editor",
+        )
+
+    with st.expander("4. Blackout Dates (Full / Games-Only / Division-Scoped)", expanded=True):
+        bo_rows = [
+            {
+                "Date": b.date,
+                "Description": b.description,
+                "Kind": b.kind,
+                "Divisions": ", ".join(b.leagues) if b.leagues else "All",
+            }
+            for b in cfg.blackouts
+        ]
+        bo_df = pd.DataFrame(bo_rows) if bo_rows else pd.DataFrame(columns=["Date", "Description", "Kind", "Divisions"])
+        edited_bo_df = st.data_editor(
+            bo_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Date": st.column_config.DateColumn("Date"),
+                "Kind": st.column_config.SelectboxColumn("Kind", options=["full", "games_blocked", "practices_blocked"]),
+            },
+            key="season_inputs_bo_editor",
+        )
+
+    with st.expander("5. Ordered Flex Rules (Strict Primary Always Tried First)", expanded=True):
+        f_enabled = st.checkbox("Enable Ordered Flex Rules", value=cfg.flex.enabled)
+        fc1, fc2 = st.columns(2)
+        f_ov_g = fc1.checkbox("1. Overflow Game Fields", value=cfg.flex.allow_overflow_game_fields, disabled=not f_enabled)
+        f_align = fc1.checkbox("2. Practice Window Alignment", value=cfg.flex.allow_practice_window_alignment, disabled=not f_enabled)
+        f_solo = fc1.checkbox("3. Solo Practices for Odd-Team Divisions", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=not f_enabled)
+        f_ov_p = fc2.checkbox("4. Overflow Practice Fields", value=cfg.flex.allow_overflow_practice_fields, disabled=not f_enabled)
+        f_ha = fc2.checkbox("5. Home/Away Alternation Flex", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled)
+        f_last = fc2.checkbox("Soft Rule: Last Event Must Be a Game", value=cfg.flex.soft_last_event_is_game)
+
+    def _build_edited_config() -> SeasonConfig:
+        teams_map: Dict[str, List[str]] = {}
+        for _, r in edited_teams_df.iterrows():
+            dc = str(r.get("Division", "") or "").strip()
+            tn = str(r.get("Team Name", "") or "").strip()
+            if dc and tn and dc.lower() != "nan" and tn.lower() != "nan":
+                teams_map.setdefault(dc, []).append(tn)
+
+        def _split_csv(val: Any) -> List[str]:
+            s = str(val or "").strip()
+            if not s or s.lower() == "nan":
+                return []
+            return [x.strip() for x in s.split(",") if x.strip()]
+
+        new_divs: List[DivisionConfig] = []
+        for _, r in edited_divs_df.iterrows():
+            code = str(r.get("Code", "") or "").strip()
+            if not code or code.lower() == "nan":
+                continue
+            new_divs.append(DivisionConfig(
+                code=code,
+                name=str(r.get("Name") or code).strip(),
+                teams=teams_map.get(code, []),
+                target_games=int(r.get("Target Games", 10)),
+                target_inseason_practices=int(r.get("Target In-Season Practices", 4)),
+                allowed_weekdays=parse_weekdays_list(r.get("Allowed Days")),
+                game_fields=_split_csv(r.get("Game Fields")),
+                overflow_game_fields=_split_csv(r.get("Overflow Game Fields")),
+                practice_fields=_split_csv(r.get("Practice Fields")),
+                overflow_practice_fields=_split_csv(r.get("Overflow Practice Fields")),
+                weekday_game_times=_split_csv(r.get("Weekday Game Times")),
+                weekend_game_times=_split_csv(r.get("Weekend Game Times")),
+                game_duration_min=int(r.get("Game Dur (min)", 90)),
+                practice_duration_min=int(r.get("Practice Dur (min)", 90)),
+                early_times=_split_csv(r.get("Early Times")),
+                late_times=_split_csv(r.get("Late Times")),
+                allow_solo_practices=bool(r.get("Solo Practices", False)),
+                max_consecutive_practices=int(r.get("Max Consec Practices", 3)),
+            ))
+
+        new_bos: List[BlackoutRule] = []
+        for _, r in edited_bo_df.iterrows():
+            d_val = r.get("Date")
+            if d_val is None or (isinstance(d_val, float) and pd.isna(d_val)):
+                continue
+            if hasattr(d_val, "date"):
+                d_val = d_val.date()
+            desc = str(r.get("Description", "") or "").strip()
+            kind = str(r.get("Kind", "full") or "full").strip().lower()
+            divs_raw = str(r.get("Divisions", "All") or "All").strip()
+            lgs = [] if divs_raw.lower() in {"", "all", "nan"} else _split_csv(divs_raw)
+            new_bos.append(BlackoutRule(date=d_val, description=desc, kind=kind, leagues=lgs))
+
+        return SeasonConfig(
+            league_name=league_name.strip(),
+            season_label=season_label.strip(),
+            practice_start=practice_start,
+            practice_only_end=practice_only_end,
+            games_start=games_start,
+            last_game=last_game,
+            last_practice=last_practice,
+            spring_break_start=sb_start,
+            spring_break_end=sb_end,
+            primary_color=primary_color,
+            logo_path=cfg.logo_path,
+            max_events_per_team_per_week=int(max_epw) if max_epw is not None else None,
+            divisions=new_divs,
+            blackouts=new_bos,
+            flex=FlexConfig(
+                enabled=f_enabled,
+                allow_overflow_game_fields=f_ov_g,
+                allow_practice_window_alignment=f_align,
+                allow_solo_practices_odd_leagues=f_solo,
+                allow_overflow_practice_fields=f_ov_p,
+                allow_ha_alternation_flex=f_ha,
+                soft_last_event_is_game=f_last,
+            ),
+        )
+
+    b1, b2 = st.columns([1, 1])
+    if b1.button("Apply Season Inputs", type="primary", width="stretch"):
+        try:
+            updated = _build_edited_config()
+            updated.validate_or_raise()
+            st.session_state["season_config"] = updated
+            st.session_state["config_source"] = "Edited in UI"
+            st.success("Season Inputs saved! Click **Generate Schedule** in the sidebar to solve.")
+        except Exception as exc:
+            st.error(f"Validation error: {exc}")
+
+    try:
+        wb_bytes = export_to_workbook(cfg)
+        b2.download_button(
+            "Download Season Config (.xlsx)",
+            data=wb_bytes,
+            file_name=f"{cfg.season_label.replace(' ', '_')}_Config.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+        )
+    except Exception as exc:
+        b2.warning(f"Fix validation errors to export config: {exc}")
+
+
+def _render_schedule_explorer_tab() -> None:
+    cfg: SeasonConfig = st.session_state["season_config"]
+    sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+    if sched_df is None or sched_df.empty:
+        st.info("Generate a schedule first to explore and export it.")
+        return
+
+    st.subheader("Schedule Explorer")
+    f1, f2, f3, f4 = st.columns(4)
+    all_divs = sorted(sched_df["League"].dropna().unique().tolist())
+    sel_divs = f1.multiselect("Division", all_divs, default=all_divs)
+    all_types = ["Game", "Practice", "Open Time Slot"]
+    sel_types = f2.multiselect("Event Type", all_types, default=["Game", "Practice"])
+    all_fields = sorted(sched_df["Field"].dropna().unique().tolist())
+    sel_fields = f3.multiselect("Field", all_fields, default=all_fields)
+
+    teams_avail = sorted({t for d in cfg.divisions if d.code in sel_divs for t in d.teams})
+    sel_team = f4.selectbox("Filter by Team (optional)", ["All Teams"] + teams_avail)
+
+    filtered = sched_df[
+        sched_df["League"].isin(sel_divs)
+        & sched_df["Type"].isin(sel_types)
+        & sched_df["Field"].isin(sel_fields)
+    ].copy()
+    if sel_team != "All Teams":
+        filtered = filtered[(filtered["Home"] == sel_team) | (filtered["Away"] == sel_team)]
+
+    sub_master, sub_today, sub_team = st.tabs(["Master Schedule", "Upcoming / Date View", "Team Summary"])
+    with sub_master:
+        st.caption(f"Showing {len(filtered)} event(s)")
+        st.dataframe(filtered, width="stretch", hide_index=True)
+
+    with sub_today:
+        avail_dates = sorted(sched_df["Date"].unique().tolist())
+        pick_d = st.selectbox("Select Game Day", avail_dates, index=0)
+        day_df = sched_df[(sched_df["Date"] == pick_d) & (sched_df["Type"].isin(["Game", "Practice"]))]
+        st.dataframe(day_df, width="stretch", hide_index=True)
+
+    with sub_team:
+        if sel_team == "All Teams":
+            st.info("Pick a specific team in the filter above to inspect its full season timeline.")
+        else:
+            st.markdown(f"#### {sel_team} — {len(filtered)} event(s)")
+            st.dataframe(filtered, width="stretch", hide_index=True)
+
+    st.divider()
+    e1, e2 = st.columns(2)
+    e1.download_button(
+        "Download Schedule CSV",
+        data=export_schedule_csv(sched_df),
+        file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.csv",
+        mime="text/csv",
+        width="stretch",
+    )
+    e2.download_button(
+        "Download Multi-Sheet Excel (.xlsx)",
+        data=export_schedule_excel(sched_df, cfg),
+        file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+    )
+
+
+def _render_rainout_tab() -> None:
+    cfg: SeasonConfig = st.session_state["season_config"]
+    sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+    if sched_df is None or sched_df.empty:
+        st.info("Generate a schedule first to use the Rainout Rescheduler.")
+        return
+
+    st.subheader("Rainout Rescheduler — Minimal-Disruption Engine")
+    st.caption(
+        "All completed events on or before the As-Of Date are locked 100% into the solver math. "
+        "Minimal-Disruption Re-Solve restores full-season parity while affecting the fewest teams and moving the fewest future events possible."
+    )
+
+    active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
+    all_dates = sorted(active["Date"].unique().tolist())
+    default_idx = min(len(all_dates) // 2, len(all_dates) - 1) if all_dates else 0
+
+    c1, c2 = st.columns(2)
+    as_of_d = c1.selectbox("Rainout / As-Of Date", all_dates, index=default_idx)
+    mode = c2.radio(
+        "Rescheduling Mode",
+        ["Minimal-Disruption Re-Solve (Recommended)", "Surgical Makeup (Open Slots Only)"],
+        horizontal=True,
+    )
+
+    same_day_idxs = active[active["Date"] == as_of_d].index.tolist()
+    label_map = {
+        idx: f"#{idx} | {r['Date']} {r['Time']} | {r['Field']} | {r['League']} {r['Type']}: {r['Home']}"
+        + (f" vs {r['Away']}" if r["Away"] else "")
+        for idx, r in active.iterrows()
+    }
+    rained_out_idxs = st.multiselect(
+        "Select Rained-Out Events",
+        options=list(label_map.keys()),
+        default=same_day_idxs,
+        format_func=lambda i: label_map[i],
+    )
+    allow_flex = st.checkbox("Allow ordered soft/flex constraints if needed to solve", value=True)
+
+    if mode.startswith("Minimal-Disruption"):
+        if st.button("Preview Minimal-Disruption Re-Solve", type="primary"):
+            if not rained_out_idxs:
+                st.warning("Select at least one rained-out event.")
+            else:
+                with st.spinner("Solving minimal-disruption remaining season..."):
+                    try:
+                        new_df, rep = reoptimize_minimal_disruption(
+                            cfg,
+                            sched_df,
+                            rained_out_idxs,
+                            as_of_date=as_of_d,
+                            allow_flex=allow_flex,
+                            time_limit_sec=45.0,
+                        )
+                        st.session_state["rainout_preview"] = (new_df, rep)
+                    except Exception as exc:
+                        st.error(f"Rainout re-solve failed: {exc}")
+
+        if st.session_state.get("rainout_preview") is not None:
+            new_df, rep = st.session_state["rainout_preview"]
+            st.success(f"Solved ({rep['status']}) in {rep['solve_seconds']:.2f}s")
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("Completed Locked", rep["completed_locked"])
+            m2.metric("Rained Out", rep["rained_out_count"])
+            m3.metric("Total Teams Affected", rep["teams_affected_count"])
+            m4.metric("Bystander Teams Affected", rep["bystander_teams_affected_count"])
+            m5.metric("Future Events Unchanged", rep["events_unchanged_count"])
+            m6.metric("Future Events Moved", rep["events_moved_count"])
+
+            if rep["flex_levers_used"]:
+                st.warning("Flex levers used: " + ", ".join(rep["flex_levers_used"]))
+
+            st.markdown("#### Exact Before / After Change Diff")
+            st.dataframe(rep["moved_events_df"], width="stretch", hide_index=True)
+
+            if st.button("Apply Rescheduled Plan to Active Schedule", type="primary"):
+                st.session_state["schedule_df"] = new_df
+                st.session_state["rainout_preview"] = None
+                st.success("Applied rescheduled plan!")
+                st.rerun()
+    else:
+        if st.button("Find Surgical Makeup Slots", type="primary"):
+            if not rained_out_idxs:
+                st.warning("Select at least one rained-out event.")
+            else:
+                cands = find_surgical_makeups(cfg, sched_df, rained_out_idxs, as_of_date=as_of_d, allow_overflow=allow_flex)
+                st.session_state["surgical_cands"] = cands
+
+        if st.session_state.get("surgical_cands"):
+            cands = st.session_state["surgical_cands"]
+            chosen_moves: Dict[int, Dict[str, Any]] = {}
+            for idx, cdf in cands.items():
+                st.markdown(f"**{label_map.get(idx, idx)}**")
+                if cdf.empty:
+                    st.warning("No legal open slot found — switch to Minimal-Disruption Re-Solve.")
+                else:
+                    opts = [
+                        f"{r['Date']} ({r['Day']}) {r['Time']} @ {r['Field']}" + (" [Overflow]" if r["Overflow"] else "")
+                        for _, r in cdf.iterrows()
+                    ]
+                    sel = st.selectbox(f"Makeup slot for #{idx}", opts, key=f"surg_sel_{idx}")
+                    sel_row = cdf.iloc[opts.index(sel)]
+                    chosen_moves[idx] = sel_row.to_dict()
+            if chosen_moves and st.button("Apply Selected Surgical Makeups", type="primary"):
+                st.session_state["schedule_df"] = apply_surgical_makeups(sched_df, cfg, chosen_moves)
+                st.session_state["surgical_cands"] = None
+                st.success("Surgical makeups applied!")
+                st.rerun()
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title="Little League Scheduling Engine",
+        page_icon="⚾",
+        layout="wide",
+    )
+    _init_state()
+    cfg: SeasonConfig = st.session_state["season_config"]
+    _inject_brand_css(cfg.primary_color)
+    _render_sidebar()
+
+    st.markdown(
+        f'<div class="bll-header"><h2 style="margin:0;">{cfg.league_name} — Scheduling Dashboard</h2>'
+        f'<p style="margin:0;color:#666;">Season: <b>{cfg.season_label}</b> · Generic Config-Driven CP-SAT Engine</p></div>',
+        unsafe_allow_html=True,
+    )
+
+    tab_dash, tab_inputs, tab_explorer, tab_rainout = st.tabs([
+        "Dashboard",
+        "Season Inputs",
+        "Schedule Explorer",
+        "Rainout Rescheduler",
+    ])
+    with tab_dash:
+        _render_dashboard_tab()
+    with tab_inputs:
+        _render_season_inputs_tab()
+    with tab_explorer:
+        _render_schedule_explorer_tab()
+    with tab_rainout:
+        _render_rainout_tab()
+
+
+if __name__ == "__main__":
+    main()

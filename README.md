@@ -31,3 +31,41 @@ Upload the workbook in inputs through Season Setup. Record machine, Python, OR-T
 - `docs/ui_and_context/` — Grok-project status/design decisions, unresolved issues tracker, VS Code run guide, project instructions and memory.
 - `inputs/csv_exports/` — CSV exports of the Fall 2026 configuration sheets (reference copies; the workbook remains the input).
 - `archive/grok_bellaire_scheduler_app.py` — the Grok project's 3,723-line app, kept for provenance.
+
+## Modular Generic Engine & Streamlit App (December 27, 2026)
+
+The scheduler is now packaged as a decoupled, zero-hardcoding Python engine (`bll_scheduler/`) paired with a Streamlit dashboard (`app.py`).
+
+### Package layout
+- `bll_scheduler/config.py` — `SeasonConfig`, `DivisionConfig`, `BlackoutRule`, `FlexRuleConfig`, Excel workbook loader/exporter, and built-in presets (`fall2026`, `sept11`, `spring_sample`).
+- `bll_scheduler/solver.py` — Generic 4-stage CP-SAT scheduling engine (games, exact `O(N^2 * D)` third-meeting sequencing, `O(N * S)` practices + soft last-event-is-game, orientation/fairness + ordered flex rules).
+- `bll_scheduler/rainouts.py` — Minimal-disruption rainout rescheduler (`reoptimize_minimal_disruption` + `find_surgical_makeups`): locks all completed events `<= as_of_date` and minimizes affected bystander teams and moved future events, with optional soft/flex fallback.
+- `bll_scheduler/validator.py` — Independent rule verifier and rules-compliance report builder.
+- `bll_scheduler/exports.py` — CSV and formatted Excel workbook exporters.
+- `bll_scheduler/__main__.py` — CLI entrypoint.
+- `app.py` — Streamlit dashboard with **Dashboard**, **Season Inputs** (direct UI editing of all season parameters + Excel round-trip export), **Schedule Explorer**, and **Rainout Rescheduler** tabs.
+
+### Running the Streamlit Dashboard
+```sh
+source .venv/bin/activate
+streamlit run app.py
+```
+Upload any season configuration workbook (`.xlsx`), pick a built-in preset, or edit every parameter directly in the **Season Inputs** tab and export the updated workbook.
+
+### Running via CLI
+```sh
+# From an Excel workbook
+python -m bll_scheduler --workbook inputs/Bellaire_Little_League_Season_Configuration_Template.xlsx --out schedule.xlsx
+
+# From a built-in preset (fall2026, sept11, or spring_sample)
+python -m bll_scheduler --preset sept11 --out sept11_schedule.xlsx
+python -m bll_scheduler --preset spring_sample --out spring_schedule.csv
+```
+
+### Running the Test Suite
+```sh
+python tests/test_generic_engine_and_rainouts.py
+python tests/test_third_meeting_sequencing.py
+python tests/test_stage3_and_rules.py
+python tests/test_sept11_replication.py
+```
