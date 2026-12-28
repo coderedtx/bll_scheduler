@@ -594,6 +594,8 @@ ABOUT_HARD_CONSTRAINTS: List[tuple] = [
     ("Third-meeting sequencing:", "No two teams play a third time until every pair in the division has met at least twice (unless flexed)."),
     ("Home/away alternation:", "Repeat matchups between the same two teams alternate home and away (unless flexed)."),
     ("Rainout history lock:", "Completed games and practices on or before a rainout date remain locked and untouched."),
+    ("Date-window cadence rules:", "Optional date-range overrides restrict a league's allowed game days and weekly game/practice caps during specified windows while keeping normal defaults everywhere else."),
+    ("Special events & Rice Day:", "Per-league Special Events (standing or non-standing Games, Exhibitions, or No Other Events) and Rice Day exhibitions block conflicting games and tag events cleanly across all exports."),
 ]
 
 ABOUT_SOFT_PREFERENCES: List[tuple] = [
@@ -602,6 +604,7 @@ ABOUT_SOFT_PREFERENCES: List[tuple] = [
     ("Minimal-disruption rainouts (practices over games):", "Disturbs the fewest possible teams when re-solving rainouts and strongly prefers shifting practices rather than moving games."),
     ("Standard slots before overflow:", "Fills regular weekly slots first and uses overflow slots only when needed."),
     ("Prefer solo practices:", "On any field marked Prefer Solo Practices (for example Bayland 1 and Bayland 2), prefers practices with just one team on that field and still allows shared practices when needed to fit the season."),
+    ("Pre-season scrimmages:", "Schedules optional per-league pre-season scrimmages within each league's configured start/end date window, excluded from official standings and regular-season opponent counts, reporting any shortfalls."),
 ]
 
 ABOUT_FLEX_RULES: List[tuple] = [

@@ -130,7 +130,7 @@ def export_ics_bytes(
     if schedule_df is not None and not schedule_df.empty:
         for _, row in schedule_df.iterrows():
             ev_type = str(row.get("Type") or "").strip()
-            if ev_type not in ("Game", "Practice"):
+            if ev_type not in ("Game", "Practice", "Scrimmage", "Exhibition"):
                 continue
             dt = _to_date_val(row.get("Date"))
             if dt is None:
@@ -145,12 +145,28 @@ def export_ics_bytes(
             field = str(row.get("Field") or "").strip()
             home = str(row.get("Home") or "").strip()
             away = str(row.get("Away") or "").strip()
+            event_name = str(row.get("Event") or "").strip()
+            if event_name.lower() == "nan":
+                event_name = ""
+            cts_raw = str(row.get("Counts Toward Standings") or "").strip()
+            if cts_raw.lower() == "nan":
+                cts_raw = ""
+            is_non_standing = (ev_type in ("Scrimmage", "Exhibition")) or (ev_type == "Game" and cts_raw.lower() in ("no", "false", "0"))
 
             div = div_map.get(league)
-            if ev_type == "Game":
+            if ev_type in ("Game", "Scrimmage", "Exhibition"):
                 dur_min = int(div.game_duration_min) if div else 90
-                summary = f"[{league}] {home} vs {away} (Game)" if away else f"[{league}] {home} (Game)"
-                desc = f"Division: {league}\nType: Game\nHome: {home}\nAway: {away}\nField: {field}"
+                lbl = f"{event_name} - {ev_type}" if event_name and event_name.lower() != ev_type.lower() else ev_type
+                if is_non_standing:
+                    lbl += " [Non-Standing]"
+                summary = f"[{league}] {home} vs {away} ({lbl})" if away else f"[{league}] {home} ({lbl})"
+                desc_parts = [f"Division: {league}", f"Type: {ev_type}"]
+                if event_name:
+                    desc_parts.append(f"Event: {event_name}")
+                if is_non_standing:
+                    desc_parts.append("Standings: Non-Standing (does not count toward official standings)")
+                desc_parts.extend([f"Home: {home}", f"Away: {away}", f"Field: {field}"])
+                desc = "\n".join(desc_parts)
             else:
                 dur_min = int(active_prac_durs.get(league, div.practice_duration_min if div else 90))
                 summary = f"[{league}] {home} & {away} Practice" if away else f"[{league}] {home} Practice"
@@ -269,7 +285,7 @@ def export_schedule_excel(
     ws_rules = wb.create_sheet("Rules Report")
     _write_df(ws_rules, rules_report)
 
-    active = schedule_df[schedule_df["Type"].isin(["Game", "Practice"])].copy()
+    active = schedule_df[schedule_df["Type"].isin(["Game", "Practice", "Scrimmage", "Exhibition"])].copy()
     team_rows = []
     for _, r in active.iterrows():
         if r["Home"]:
@@ -281,7 +297,7 @@ def export_schedule_excel(
                 "Time": r["Time"],
                 "Field": r["Field"],
                 "Type": r["Type"],
-                "Role": "Home" if r["Type"] == "Game" else "Practice",
+                "Role": "Home" if r["Type"] in ("Game", "Scrimmage", "Exhibition") else "Practice",
                 "Opponent / Partner": r["Away"],
             })
         if r["Away"]:
@@ -293,7 +309,7 @@ def export_schedule_excel(
                 "Time": r["Time"],
                 "Field": r["Field"],
                 "Type": r["Type"],
-                "Role": "Away" if r["Type"] == "Game" else "Practice",
+                "Role": "Away" if r["Type"] in ("Game", "Scrimmage", "Exhibition") else "Practice",
                 "Opponent / Partner": r["Home"],
             })
     by_team_df = pd.DataFrame(team_rows)
@@ -729,7 +745,7 @@ def build_bll_website_records(
 
     for _, row in schedule_df.iterrows():
         ev_type = _cell_str(row.get("Type"))
-        if ev_type not in ("Game", "Practice"):
+        if ev_type not in ("Game", "Practice", "Scrimmage", "Exhibition"):
             continue
         division = bll_website_division_name(row.get("League"), config)
         date_str = _website_date_str(row.get("Date"))
@@ -737,10 +753,14 @@ def build_bll_website_records(
         venue = _cell_str(row.get("Field"))
         home = _cell_str(row.get("Home"))
         away = _cell_str(row.get("Away"))
+        event_name = _cell_str(row.get("Event"))
+        cts_raw = _cell_str(row.get("Counts Toward Standings")).lower()
+        is_non_standing = (ev_type in ("Scrimmage", "Exhibition")) or (ev_type == "Game" and cts_raw in ("no", "false", "0"))
 
-        if ev_type == "Game":
+        if ev_type in ("Game", "Scrimmage", "Exhibition"):
+            type_code = "G" if ev_type == "Game" else ("S" if ev_type == "Scrimmage" else "E")
             rec = {
-                "type": "G",
+                "type": type_code,
                 "division": division,
                 "home": home,
                 "away": away,
@@ -749,6 +769,10 @@ def build_bll_website_records(
                 "time": time_str,
                 "venue": venue,
             }
+            if event_name:
+                rec["event"] = event_name
+            if is_non_standing:
+                rec["standings"] = "No"
             records.append(((date_str, mins, venue, division, home), rec))
         else:
             teams: List[str] = []

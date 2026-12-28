@@ -8,6 +8,11 @@ standalone web frontend for any Little League season (Fall, Spring, or custom).
 from .config import (
     BlackoutRule,
     CoachAssignment,
+    DateWindowRule,
+    FieldRule,
+    RiceDayConfig,
+    ScrimmageRule,
+    SpecialEventRule,
     DivisionConfig,
     FlexConfig,
     SeasonConfig,
@@ -29,6 +34,11 @@ from .validator import build_rules_report, find_coach_conflicts, verify_schedule
 __all__ = [
     "BlackoutRule",
     "CoachAssignment",
+    "DateWindowRule",
+    "FieldRule",
+    "RiceDayConfig",
+    "ScrimmageRule",
+    "SpecialEventRule",
     "DivisionConfig",
     "FlexConfig",
     "SeasonConfig",

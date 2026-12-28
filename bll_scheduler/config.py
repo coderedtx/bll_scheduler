@@ -12,9 +12,9 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dt_time, timedelta
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -658,6 +658,386 @@ def field_prefers_solo_practices(config: Any, field_name: Any) -> bool:
     return False
 
 
+
+SPECIAL_EVENT_TYPES = ("Game", "Exhibition", "No Other Events")
+DATE_WINDOW_RULES_SHEET = "Date-Window Rules"
+DATE_WINDOW_RULES_HEADERS = (
+    "League",
+    "Window Start",
+    "Window End",
+    "Allowed Game Days",
+    "Max Games / Week",
+    "Max Practices / Week",
+    "Notes",
+)
+SCRIMMAGE_TABLE_HEADERS = ("League", "Number of Scrimmages (0–3)", "Window Start", "Window End")
+SPECIAL_EVENTS_HEADERS = (
+    "Event Name",
+    "League",
+    "Start Date",
+    "End Date",
+    "Event Type",
+    "Counts Toward Standings",
+)
+
+
+def _league_matches(rule_league: str, div_code: str) -> bool:
+    """Case-insensitive division match; 'TB' also matches 'TB-MW'/'TB-TTh'."""
+    rl = str(rule_league or "").strip().upper()
+    dc = str(div_code or "").strip().upper()
+    if not rl or not dc:
+        return False
+    if rl == dc:
+        return True
+    if rl == "TB" and dc.startswith("TB"):
+        return True
+    return False
+
+
+def _extract_league_code(raw: Any) -> str:
+    """Extract league code from labels like 'Texas League (TX)' or plain 'TX'."""
+    s = str(raw or "").strip()
+    if not s or s.lower() in {"nan", "none"}:
+        return ""
+    m = re.search(r"\(([^)]+)\)", s)
+    if m:
+        return m.group(1).strip()
+    low = s.lower()
+    if "texas" in low:
+        return "TX"
+    if "national" in low:
+        return "NL"
+    if "american" in low:
+        return "AL"
+    if "rookie" in low:
+        return "RL"
+    if "t-ball mw" in low or "tb-mw" in low:
+        return "TB-MW"
+    if "t-ball tth" in low or "tb-tth" in low:
+        return "TB-TTh"
+    if "t-ball" in low or "tee ball" in low:
+        return "TB"
+    return s
+
+
+def _normalize_time_str(val: Any, default: str = "10:00am") -> str:
+    """Parse a time cell (time, string, or datetime) into a clean time string.
+    Ignores bogus date-only datetimes like 2026-08-21 00:00:00."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return default
+    if isinstance(val, datetime):
+        if val.hour == 0 and val.minute == 0 and val.second == 0:
+            return default
+        hh, mm = val.hour, val.minute
+        suffix = "am" if hh < 12 else "pm"
+        h12 = hh % 12 or 12
+        return f"{h12}:{mm:02d}{suffix}"
+    if isinstance(val, dt_time):
+        hh, mm = val.hour, val.minute
+        suffix = "am" if hh < 12 else "pm"
+        h12 = hh % 12 or 12
+        return f"{h12}:{mm:02d}{suffix}"
+    s = str(val).strip()
+    if not s or s.lower() in {"nan", "none"}:
+        return default
+    # Reject ISO date strings like "2026-08-21" or "2026-08-21 00:00:00"
+    if re.match(r"^\d{4}-\d{2}-\d{2}(\s+00:00(:00)?)?$", s):
+        return default
+    try:
+        mins = time_to_minutes(s)
+        hh, mm = divmod(mins, 60)
+        suffix = "am" if hh < 12 else "pm"
+        h12 = hh % 12 or 12
+        return f"{h12}:{mm:02d}{suffix}"
+    except ValueError:
+        return default
+
+
+def _normalize_special_event_type(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if s in {"exhibition", "exhib", "rice", "rice exhibition"}:
+        return "Exhibition"
+    if s in {"no other events", "no_other_events", "blackout", "block", "none"}:
+        return "No Other Events"
+    return "Game"
+
+
+@dataclass
+class ScrimmageRule:
+    """Pre-season scrimmage count and explicit date window for one league."""
+    league: str
+    count: int = 0
+    window_start: Optional[date] = None
+    window_end: Optional[date] = None
+
+    def is_active(self) -> bool:
+        return (
+            int(self.count or 0) > 0
+            and isinstance(self.window_start, date)
+            and isinstance(self.window_end, date)
+            and self.window_start <= self.window_end
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "league": self.league,
+            "count": int(self.count or 0),
+            "window_start": self.window_start.isoformat() if self.window_start else None,
+            "window_end": self.window_end.isoformat() if self.window_end else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["ScrimmageRule", Dict[str, Any]]) -> "ScrimmageRule":
+        if isinstance(data, ScrimmageRule):
+            return cls(
+                league=str(data.league).strip(),
+                count=int(data.count or 0),
+                window_start=data.window_start,
+                window_end=data.window_end,
+            )
+        data = dict(data or {})
+        cnt_raw = data.get("count", 0)
+        try:
+            cnt = int(float(cnt_raw)) if cnt_raw is not None and str(cnt_raw).strip() != "" else 0
+        except (ValueError, TypeError):
+            cnt = 0
+        return cls(
+            league=_extract_league_code(data.get("league", "")),
+            count=max(0, min(3, cnt)),
+            window_start=parse_optional_date(data.get("window_start")),
+            window_end=parse_optional_date(data.get("window_end")),
+        )
+
+
+@dataclass
+class SpecialEventRule:
+    """One league-scoped special event row (e.g. Moms Weekend for one league)."""
+    event_name: str
+    league: str
+    start_date: date
+    end_date: date
+    event_type: str = "Game"  # "Game" | "Exhibition" | "No Other Events"
+    counts_toward_standings: bool = True
+
+    def __post_init__(self) -> None:
+        self.event_name = str(self.event_name or "").strip()
+        self.league = _extract_league_code(self.league)
+        self.event_type = _normalize_special_event_type(self.event_type)
+        if self.event_type in ("Exhibition", "No Other Events"):
+            self.counts_toward_standings = False
+        else:
+            self.counts_toward_standings = bool(self.counts_toward_standings)
+
+    def matches_league(self, div_code: str) -> bool:
+        return _league_matches(self.league, div_code)
+
+    def matches_date(self, d: date) -> bool:
+        return self.start_date <= d <= self.end_date
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "event_name": self.event_name,
+            "league": self.league,
+            "start_date": self.start_date.isoformat(),
+            "end_date": self.end_date.isoformat(),
+            "event_type": self.event_type,
+            "counts_toward_standings": bool(self.counts_toward_standings),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["SpecialEventRule", Dict[str, Any]]) -> "SpecialEventRule":
+        if isinstance(data, SpecialEventRule):
+            return cls(
+                event_name=data.event_name,
+                league=data.league,
+                start_date=data.start_date,
+                end_date=data.end_date,
+                event_type=data.event_type,
+                counts_toward_standings=data.counts_toward_standings,
+            )
+        data = dict(data or {})
+        sd = parse_date_strict(data.get("start_date") or data.get("date"), "special_event.start_date")
+        ed = parse_optional_date(data.get("end_date")) or sd
+        ev_type = _normalize_special_event_type(data.get("event_type", "Game"))
+        default_standings = ev_type == "Game"
+        return cls(
+            event_name=str(data.get("event_name") or "").strip(),
+            league=_extract_league_code(data.get("league", "")),
+            start_date=sd,
+            end_date=ed,
+            event_type=ev_type,
+            counts_toward_standings=_parse_bool(data.get("counts_toward_standings"), default_standings),
+        )
+
+
+@dataclass
+class RiceDayConfig:
+    """Optional Rice Day / exhibition block configuration."""
+    enabled: bool = False
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    no_games_at_other_fields: bool = True
+    start_time: str = "10:00am"
+    minutes_between_games: int = 60
+    league: str = "AL"
+    field_name: str = "Rice University"
+
+    def __post_init__(self) -> None:
+        self.enabled = bool(self.enabled)
+        if self.start_date is not None and self.end_date is None:
+            self.end_date = self.start_date
+        self.no_games_at_other_fields = bool(self.no_games_at_other_fields)
+        self.start_time = _normalize_time_str(self.start_time, default="10:00am")
+        try:
+            self.minutes_between_games = max(0, int(self.minutes_between_games))
+        except (ValueError, TypeError):
+            self.minutes_between_games = 60
+        self.league = _extract_league_code(self.league) or "AL"
+        self.field_name = str(self.field_name or "Rice University").strip() or "Rice University"
+
+    def effective_dates(self) -> List[date]:
+        if not self.enabled or not isinstance(self.start_date, date):
+            return []
+        end = self.end_date if isinstance(self.end_date, date) else self.start_date
+        if end < self.start_date:
+            return []
+        out: List[date] = []
+        cur = self.start_date
+        while cur <= end:
+            out.append(cur)
+            cur += timedelta(days=1)
+        return out
+
+    def is_active_for_season(self, season_start: date, season_end: date) -> bool:
+        dates = self.effective_dates()
+        if not dates:
+            return False
+        return dates[-1] >= (season_start - timedelta(days=14)) and dates[0] <= (season_end + timedelta(days=14))
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "enabled": bool(self.enabled),
+            "start_date": self.start_date.isoformat() if self.start_date else None,
+            "end_date": self.end_date.isoformat() if self.end_date else None,
+            "no_games_at_other_fields": bool(self.no_games_at_other_fields),
+            "start_time": self.start_time,
+            "minutes_between_games": int(self.minutes_between_games),
+            "league": self.league,
+            "field_name": self.field_name,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["RiceDayConfig", Dict[str, Any], None]) -> "RiceDayConfig":
+        if isinstance(data, RiceDayConfig):
+            return cls(
+                enabled=data.enabled,
+                start_date=data.start_date,
+                end_date=data.end_date,
+                no_games_at_other_fields=data.no_games_at_other_fields,
+                start_time=data.start_time,
+                minutes_between_games=data.minutes_between_games,
+                league=data.league,
+                field_name=data.field_name,
+            )
+        if not data:
+            return cls()
+        data = dict(data)
+        sd = parse_optional_date(data.get("start_date") or data.get("date"))
+        ed = parse_optional_date(data.get("end_date")) or sd
+        mbg_raw = data.get("minutes_between_games", 60)
+        try:
+            mbg = int(float(mbg_raw)) if mbg_raw is not None and str(mbg_raw).strip() != "" else 60
+        except (ValueError, TypeError):
+            mbg = 60
+        return cls(
+            enabled=_parse_bool(data.get("enabled"), False),
+            start_date=sd,
+            end_date=ed,
+            no_games_at_other_fields=_parse_bool(data.get("no_games_at_other_fields"), True),
+            start_time=_normalize_time_str(data.get("start_time"), default="10:00am"),
+            minutes_between_games=mbg,
+            league=str(data.get("league") or "AL").strip() or "AL",
+            field_name=str(data.get("field_name") or "Rice University").strip() or "Rice University",
+        )
+
+
+@dataclass
+class DateWindowRule:
+    """Optional date-range override for a league's allowed game days and weekly caps."""
+    league: str
+    window_start: date
+    window_end: date
+    allowed_game_days: List[int] = field(default_factory=list)
+    max_games_per_week: Optional[int] = None
+    max_practices_per_week: Optional[int] = None
+    notes: str = ""
+
+    def __post_init__(self) -> None:
+        self.league = _extract_league_code(self.league)
+        self.allowed_game_days = sorted({int(d) for d in (self.allowed_game_days or []) if 0 <= int(d) <= 6})
+        self.max_games_per_week = int(self.max_games_per_week) if self.max_games_per_week is not None else None
+        self.max_practices_per_week = int(self.max_practices_per_week) if self.max_practices_per_week is not None else None
+        self.notes = str(self.notes or "").strip()
+        if self.notes.lower() in {"nan", "none"}:
+            self.notes = ""
+
+    def matches_league(self, div_code: str) -> bool:
+        return _league_matches(self.league, div_code)
+
+    def matches_date(self, d: date) -> bool:
+        return self.window_start <= d <= self.window_end
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "league": self.league,
+            "window_start": self.window_start.isoformat(),
+            "window_end": self.window_end.isoformat(),
+            "allowed_game_days": list(self.allowed_game_days),
+            "max_games_per_week": self.max_games_per_week,
+            "max_practices_per_week": self.max_practices_per_week,
+            "notes": self.notes,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Union["DateWindowRule", Dict[str, Any]]) -> "DateWindowRule":
+        if isinstance(data, DateWindowRule):
+            return cls(
+                league=data.league,
+                window_start=data.window_start,
+                window_end=data.window_end,
+                allowed_game_days=list(data.allowed_game_days),
+                max_games_per_week=data.max_games_per_week,
+                max_practices_per_week=data.max_practices_per_week,
+                notes=data.notes,
+            )
+        data = dict(data or {})
+        ws = parse_date_strict(data.get("window_start"), "date_window_rule.window_start")
+        we = parse_date_strict(data.get("window_end"), "date_window_rule.window_end")
+        agd_raw = data.get("allowed_game_days")
+        if agd_raw is None or (isinstance(agd_raw, float) and pd.isna(agd_raw)) or str(agd_raw).strip() == "":
+            agd: List[int] = []
+        else:
+            agd = parse_weekdays_list(agd_raw)
+
+        def _opt_int(v: Any) -> Optional[int]:
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                return None
+            s = str(v).strip()
+            if not s or s.lower() in {"nan", "none"}:
+                return None
+            return int(float(s))
+
+        return cls(
+            league=_extract_league_code(data.get("league", "")),
+            window_start=ws,
+            window_end=we,
+            allowed_game_days=agd,
+            max_games_per_week=_opt_int(data.get("max_games_per_week")),
+            max_practices_per_week=_opt_int(data.get("max_practices_per_week")),
+            notes=str(data.get("notes") or "").strip(),
+        )
+
+
 @dataclass
 class SeasonConfig:
     """Canonical configuration for any Little League season."""
@@ -681,6 +1061,14 @@ class SeasonConfig:
     game_spacing_minutes: Dict[str, Dict[str, int]] = field(default_factory=default_game_spacing_minutes)
     # Per-field settings (e.g. Prefer Solo Practices). Division fields missing here are added with defaults.
     field_rules: List[FieldRule] = field(default_factory=list)
+    # Pre-season scrimmages (per-league count + explicit date window).
+    scrimmages: List[ScrimmageRule] = field(default_factory=list)
+    # Per-league special event rows (e.g. Moms Weekend).
+    special_events: List[SpecialEventRule] = field(default_factory=list)
+    # Optional Rice Day exhibition block.
+    rice_day: RiceDayConfig = field(default_factory=RiceDayConfig)
+    # Optional mid-season date-window cadence overrides (allowed game days + weekly caps).
+    date_window_rules: List[DateWindowRule] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         normalized: List[CoachAssignment] = []
@@ -691,6 +1079,10 @@ class SeasonConfig:
         self.coach_assignments = normalized
         self.game_spacing_minutes = coerce_game_spacing_minutes(self.game_spacing_minutes)
         self.field_rules = merge_field_rules(self.field_rules, self.divisions)
+        self.scrimmages = [ScrimmageRule.from_dict(s) for s in (self.scrimmages or []) if _extract_league_code(s.league if isinstance(s, ScrimmageRule) else (s or {}).get("league", ""))]
+        self.special_events = [SpecialEventRule.from_dict(e) for e in (self.special_events or [])]
+        self.rice_day = RiceDayConfig.from_dict(self.rice_day)
+        self.date_window_rules = [DateWindowRule.from_dict(r) for r in (self.date_window_rules or [])]
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -705,7 +1097,45 @@ class SeasonConfig:
             "last_practice": d.last_practice or self.last_practice,
         }
 
-    def date_blocks_event(self, d: date, event_type: str, division_code: str) -> bool:
+    def get_scrimmage_rule(self, division_code: str) -> Optional[ScrimmageRule]:
+        for sr in self.scrimmages or []:
+            if _league_matches(sr.league, division_code):
+                return sr
+        return None
+
+    def active_special_events_for(self, division_code: str, d: Optional[date] = None) -> List[SpecialEventRule]:
+        out: List[SpecialEventRule] = []
+        for se in self.special_events or []:
+            if not se.matches_league(division_code):
+                continue
+            if d is not None and not se.matches_date(d):
+                continue
+            out.append(se)
+        return out
+
+    def date_window_rules_for(self, division_code: str) -> List[DateWindowRule]:
+        return [r for r in (self.date_window_rules or []) if r.matches_league(division_code)]
+
+    def allowed_game_weekdays_for(self, div: DivisionConfig, d: date) -> Set[int]:
+        """Return allowed game weekdays for div on date d, honoring any active DateWindowRule."""
+        matching = [r for r in self.date_window_rules_for(div.code) if r.matches_date(d) and r.allowed_game_days]
+        if matching:
+            allowed: Set[int] = set()
+            for r in matching:
+                allowed.update(r.allowed_game_days)
+            return allowed
+        return set(div.allowed_weekdays)
+
+    def rice_day_active_dates(self) -> Set[date]:
+        if not self.rice_day or not self.rice_day.enabled:
+            return set()
+        s_start = min([self.practice_start, self.games_start])
+        s_end = max([self.last_game, self.last_practice])
+        if not self.rice_day.is_active_for_season(s_start, s_end):
+            return set()
+        return set(self.rice_day.effective_dates())
+
+    def date_blocks_event(self, d: date, event_type: str, division_code: str, include_special_blocks: bool = True) -> bool:
         """Return True if date d is blocked for event_type in division_code."""
         if self.spring_break_start and self.spring_break_end:
             if self.spring_break_start <= d <= self.spring_break_end:
@@ -713,6 +1143,18 @@ class SeasonConfig:
         for bo in self.blackouts:
             if bo.date == d and bo.blocks(event_type, division_code):
                 return True
+        if include_special_blocks:
+            for se in self.active_special_events_for(division_code, d):
+                if se.event_type in ("No Other Events", "Exhibition"):
+                    return True
+                if se.event_type == "Game" and not se.counts_toward_standings:
+                    return True
+            rice_dates = self.rice_day_active_dates()
+            if d in rice_dates:
+                if _league_matches(self.rice_day.league, division_code):
+                    return True
+                if self.rice_day.no_games_at_other_fields and event_type == "Game":
+                    return True
         return False
 
     def validate(self) -> List[str]:
@@ -781,6 +1223,36 @@ class SeasonConfig:
             if bo.kind not in {"full", "games_blocked", "practices_blocked"}:
                 errors.append(f"Blackout on {bo.date} has invalid kind {bo.kind!r}.")
 
+        for sr in self.scrimmages or []:
+            if sr.count < 0 or sr.count > 3:
+                errors.append(f"Scrimmage rule for {sr.league!r} count must be 0-3 (got {sr.count}).")
+            if sr.window_start and sr.window_end and sr.window_start > sr.window_end:
+                errors.append(f"Scrimmage rule for {sr.league!r}: window_start ({sr.window_start}) > window_end ({sr.window_end}).")
+
+        for se in self.special_events or []:
+            if not se.event_name:
+                errors.append(f"Special event for {se.league!r} on {se.start_date} is missing an Event Name.")
+            if not se.league:
+                errors.append(f"Special event {se.event_name!r} is missing a League.")
+            if se.start_date > se.end_date:
+                errors.append(f"Special event {se.event_name!r} ({se.league}): start_date ({se.start_date}) > end_date ({se.end_date}).")
+            if se.event_type not in SPECIAL_EVENT_TYPES:
+                errors.append(f"Special event {se.event_name!r} has invalid event_type {se.event_type!r}.")
+
+        if self.rice_day and self.rice_day.enabled:
+            if self.rice_day.start_date and self.rice_day.end_date and self.rice_day.start_date > self.rice_day.end_date:
+                errors.append(f"Rice Day start_date ({self.rice_day.start_date}) > end_date ({self.rice_day.end_date}).")
+
+        for dwr in self.date_window_rules or []:
+            if not dwr.league:
+                errors.append("Date-Window Rule is missing a League.")
+            if dwr.window_start > dwr.window_end:
+                errors.append(f"Date-Window Rule for {dwr.league!r}: window_start ({dwr.window_start}) > window_end ({dwr.window_end}).")
+            if dwr.max_games_per_week is not None and dwr.max_games_per_week < 0:
+                errors.append(f"Date-Window Rule for {dwr.league!r}: max_games_per_week cannot be negative.")
+            if dwr.max_practices_per_week is not None and dwr.max_practices_per_week < 0:
+                errors.append(f"Date-Window Rule for {dwr.league!r}: max_practices_per_week cannot be negative.")
+
         return errors
 
     def validate_or_raise(self) -> None:
@@ -808,6 +1280,10 @@ class SeasonConfig:
             "coach_assignments": [c.to_dict() for c in self.coach_assignments],
             "game_spacing_minutes": {k: dict(v) for k, v in (self.game_spacing_minutes or {}).items()},
             "field_rules": [FieldRule.from_dict(f).to_dict() for f in (self.field_rules or [])],
+            "scrimmages": [ScrimmageRule.from_dict(s).to_dict() for s in (self.scrimmages or [])],
+            "special_events": [SpecialEventRule.from_dict(e).to_dict() for e in (self.special_events or [])],
+            "rice_day": RiceDayConfig.from_dict(self.rice_day).to_dict(),
+            "date_window_rules": [DateWindowRule.from_dict(r).to_dict() for r in (self.date_window_rules or [])],
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -838,6 +1314,10 @@ class SeasonConfig:
             coach_assignments=[CoachAssignment.from_dict(c) for c in (data.get("coach_assignments") or [])],
             game_spacing_minutes=coerce_game_spacing_minutes(data.get("game_spacing_minutes")),
             field_rules=data.get("field_rules") if data.get("field_rules") is not None else (data.get("fields") or []),
+            scrimmages=[ScrimmageRule.from_dict(s) for s in (data.get("scrimmages") or [])],
+            special_events=[SpecialEventRule.from_dict(e) for e in (data.get("special_events") or [])],
+            rice_day=RiceDayConfig.from_dict(data.get("rice_day")),
+            date_window_rules=[DateWindowRule.from_dict(r) for r in (data.get("date_window_rules") or [])],
         )
 
     @classmethod
@@ -994,6 +1474,57 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
     _style_headers(ws_fr)
     _autofit(ws_fr)
 
+    # 8. Scrimmage & Special Games (pre-season scrimmages, Special Events, Rice Day)
+    ws_ss = wb.create_sheet(SCRIMMAGE_SHEET)
+    ws_ss.append(["PRE-SEASON SCRIMMAGES"])
+    ws_ss.append(list(SCRIMMAGE_TABLE_HEADERS))
+    for sr in config.scrimmages or []:
+        ws_ss.append([
+            sr.league,
+            int(sr.count),
+            sr.window_start.isoformat() if sr.window_start else "",
+            sr.window_end.isoformat() if sr.window_end else "",
+        ])
+    ws_ss.append([])
+    ws_ss.append(["RICE DAY"])
+    rd = config.rice_day or RiceDayConfig()
+    ws_ss.append(["Enable Rice Day?", "Yes" if rd.enabled else "No"])
+    ws_ss.append(["Start Date", rd.start_date.isoformat() if rd.start_date else ""])
+    ws_ss.append(["End Date", rd.end_date.isoformat() if rd.end_date else ""])
+    ws_ss.append(["No Games at Other Fields", "Yes" if rd.no_games_at_other_fields else "No"])
+    ws_ss.append(["Start Time of First Game", rd.start_time])
+    ws_ss.append(["Minutes Between Games", int(rd.minutes_between_games)])
+    ws_ss.append([])
+    ws_ss.append(["SPECIAL EVENTS"])
+    ws_ss.append(list(SPECIAL_EVENTS_HEADERS))
+    for se in config.special_events or []:
+        ws_ss.append([
+            se.event_name,
+            se.league,
+            se.start_date.isoformat(),
+            se.end_date.isoformat(),
+            se.event_type,
+            "Yes" if se.counts_toward_standings else "No",
+        ])
+    _autofit(ws_ss)
+
+    # 9. Date-Window Rules (optional mid-season cadence overrides)
+    if config.date_window_rules:
+        ws_dw = wb.create_sheet(DATE_WINDOW_RULES_SHEET)
+        ws_dw.append(list(DATE_WINDOW_RULES_HEADERS))
+        for dwr in config.date_window_rules:
+            ws_dw.append([
+                dwr.league,
+                dwr.window_start.isoformat(),
+                dwr.window_end.isoformat(),
+                format_weekdays_list(dwr.allowed_game_days) if dwr.allowed_game_days else "",
+                dwr.max_games_per_week if dwr.max_games_per_week is not None else "",
+                dwr.max_practices_per_week if dwr.max_practices_per_week is not None else "",
+                dwr.notes,
+            ])
+        _style_headers(ws_dw)
+        _autofit(ws_dw)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -1047,6 +1578,228 @@ def parse_fields_rules_table(xl: pd.ExcelFile) -> List[FieldRule]:
             notes=str(_cell(row, col_notes) or "").strip(),
         ))
     return rules
+
+
+def parse_scrimmage_special_sheet(
+    xl: pd.ExcelFile,
+) -> Tuple[List[ScrimmageRule], List[SpecialEventRule], RiceDayConfig]:
+    """
+    Parse the 'Scrimmage & Special Games' (or legacy 'Scrimmages & Special') sheet.
+    Returns (scrimmages, special_events, rice_day).
+    Backward-compatible: older workbooks without windows or Special Events load cleanly.
+    """
+    sheet_name = None
+    for cand in (SCRIMMAGE_SHEET,) + LEGACY_SCRIMMAGE_SHEET_NAMES:
+        if cand in xl.sheet_names:
+            sheet_name = cand
+            break
+    if sheet_name is None:
+        return [], [], RiceDayConfig()
+
+    df = xl.parse(sheet_name, header=None)
+
+    def _cell(row: Any, idx: Optional[int]) -> Any:
+        if idx is None or idx >= len(row):
+            return None
+        v = row.iloc[idx]
+        return None if (v is None or (isinstance(v, float) and pd.isna(v))) else v
+
+    # 1. Pre-season scrimmages table
+    scrimmages: List[ScrimmageRule] = []
+    scrim_hdr = None
+    col_lg = col_cnt = col_ws = col_we = None
+    for i in range(len(df)):
+        vals = [str(v).strip().lower() if pd.notna(v) else "" for v in df.iloc[i].tolist()]
+        if "league" in vals and any("scrimmage" in v for v in vals):
+            scrim_hdr = i
+            col_lg = vals.index("league")
+            col_cnt = next(idx for idx, v in enumerate(vals) if "scrimmage" in v)
+            col_ws = next((idx for idx, v in enumerate(vals) if "window start" in v or v == "start date"), None)
+            col_we = next((idx for idx, v in enumerate(vals) if "window end" in v or v == "end date"), None)
+            break
+    if scrim_hdr is not None:
+        for i in range(scrim_hdr + 1, len(df)):
+            row = df.iloc[i]
+            raw_lg = _cell(row, col_lg)
+            if raw_lg is None:
+                if scrimmages:
+                    break
+                continue
+            s_lg = str(raw_lg).strip()
+            low_lg = s_lg.lower()
+            if not s_lg or low_lg.startswith(("*", "•", "rice ", "special event", "enable rice")):
+                break
+            code = _extract_league_code(s_lg)
+            raw_cnt = _cell(row, col_cnt)
+            try:
+                cnt = int(float(raw_cnt)) if raw_cnt is not None and str(raw_cnt).strip() != "" else 0
+            except (ValueError, TypeError):
+                cnt = 0
+            ws = parse_optional_date(_cell(row, col_ws))
+            we = parse_optional_date(_cell(row, col_we))
+            scrimmages.append(ScrimmageRule(league=code, count=max(0, min(3, cnt)), window_start=ws, window_end=we))
+
+    # 2. Rice Day block
+    rice_enabled = False
+    rice_start: Optional[date] = None
+    rice_end: Optional[date] = None
+    rice_block_others = True
+    rice_start_time = "10:00am"
+    rice_minutes_between = 60
+    for i in range(len(df)):
+        row = df.iloc[i]
+        k = str(_cell(row, 0) or "").strip().lower()
+        v = _cell(row, 1)
+        if not k:
+            continue
+        if "enable rice" in k:
+            rice_enabled = _parse_bool(v, False)
+        elif k in {"start date", "rice day start date", "rice exhibition start date"} or "rice exhibition date" in k:
+            d = parse_optional_date(v)
+            if d is not None:
+                rice_start = d
+                if "rice exhibition date" in k and rice_end is None:
+                    rice_end = d
+        elif k in {"end date", "rice day end date", "rice exhibition end date"}:
+            d = parse_optional_date(v)
+            if d is not None:
+                rice_end = d
+        elif "no games at other fields" in k:
+            rice_block_others = _parse_bool(v, True)
+        elif "start time of first game" in k:
+            rice_start_time = _normalize_time_str(v, default="10:00am")
+        elif "minutes between games" in k:
+            try:
+                if v is not None and str(v).strip() != "":
+                    rice_minutes_between = max(0, int(float(v)))
+            except (ValueError, TypeError):
+                pass
+    rice_day = RiceDayConfig(
+        enabled=rice_enabled,
+        start_date=rice_start,
+        end_date=rice_end or rice_start,
+        no_games_at_other_fields=rice_block_others,
+        start_time=rice_start_time,
+        minutes_between_games=rice_minutes_between,
+    )
+
+    # 3. Special Events table
+    special_events: List[SpecialEventRule] = []
+    se_hdr = None
+    c_name = c_lg = c_sd = c_ed = c_type = c_std = None
+    for i in range(len(df)):
+        vals = [str(v).strip().lower() if pd.notna(v) else "" for v in df.iloc[i].tolist()]
+        if "event name" in vals and "league" in vals:
+            se_hdr = i
+            c_name = vals.index("event name")
+            c_lg = vals.index("league")
+            c_sd = next((idx for idx, v in enumerate(vals) if v in {"start date", "date"}), None)
+            c_ed = next((idx for idx, v in enumerate(vals) if v == "end date"), None)
+            c_type = next((idx for idx, v in enumerate(vals) if v in {"event type", "type"}), None)
+            c_std = next((idx for idx, v in enumerate(vals) if "standings" in v), None)
+            break
+    if se_hdr is not None:
+        for i in range(se_hdr + 1, len(df)):
+            row = df.iloc[i]
+            raw_name = _cell(row, c_name)
+            raw_lg = _cell(row, c_lg)
+            if raw_name is None and raw_lg is None:
+                if special_events:
+                    break
+                continue
+            name = str(raw_name or "").strip()
+            if not name or name.lower() == "nan" or name.startswith(("*", "•", "#")) or name.lower().startswith("e.g."):
+                continue
+            lg = _extract_league_code(raw_lg)
+            sd = parse_optional_date(_cell(row, c_sd))
+            if not lg or sd is None:
+                continue
+            ed = parse_optional_date(_cell(row, c_ed)) or sd
+            ev_type = _normalize_special_event_type(_cell(row, c_type))
+            counts = _parse_bool(_cell(row, c_std), ev_type == "Game")
+            special_events.append(SpecialEventRule(
+                event_name=name,
+                league=lg,
+                start_date=sd,
+                end_date=ed,
+                event_type=ev_type,
+                counts_toward_standings=counts,
+            ))
+
+    return scrimmages, special_events, rice_day
+
+
+def parse_date_window_rules_table(xl: pd.ExcelFile) -> List[DateWindowRule]:
+    """
+    Parse the optional Date-Window Rules table from 'Date-Window Rules' (structured
+    export), 'Season Overview Master' (BLL template), or 'Fields & Rules'.
+    Returns [] if absent or empty.
+    """
+    candidate_sheets = [
+        s for s in (DATE_WINDOW_RULES_SHEET, "Season Overview Master", FIELDS_RULES_SHEET)
+        if s in xl.sheet_names
+    ]
+    for sname in candidate_sheets:
+        df = xl.parse(sname, header=None)
+        hdr = None
+        c_lg = c_ws = c_we = c_days = c_mg = c_mp = c_notes = None
+        for i in range(len(df)):
+            vals = [str(v).strip().lower() if pd.notna(v) else "" for v in df.iloc[i].tolist()]
+            if "league" in vals and "window start" in vals and "window end" in vals:
+                hdr = i
+                c_lg = vals.index("league")
+                c_ws = vals.index("window start")
+                c_we = vals.index("window end")
+                c_days = next((idx for idx, v in enumerate(vals) if "allowed game days" in v), None)
+                c_mg = next((idx for idx, v in enumerate(vals) if "max games" in v), None)
+                c_mp = next((idx for idx, v in enumerate(vals) if "max practices" in v), None)
+                c_notes = next((idx for idx, v in enumerate(vals) if v == "notes"), None)
+                break
+        if hdr is None:
+            continue
+
+        def _cell(row: Any, idx: Optional[int]) -> Any:
+            if idx is None or idx >= len(row):
+                return None
+            v = row.iloc[idx]
+            return None if (v is None or (isinstance(v, float) and pd.isna(v))) else v
+
+        def _opt_int(v: Any) -> Optional[int]:
+            if v is None:
+                return None
+            s = str(v).strip()
+            if not s or s.lower() in {"nan", "none"}:
+                return None
+            return int(float(s))
+
+        rules: List[DateWindowRule] = []
+        for i in range(hdr + 1, len(df)):
+            row = df.iloc[i]
+            raw_lg = _cell(row, c_lg)
+            if raw_lg is None:
+                if rules:
+                    break
+                continue
+            s_lg = str(raw_lg).strip()
+            if not s_lg or s_lg.lower() == "nan" or s_lg.startswith(("*", "•", "#")) or s_lg.lower().startswith("e.g."):
+                continue
+            ws = parse_optional_date(_cell(row, c_ws))
+            we = parse_optional_date(_cell(row, c_we))
+            if ws is None or we is None:
+                continue
+            raw_days = _cell(row, c_days)
+            days = parse_weekdays_list(raw_days) if raw_days is not None and str(raw_days).strip() != "" else []
+            rules.append(DateWindowRule(
+                league=_extract_league_code(s_lg),
+                window_start=ws,
+                window_end=we,
+                allowed_game_days=days,
+                max_games_per_week=_opt_int(_cell(row, c_mg)),
+                max_practices_per_week=_opt_int(_cell(row, c_mp)),
+                notes=str(_cell(row, c_notes) or "").strip(),
+            ))
+        return rules
+    return []
 
 
 def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
@@ -1187,6 +1940,10 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         flex=FlexConfig.from_dict(flex_dict),
         coach_assignments=coach_assignments,
         field_rules=parse_fields_rules_table(xl),
+        scrimmages=parse_scrimmage_special_sheet(xl)[0],
+        special_events=parse_scrimmage_special_sheet(xl)[1],
+        rice_day=parse_scrimmage_special_sheet(xl)[2],
+        date_window_rules=parse_date_window_rules_table(xl),
     )
     cfg.validate_or_raise()
     return cfg
@@ -1586,6 +2343,10 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         blackouts=blackouts,
         flex=FlexConfig(enabled=True),
         field_rules=parse_fields_rules_table(xl),
+        scrimmages=parse_scrimmage_special_sheet(xl)[0],
+        special_events=parse_scrimmage_special_sheet(xl)[1],
+        rice_day=parse_scrimmage_special_sheet(xl)[2],
+        date_window_rules=parse_date_window_rules_table(xl),
     )
     cfg.validate_or_raise()
     return cfg

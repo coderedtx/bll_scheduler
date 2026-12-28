@@ -34,7 +34,7 @@ from bll_scheduler import (
     reoptimize_minimal_disruption,
     verify_schedule_independent,
 )
-from bll_scheduler.config import FieldRule, format_weekdays_list, parse_weekdays_list
+from bll_scheduler.config import (DateWindowRule, FieldRule, RiceDayConfig, SPECIAL_EVENT_TYPES, ScrimmageRule, SpecialEventRule, format_weekdays_list, parse_optional_date, parse_weekdays_list)
 from bll_scheduler import (
     audit,
     auth,
@@ -297,7 +297,7 @@ def _render_dashboard_tab() -> None:
 
     with col_right:
         st.subheader("Field Utilization")
-        active = sched_df[sched_df["Type"].isin(["Game", "Practice"])]
+        active = sched_df[sched_df["Type"].isin(["Game", "Practice", "Scrimmage", "Exhibition"])]
         if not active.empty:
             fu = active.groupby(["Field", "Type"]).size().unstack(fill_value=0)
             st.bar_chart(fu)
@@ -449,6 +449,141 @@ def _render_season_inputs_tab() -> None:
             key="season_inputs_fields_editor",
         )
 
+    with st.expander("7. Scrimmage & Special Games", expanded=False):
+        st.caption(
+            "Configure pre-season scrimmages (explicit start/end dates per league, excluded from standings), "
+            "per-league Special Events (e.g. Moms Weekend — one row per league with its own standings toggle), "
+            "and Rice Day."
+        )
+        st.markdown("**Pre-Season Scrimmages (0–3 per team)**")
+        div_codes_list = [d.code for d in cfg.divisions]
+        scrim_by_code = {sr.league.upper(): sr for sr in (cfg.scrimmages or [])}
+        scrim_rows = []
+        for dc in div_codes_list:
+            sr = scrim_by_code.get(dc.upper())
+            scrim_rows.append({
+                "League": dc,
+                "Count (0-3)": int(sr.count) if sr else 0,
+                "Window Start": sr.window_start if sr else None,
+                "Window End": sr.window_end if sr else None,
+            })
+        scrim_df = pd.DataFrame(scrim_rows) if scrim_rows else pd.DataFrame(columns=["League", "Count (0-3)", "Window Start", "Window End"])
+        edited_scrim_df = st.data_editor(
+            scrim_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Count (0-3)": st.column_config.NumberColumn("Count (0-3)", min_value=0, max_value=3, step=1),
+                "Window Start": st.column_config.DateColumn("Window Start"),
+                "Window End": st.column_config.DateColumn("Window End"),
+            },
+            key="season_inputs_scrimmages_editor",
+        )
+
+        st.markdown("**Special Events (one row per league per event)**")
+        se_rows = [
+            {
+                "Event Name": se.event_name,
+                "League": se.league,
+                "Start Date": se.start_date,
+                "End Date": se.end_date,
+                "Event Type": se.event_type,
+                "Counts Toward Standings": bool(se.counts_toward_standings),
+            }
+            for se in (cfg.special_events or [])
+        ]
+        se_df = (
+            pd.DataFrame(se_rows)
+            if se_rows
+            else pd.DataFrame(columns=["Event Name", "League", "Start Date", "End Date", "Event Type", "Counts Toward Standings"])
+        )
+        edited_se_df = st.data_editor(
+            se_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Start Date": st.column_config.DateColumn("Start Date"),
+                "End Date": st.column_config.DateColumn("End Date"),
+                "Event Type": st.column_config.SelectboxColumn("Event Type", options=list(SPECIAL_EVENT_TYPES)),
+                "Counts Toward Standings": st.column_config.CheckboxColumn("Counts Toward Standings"),
+            },
+            key="season_inputs_special_events_editor",
+        )
+
+        st.markdown("**Rice Day (Exhibition)**")
+        rd = cfg.rice_day or RiceDayConfig()
+        rc1, rc2, rc3 = st.columns(3)
+        rice_enabled = rc1.checkbox("Enable Rice Day?", value=bool(rd.enabled), key="rice_day_enabled")
+        rice_block_others = rc2.checkbox(
+            "No Games at Other Fields",
+            value=bool(rd.no_games_at_other_fields),
+            disabled=not rice_enabled,
+            key="rice_day_block_others",
+        )
+        rice_start_time = rc3.text_input(
+            "Start Time of First Game",
+            value=rd.start_time or "10:00am",
+            disabled=not rice_enabled,
+            key="rice_day_start_time",
+        )
+        rd1, rd2, rd3 = st.columns(3)
+        rice_start_date = rd1.date_input(
+            "Rice Day Start Date",
+            value=rd.start_date or cfg.games_start,
+            disabled=not rice_enabled,
+            key="rice_day_start_date",
+        )
+        rice_end_date = rd2.date_input(
+            "Rice Day End Date",
+            value=rd.end_date or rd.start_date or cfg.games_start,
+            disabled=not rice_enabled,
+            key="rice_day_end_date",
+        )
+        rice_min_between = rd3.number_input(
+            "Minutes Between Games",
+            min_value=0,
+            max_value=240,
+            value=int(rd.minutes_between_games),
+            step=15,
+            disabled=not rice_enabled,
+            key="rice_day_min_between",
+        )
+
+    with st.expander("8. Date-Window Rules (Optional Cadence Overrides)", expanded=False):
+        st.caption(
+            "Optional mid-season date-range overrides for a league's Allowed Game Days, Max Games / Week, "
+            "and Max Practices / Week. Leave empty to use each league's normal defaults all season."
+        )
+        dwr_rows = [
+            {
+                "League": r.league,
+                "Window Start": r.window_start,
+                "Window End": r.window_end,
+                "Allowed Game Days": format_weekdays_list(r.allowed_game_days) if r.allowed_game_days else "",
+                "Max Games / Week": r.max_games_per_week,
+                "Max Practices / Week": r.max_practices_per_week,
+                "Notes": r.notes,
+            }
+            for r in (cfg.date_window_rules or [])
+        ]
+        dwr_df = (
+            pd.DataFrame(dwr_rows)
+            if dwr_rows
+            else pd.DataFrame(columns=["League", "Window Start", "Window End", "Allowed Game Days", "Max Games / Week", "Max Practices / Week", "Notes"])
+        )
+        edited_dwr_df = st.data_editor(
+            dwr_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Window Start": st.column_config.DateColumn("Window Start"),
+                "Window End": st.column_config.DateColumn("Window End"),
+                "Max Games / Week": st.column_config.NumberColumn("Max Games / Week", min_value=0, step=1),
+                "Max Practices / Week": st.column_config.NumberColumn("Max Practices / Week", min_value=0, step=1),
+            },
+            key="season_inputs_date_window_rules_editor",
+        )
+
     st.markdown("#### Multi-Team Coaches (Soft Constraint)")
     st.caption(
         "Link any coach who manages 2+ teams (even across different divisions). "
@@ -571,6 +706,74 @@ def _render_season_inputs_tab() -> None:
             lgs = [] if divs_raw.lower() in {"", "all", "nan"} else _split_csv(divs_raw)
             new_bos.append(BlackoutRule(date=d_val, description=desc, kind=kind, leagues=lgs))
 
+        new_scrimmages: List[ScrimmageRule] = []
+        for _, r in edited_scrim_df.iterrows():
+            lg = str(r.get("League", "") or "").strip()
+            if not lg or lg.lower() == "nan":
+                continue
+            cnt_raw = r.get("Count (0-3)", 0)
+            cnt = 0 if (cnt_raw is None or (isinstance(cnt_raw, float) and pd.isna(cnt_raw))) else int(float(cnt_raw))
+            ws = parse_optional_date(r.get("Window Start"))
+            we = parse_optional_date(r.get("Window End"))
+            new_scrimmages.append(ScrimmageRule(league=lg, count=max(0, min(3, cnt)), window_start=ws, window_end=we))
+
+        new_special_events: List[SpecialEventRule] = []
+        for _, r in edited_se_df.iterrows():
+            ename = str(r.get("Event Name", "") or "").strip()
+            lg = str(r.get("League", "") or "").strip()
+            sd = parse_optional_date(r.get("Start Date"))
+            if not ename or ename.lower() == "nan" or not lg or lg.lower() == "nan" or sd is None:
+                continue
+            ed = parse_optional_date(r.get("End Date")) or sd
+            etype = str(r.get("Event Type", "Game") or "Game").strip()
+            cts = r.get("Counts Toward Standings", True)
+            cts = bool(cts) if cts is not None and not (isinstance(cts, float) and pd.isna(cts)) else True
+            new_special_events.append(SpecialEventRule(
+                event_name=ename,
+                league=lg,
+                start_date=sd,
+                end_date=ed,
+                event_type=etype,
+                counts_toward_standings=cts,
+            ))
+
+        new_rice_day = RiceDayConfig(
+            enabled=bool(rice_enabled),
+            start_date=rice_start_date if rice_enabled else (cfg.rice_day.start_date if cfg.rice_day else None),
+            end_date=rice_end_date if rice_enabled else (cfg.rice_day.end_date if cfg.rice_day else None),
+            no_games_at_other_fields=bool(rice_block_others),
+            start_time=str(rice_start_time or "10:00am").strip(),
+            minutes_between_games=int(rice_min_between),
+            league=(cfg.rice_day.league if cfg.rice_day else "AL"),
+            field_name=(cfg.rice_day.field_name if cfg.rice_day else "Rice University"),
+        )
+
+        new_dwrs: List[DateWindowRule] = []
+        for _, r in edited_dwr_df.iterrows():
+            lg = str(r.get("League", "") or "").strip()
+            ws = parse_optional_date(r.get("Window Start"))
+            we = parse_optional_date(r.get("Window End"))
+            if not lg or lg.lower() == "nan" or ws is None or we is None:
+                continue
+            raw_days = r.get("Allowed Game Days", "")
+            agd = parse_weekdays_list(raw_days) if raw_days is not None and str(raw_days).strip() not in ("", "nan", "None") else []
+            mg_raw = r.get("Max Games / Week")
+            mp_raw = r.get("Max Practices / Week")
+            mg = None if (mg_raw is None or (isinstance(mg_raw, float) and pd.isna(mg_raw)) or str(mg_raw).strip() in ("", "nan", "None")) else int(float(mg_raw))
+            mp = None if (mp_raw is None or (isinstance(mp_raw, float) and pd.isna(mp_raw)) or str(mp_raw).strip() in ("", "nan", "None")) else int(float(mp_raw))
+            notes = str(r.get("Notes", "") or "").strip()
+            if notes.lower() == "nan":
+                notes = ""
+            new_dwrs.append(DateWindowRule(
+                league=lg,
+                window_start=ws,
+                window_end=we,
+                allowed_game_days=agd,
+                max_games_per_week=mg,
+                max_practices_per_week=mp,
+                notes=notes,
+            ))
+
         return SeasonConfig(
             league_name=league_name.strip(),
             season_label=season_label.strip(),
@@ -598,6 +801,10 @@ def _render_season_inputs_tab() -> None:
             coach_assignments=list(cfg.coach_assignments or []),
             field_rules=new_field_rules,
             game_spacing_minutes=cfg.game_spacing_minutes,
+            scrimmages=new_scrimmages,
+            special_events=new_special_events,
+            rice_day=new_rice_day,
+            date_window_rules=new_dwrs,
         )
 
     b1, b2 = st.columns([1, 1])
@@ -702,7 +909,7 @@ def _render_schedule_explorer_tab() -> None:
     with sub_today:
         avail_dates = sorted(sched_df["Date"].unique().tolist())
         pick_d = st.selectbox("Select Game Day", avail_dates, index=0)
-        day_df = sched_df[(sched_df["Date"] == pick_d) & (sched_df["Type"].isin(["Game", "Practice"]))]
+        day_df = sched_df[(sched_df["Date"] == pick_d) & (sched_df["Type"].isin(["Game", "Practice", "Scrimmage", "Exhibition"]))]
         st.dataframe(day_df, width="stretch", hide_index=True)
 
     with sub_team:
@@ -815,7 +1022,7 @@ def _render_rainout_tab() -> None:
         "Minimal-Disruption Re-Solve restores full-season parity while affecting the fewest teams and moving the fewest future events possible."
     )
 
-    active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
+    active = sched_df[sched_df["Type"].isin(["Game", "Practice", "Scrimmage", "Exhibition"])].copy()
     all_dates = sorted(active["Date"].unique().tolist())
     default_idx = min(len(all_dates) // 2, len(all_dates) - 1) if all_dates else 0
 

@@ -30,14 +30,36 @@ def _to_date(val: Any) -> date:
     return d
 
 
+ACTIVE_EVENT_TYPES = ("Game", "Practice", "Scrimmage", "Exhibition")
+GAME_LIKE_TYPES = ("Game", "Scrimmage", "Exhibition")
+
+
+def _is_standing_game_series(df: pd.DataFrame) -> pd.Series:
+    if df.empty:
+        return pd.Series([], dtype=bool, index=df.index)
+    is_game = df["Type"] == "Game"
+    if "Counts Toward Standings" not in df.columns:
+        return is_game
+    cts = df["Counts Toward Standings"].fillna("Yes").astype(str).str.strip().str.lower()
+    return is_game & (~cts.isin(["no", "false", "0"]))
+
+
 def _active_events(schedule_df: pd.DataFrame) -> pd.DataFrame:
     if schedule_df is None or schedule_df.empty:
-        return pd.DataFrame(columns=["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away"])
-    df = schedule_df[schedule_df["Type"].isin(["Game", "Practice"])].copy()
+        return pd.DataFrame(columns=["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away", "Event", "Counts Toward Standings"])
+    df = schedule_df[schedule_df["Type"].isin(ACTIVE_EVENT_TYPES)].copy()
     df["Date"] = df["Date"].map(_to_date)
     df["Time"] = df["Time"].map(format_time_str)
     df["Home"] = df["Home"].fillna("").astype(str).str.strip()
     df["Away"] = df["Away"].fillna("").astype(str).str.strip()
+    if "Event" not in df.columns:
+        df["Event"] = ""
+    else:
+        df["Event"] = df["Event"].fillna("").astype(str).str.strip()
+    if "Counts Toward Standings" not in df.columns:
+        df["Counts Toward Standings"] = df["Type"].map(lambda t: "Yes" if t == "Game" else ("No" if t in ("Scrimmage", "Exhibition") else ""))
+    else:
+        df["Counts Toward Standings"] = df["Counts Toward Standings"].fillna("").astype(str).str.strip()
     df["_start_min"] = df["Time"].map(time_to_minutes)
     return df.sort_values(["Date", "_start_min", "Field"]).reset_index(drop=True)
 
@@ -45,7 +67,7 @@ def _active_events(schedule_df: pd.DataFrame) -> pd.DataFrame:
 def find_third_meeting_violations(schedule_df: pd.DataFrame, config: SeasonConfig) -> List[Dict[str, Any]]:
     """Find any 3rd+ meeting between two teams before both have played every other division opponent."""
     df = _active_events(schedule_df)
-    games = df[df["Type"] == "Game"]
+    games = df[_is_standing_game_series(df)]
     div_map = config.division_map()
     violations: List[Dict[str, Any]] = []
 
@@ -101,7 +123,7 @@ def find_coach_conflicts(schedule_df: pd.DataFrame, config: SeasonConfig) -> Lis
     for idx, r in df.iterrows():
         code = r["League"]
         div = div_map.get(code)
-        if r["Type"] == "Game":
+        if r["Type"] in GAME_LIKE_TYPES:
             dur = int(div.game_duration_min) if div else 90
         else:
             dur = int(active_prac_durs.get(code, div.practice_duration_min if div else 90))
@@ -162,7 +184,7 @@ def find_game_spacing_violations(schedule_df: pd.DataFrame, config: SeasonConfig
     in the matrix falls back to the first game's configured game length.
     """
     df = _active_events(schedule_df)
-    games = df[df["Type"] == "Game"]
+    games = df[df["Type"].isin(GAME_LIKE_TYPES)]
     if games.empty:
         return []
     div_map = config.division_map()
@@ -214,7 +236,7 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
     for _, r in df.iterrows():
         code = r["League"]
         div = div_map.get(code)
-        if r["Type"] == "Game":
+        if r["Type"] in GAME_LIKE_TYPES:
             dur = int(div.game_duration_min) if div else 90
         else:
             dur = int(active_prac_durs.get(code, div.practice_duration_min if div else 90))
@@ -252,7 +274,21 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         et = r["Type"]
         fld = r["Field"]
         tm = r["Time"]
-        if dt.weekday() not in set(div.allowed_weekdays):
+        cts_low = str(r.get("Counts Toward Standings") or "").strip().lower()
+        is_non_standing = (et in ("Scrimmage", "Exhibition")) or (et == "Game" and cts_low in ("no", "false", "0"))
+        if is_non_standing:
+            if config.date_blocks_event(dt, "Game", code, include_special_blocks=False):
+                blackout_viols += 1
+                hard_failures.append(f"Blackout violation on {dt} for {code} {et}")
+            rice_field = getattr(getattr(config, "rice_day", None), "field_name", "Rice University")
+            if not (et == "Exhibition" and fld == rice_field):
+                legal_f = set(div.game_fields) | {parse_overflow_field_spec(s)[0] for s in div.overflow_game_fields}
+                if fld not in legal_f:
+                    field_viols += 1
+                    hard_failures.append(f"Illegal game field {fld} for {code} {et} on {dt}")
+            continue
+        allowed_days = config.allowed_game_weekdays_for(div, dt) if et == "Game" else set(div.allowed_weekdays)
+        if dt.weekday() not in allowed_days:
             allowed_day_viols += 1
             hard_failures.append(f"Disallowed weekday {dt} ({dt.strftime('%a')}) for {code} {et}")
         if config.date_blocks_event(dt, et, code):
@@ -304,7 +340,7 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         dates_info = config.get_division_dates(div)
         po_end = dates_info["practice_only_end"]
         sub = df[df["League"] == code]
-        g_sub = sub[sub["Type"] == "Game"]
+        g_sub = sub[_is_standing_game_series(sub)]
         p_sub = sub[sub["Type"] == "Practice"]
 
         g_counts = {t: 0 for t in div.teams}
@@ -414,6 +450,80 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
             f"{len(coach_conflicts)} multi-team coach conflict(s) (soft): {sample}{suffix}"
         )
 
+    # 8. Optional Date-Window Rules compliance (hard)
+    date_window_viols = 0
+    for div in config.divisions:
+        code = div.code
+        dwrs = config.date_window_rules_for(code)
+        if not dwrs:
+            continue
+        sub = df[df["League"] == code]
+        g_stand = sub[_is_standing_game_series(sub)]
+        p_sub = sub[sub["Type"] == "Practice"]
+        for dwr in dwrs:
+            if dwr.allowed_game_days:
+                for _, r in g_stand.iterrows():
+                    if dwr.matches_date(r["Date"]) and r["Date"].weekday() not in set(dwr.allowed_game_days):
+                        date_window_viols += 1
+                        hard_failures.append(
+                            f"Date-Window Rule violation in {code} on {r['Date']}: game on disallowed weekday {r['Date'].strftime('%a')}"
+                        )
+            if dwr.max_games_per_week is not None:
+                wk_g: Dict[Tuple[str, int, int], int] = defaultdict(int)
+                for _, r in g_stand.iterrows():
+                    if dwr.matches_date(r["Date"]):
+                        iso = r["Date"].isocalendar()
+                        for t in (r["Home"], r["Away"]):
+                            if t:
+                                wk_g[(t, iso[0], iso[1])] += 1
+                for (t, yr, wk), cnt in wk_g.items():
+                    if cnt > int(dwr.max_games_per_week):
+                        date_window_viols += 1
+                        hard_failures.append(
+                            f"Date-Window Rule violation in {code}: {t} has {cnt} games in ISO week {yr}-W{wk:02d} (max {dwr.max_games_per_week})"
+                        )
+            if dwr.max_practices_per_week is not None:
+                wk_p: Dict[Tuple[str, int, int], int] = defaultdict(int)
+                for _, r in p_sub.iterrows():
+                    if dwr.matches_date(r["Date"]):
+                        iso = r["Date"].isocalendar()
+                        for t in (r["Home"], r["Away"]):
+                            if t:
+                                wk_p[(t, iso[0], iso[1])] += 1
+                for (t, yr, wk), cnt in wk_p.items():
+                    if cnt > int(dwr.max_practices_per_week):
+                        date_window_viols += 1
+                        hard_failures.append(
+                            f"Date-Window Rule violation in {code}: {t} has {cnt} practices in ISO week {yr}-W{wk:02d} (max {dwr.max_practices_per_week})"
+                        )
+
+    # 9. Pre-season scrimmage shortfalls (soft)
+    scrimmage_shortfalls: List[Dict[str, Any]] = []
+    for div in config.divisions:
+        sr = config.get_scrimmage_rule(div.code)
+        if sr is None or not sr.is_active():
+            continue
+        s_sub = df[(df["League"] == div.code) & (df["Type"] == "Scrimmage")]
+        scnt = {t: 0 for t in div.teams}
+        for _, r in s_sub.iterrows():
+            if r["Home"] in scnt:
+                scnt[r["Home"]] += 1
+            if r["Away"] in scnt:
+                scnt[r["Away"]] += 1
+        for t, got in scnt.items():
+            if got < int(sr.count):
+                scrimmage_shortfalls.append({
+                    "league": div.code,
+                    "team": t,
+                    "target": int(sr.count),
+                    "scheduled": got,
+                    "shortfall": int(sr.count) - got,
+                })
+    if scrimmage_shortfalls:
+        sample_sf = ", ".join(f"{x['team']} ({x['scheduled']}/{x['target']})" for x in scrimmage_shortfalls[:4])
+        suffix = f" (+{len(scrimmage_shortfalls) - 4} more)" if len(scrimmage_shortfalls) > 4 else ""
+        soft_warnings.append(f"{len(scrimmage_shortfalls)} team(s) short of pre-season scrimmage target: {sample_sf}{suffix}")
+
     return {
         "hard_failures": hard_failures,
         "soft_warnings": soft_warnings,
@@ -435,7 +545,11 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         "coach_conflict_details": coach_conflicts,
         "ha_imbalance_by_div": ha_imbalance_by_div,
         "division_summary": division_summary,
-        "total_games": int((df["Type"] == "Game").sum()),
+        "date_window_violations": date_window_viols,
+        "scrimmage_shortfalls": scrimmage_shortfalls,
+        "total_games": int(_is_standing_game_series(df).sum()),
+        "total_scrimmages": int((df["Type"] == "Scrimmage").sum()),
+        "total_exhibitions": int((df["Type"] == "Exhibition").sum()),
         "total_practices": int((df["Type"] == "Practice").sum()),
         "total_open_slots": int((schedule_df["Type"] == "Open Time Slot").sum()) if schedule_df is not None and not schedule_df.empty else 0,
     }
@@ -489,6 +603,26 @@ def build_rules_report(schedule_df: pd.DataFrame, config: SeasonConfig) -> pd.Da
             "Category": "Hard",
             "Status": "Pass" if res["field_violations"] == 0 else "Fail",
             "Details": "All events on primary or authorized overflow fields" if res["field_violations"] == 0 else f"{res['field_violations']} violation(s)",
+        },
+        {
+            "Rule": "Date-Window Rules (Allowed Days & Weekly Caps)",
+            "Category": "Hard",
+            "Status": "Pass" if res.get("date_window_violations", 0) == 0 else "Fail",
+            "Details": (
+                "All date-window game-day and weekly cap rules satisfied"
+                if res.get("date_window_violations", 0) == 0
+                else f"{res['date_window_violations']} date-window rule violation(s)"
+            ),
+        },
+        {
+            "Rule": "Pre-Season Scrimmages (Soft)",
+            "Category": "Soft",
+            "Status": "Pass" if not res.get("scrimmage_shortfalls") else "Warn",
+            "Details": (
+                f"{res.get('total_scrimmages', 0)} scrimmage(s) scheduled; 0 shortfalls"
+                if not res.get("scrimmage_shortfalls")
+                else f"{len(res['scrimmage_shortfalls'])} team(s) short of scrimmage target"
+            ),
         },
         {
             "Rule": "Same-Field Game Spacing (Start-to-Start)",

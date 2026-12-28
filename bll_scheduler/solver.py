@@ -148,7 +148,7 @@ def build_division_game_slots(
 
     slots: List[Dict[str, Any]] = []
     for d in _daterange(start_d, end_d):
-        if d.weekday() not in allowed_set:
+        if d.weekday() not in config.allowed_game_weekdays_for(div, d):
             continue
         if config.date_blocks_event(d, "Game", div.code):
             continue
@@ -339,6 +339,315 @@ def _add_hint_from_solver(
                 pass
 
 
+def _schedule_rice_day_rows(config: SeasonConfig) -> List[Dict[str, Any]]:
+    """Build non-standing Exhibition rows for Rice Day when enabled and in-season."""
+    rice_dates = sorted(config.rice_day_active_dates())
+    if not rice_dates:
+        return []
+    rd = config.rice_day
+    rows: List[Dict[str, Any]] = []
+    start_base = time_to_minutes(rd.start_time)
+    for div in config.divisions:
+        if not rd.league or div.code.strip().upper() != rd.league.strip().upper():
+            continue
+        teams = list(div.teams)
+        if len(teams) < 2:
+            continue
+        n_games = len(teams) // 2
+        step_min = int(div.game_duration_min) + int(rd.minutes_between_games)
+        # Distribute games across rice_dates (single day -> all games on start_date)
+        per_day_idx: Dict[date, int] = defaultdict(int)
+        for g_idx in range(n_games):
+            dt = rice_dates[g_idx % len(rice_dates)]
+            slot_num = per_day_idx[dt]
+            per_day_idx[dt] += 1
+            st_min = start_base + slot_num * step_min
+            hh, mm = divmod(st_min, 60)
+            suffix = "am" if hh < 12 else "pm"
+            h12 = hh % 12 or 12
+            t_str = f"{h12}:{mm:02d}{suffix}"
+            rows.append({
+                "Date": dt,
+                "Day": dt.strftime("%a"),
+                "Time": t_str,
+                "Field": rd.field_name,
+                "League": div.code,
+                "Type": "Exhibition",
+                "Home": teams[2 * g_idx],
+                "Away": teams[2 * g_idx + 1],
+                "Event": "Rice Day",
+                "Counts Toward Standings": "No",
+                "_duration_min": int(div.game_duration_min),
+            })
+    return rows
+
+
+def _schedule_non_standing_games(
+    config: SeasonConfig,
+    existing_rows: List[Dict[str, Any]],
+    time_limit_sec: float = 15.0,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Soft CP-SAT pass for:
+      1. Pre-season scrimmages (active ScrimmageRule with count > 0 and explicit window)
+      2. Non-standing Special Events (Exhibition, or Game with Counts Toward Standings = No)
+
+    Always respects existing_rows (no field overlap, no team double-booking on the same day,
+    and full 5x5 game spacing matrix against both existing and new games). Strictly soft so
+    it can never make the season infeasible; returns (new_rows, scrimmage_shortfalls).
+    """
+    div_map = config.division_map()
+
+    # Build list of non-standing scheduling tasks:
+    # Each task = (task_id, div_code, kind, event_name, win_start, win_end, target_per_team, restrict_weekdays)
+    tasks: List[Dict[str, Any]] = []
+    for d in config.divisions:
+        sr = config.get_scrimmage_rule(d.code)
+        if sr is not None and sr.is_active():
+            tasks.append({
+                "task_id": f"scrim_{d.code}",
+                "code": d.code,
+                "type": "Scrimmage",
+                "event_name": "Pre-Season Scrimmage",
+                "start": sr.window_start,
+                "end": sr.window_end,
+                "target": int(sr.count),
+                "restrict_weekdays": True,
+            })
+        for se_idx, se in enumerate(config.active_special_events_for(d.code)):
+            if se.event_type == "Exhibition" or (se.event_type == "Game" and not se.counts_toward_standings):
+                tasks.append({
+                    "task_id": f"se_{d.code}_{se_idx}",
+                    "code": d.code,
+                    "type": "Exhibition" if se.event_type == "Exhibition" else "Game",
+                    "event_name": se.event_name,
+                    "start": se.start_date,
+                    "end": se.end_date,
+                    "target": 1,
+                    "restrict_weekdays": False,
+                })
+
+    if not tasks:
+        return [], []
+
+    # Index existing events for conflict & spacing checks
+    existing_team_dates: Set[Tuple[str, date]] = set()
+    existing_field_intervals: Dict[Tuple[date, str], List[Tuple[int, int, str, str]]] = defaultdict(list)
+    for r in existing_rows:
+        dt = r["Date"]
+        st = time_to_minutes(r["Time"])
+        dur = int(r.get("_duration_min") or 90)
+        existing_field_intervals[(dt, r["Field"])].append((st, st + dur, r["League"], r["Type"]))
+        if r.get("Home"):
+            existing_team_dates.add((r["Home"], dt))
+        if r.get("Away"):
+            existing_team_dates.add((r["Away"], dt))
+
+    spacing_matrix = config.game_spacing_minutes or default_game_spacing_minutes()
+
+    model = cp_model.CpModel()
+    phys_intervals: Dict[Tuple[date, str], List[cp_model.IntervalVar]] = defaultdict(list)
+    new_game_occs: List[Tuple[str, Dict[str, Any], Any]] = []
+    team_date_new_vars: Dict[Tuple[str, date], List[cp_model.IntVar]] = defaultdict(list)
+    task_vars: Dict[str, Dict[Tuple[int, int], cp_model.IntVar]] = {}
+    task_slots: Dict[str, List[Dict[str, Any]]] = {}
+    task_pairs: Dict[str, List[Tuple[int, int]]] = {}
+    team_task_counts: Dict[Tuple[str, str], cp_model.IntVar] = {}
+    obj_terms: List[Any] = []
+
+    for task in tasks:
+        tid = task["task_id"]
+        code = task["code"]
+        div = div_map[code]
+        teams = div.teams
+        n = len(teams)
+        if n < 2:
+            continue
+        pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+        task_pairs[tid] = pairs
+
+        # Build candidate slots in [start, end]
+        cand_dates = [
+            d for d in _daterange(task["start"], task["end"])
+            if not config.date_blocks_event(d, "Game", code, include_special_blocks=False)
+        ]
+        if task["restrict_weekdays"]:
+            allowed = set(div.allowed_weekdays)
+            wk_dates = [d for d in cand_dates if d.weekday() in allowed]
+            if wk_dates:
+                cand_dates = wk_dates
+
+        slots: List[Dict[str, Any]] = []
+        for d in cand_dates:
+            times = _division_times_for_date(div, d, "Game")
+            seen_ft: Set[Tuple[str, str]] = set()
+            for t in times:
+                st = time_to_minutes(t)
+                dur = int(div.game_duration_min)
+                end_min = st + dur
+                for f in div.game_fields:
+                    if (f, t) in seen_ft:
+                        continue
+                    seen_ft.add((f, t))
+                    # Check overlap and game spacing against existing_rows on (d, f)
+                    conflict = False
+                    for est, eend, elg, etype in existing_field_intervals.get((d, f), []):
+                        if st < eend and est < end_min:
+                            conflict = True
+                            break
+                        if etype in ("Game", "Scrimmage", "Exhibition"):
+                            if st <= est:
+                                req = get_min_game_spacing_minutes(code, elg, spacing_matrix, game_length_minutes=dur)
+                                if (est - st) < req:
+                                    conflict = True
+                                    break
+                            else:
+                                ediv = div_map.get(elg)
+                                ef = int(ediv.game_duration_min) if ediv else None
+                                req = get_min_game_spacing_minutes(elg, code, spacing_matrix, game_length_minutes=ef)
+                                if (st - est) < req:
+                                    conflict = True
+                                    break
+                    if not conflict:
+                        slots.append({
+                            "date": d,
+                            "time": t,
+                            "start": st,
+                            "duration": dur,
+                            "field": f,
+                        })
+        task_slots[tid] = slots
+        tvars: Dict[Tuple[int, int], cp_model.IntVar] = {}
+        task_vars[tid] = tvars
+        if not slots:
+            continue
+
+        slot_vars: Dict[int, List[cp_model.IntVar]] = defaultdict(list)
+        team_vars: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
+        pair_vars: Dict[int, List[cp_model.IntVar]] = defaultdict(list)
+
+        for sidx, sl in enumerate(slots):
+            dt = sl["date"]
+            for pidx, (i, j) in enumerate(pairs):
+                ti, tj = teams[i], teams[j]
+                if (ti, dt) in existing_team_dates or (tj, dt) in existing_team_dates:
+                    continue
+                v = model.NewBoolVar(f"ns_{_safe_name(tid)}_{pidx}_{sidx}")
+                tvars[(pidx, sidx)] = v
+                slot_vars[sidx].append(v)
+                team_vars[ti].append(v)
+                team_vars[tj].append(v)
+                pair_vars[pidx].append(v)
+                team_date_new_vars[(ti, dt)].append(v)
+                team_date_new_vars[(tj, dt)].append(v)
+
+        for sidx, sl in enumerate(slots):
+            sv = slot_vars.get(sidx)
+            if not sv:
+                continue
+            occ = model.NewBoolVar(f"nsocc_{_safe_name(tid)}_{sidx}")
+            model.Add(sum(sv) == occ)
+            new_game_occs.append((code, sl, occ))
+            iv = model.NewOptionalIntervalVar(
+                sl["start"], sl["duration"], sl["start"] + sl["duration"],
+                occ, f"nsiv_{_safe_name(tid)}_{sidx}",
+            )
+            phys_intervals[(sl["date"], sl["field"])].append(iv)
+
+        # At most 1 meeting per pair within the same task (distinct opponents preferred)
+        for pidx, pvs in pair_vars.items():
+            if len(pvs) > 1:
+                model.Add(sum(pvs) <= 1)
+
+        # Team count <= target, maximize total scheduled + min team count for fairness
+        tgt = int(task["target"])
+        min_cnt = model.NewIntVar(0, tgt, f"nsmin_{_safe_name(tid)}")
+        for t in teams:
+            cv = model.NewIntVar(0, tgt, f"nscnt_{_safe_name(tid)}_{_safe_name(t)}")
+            tv = team_vars.get(t, [])
+            model.Add(cv == (sum(tv) if tv else 0))
+            model.Add(min_cnt <= cv)
+            team_task_counts[(tid, t)] = cv
+            obj_terms.append(100 * cv)
+        obj_terms.append(50 * min_cnt)
+
+    # At most 1 new event per team per day across all tasks
+    for vs in team_date_new_vars.values():
+        if len(vs) > 1:
+            model.Add(sum(vs) <= 1)
+
+    # Physical no-overlap & game spacing across all new non-standing games
+    for ivs in phys_intervals.values():
+        if len(ivs) > 1:
+            model.AddNoOverlap(ivs)
+    add_game_spacing_constraints(model, config, new_game_occs)
+
+    if obj_terms:
+        model.Maximize(sum(obj_terms))
+    solver = _make_solver(time_limit_sec, num_workers=4)
+    status = solver.Solve(model)
+
+    new_rows: List[Dict[str, Any]] = []
+    shortfalls: List[Dict[str, Any]] = []
+    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        for task in tasks:
+            tid = task["task_id"]
+            code = task["code"]
+            div = div_map[code]
+            teams = div.teams
+            pairs = task_pairs.get(tid, [])
+            slots = task_slots.get(tid, [])
+            tvars = task_vars.get(tid, {})
+            sched_by_team: Dict[str, int] = {t: 0 for t in teams}
+            for (pidx, sidx), v in tvars.items():
+                if solver.Value(v) == 1:
+                    i, j = pairs[pidx]
+                    sl = slots[sidx]
+                    ti, tj = teams[i], teams[j]
+                    sched_by_team[ti] += 1
+                    sched_by_team[tj] += 1
+                    new_rows.append({
+                        "Date": sl["date"],
+                        "Day": sl["date"].strftime("%a"),
+                        "Time": sl["time"],
+                        "Field": sl["field"],
+                        "League": code,
+                        "Type": task["type"],
+                        "Home": ti,
+                        "Away": tj,
+                        "Event": task["event_name"],
+                        "Counts Toward Standings": "No",
+                        "_duration_min": int(sl["duration"]),
+                    })
+            if task["type"] == "Scrimmage":
+                tgt = int(task["target"])
+                for t in teams:
+                    got = sched_by_team[t]
+                    if got < tgt:
+                        shortfalls.append({
+                            "league": code,
+                            "team": t,
+                            "target": tgt,
+                            "scheduled": got,
+                            "shortfall": tgt - got,
+                        })
+    else:
+        for task in tasks:
+            if task["type"] == "Scrimmage":
+                code = task["code"]
+                tgt = int(task["target"])
+                for t in div_map[code].teams:
+                    shortfalls.append({
+                        "league": code,
+                        "team": t,
+                        "target": tgt,
+                        "scheduled": 0,
+                        "shortfall": tgt,
+                    })
+
+    return new_rows, shortfalls
+
+
 def generate_schedule(
     config: SeasonConfig,
     stage_time_limit_sec: float = 120.0,
@@ -435,6 +744,19 @@ def generate_schedule(
             s1_game_occs.extend((code, s, occ) for s, occ in zip(slots, all_occ))
             for dt, ovars in occ_by_date.items():
                 model.Add(sum(ovars) <= n // 2)
+
+            # Optional Date-Window Rules: weekly game caps (aggregate check in Stage 1)
+            for dwr in config.date_window_rules_for(code):
+                if dwr.max_games_per_week is None:
+                    continue
+                by_wk: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
+                for idx_s, sl in enumerate(slots):
+                    if dwr.matches_date(sl["date"]):
+                        iso = sl["date"].isocalendar()
+                        by_wk[(iso[0], iso[1])].append(all_occ[idx_s])
+                for wvars in by_wk.values():
+                    if wvars:
+                        model.Add(2 * sum(wvars) <= n * int(dwr.max_games_per_week))
 
             # Fri-late -> Sat-early team capacity check at aggregate level
             late_set = {format_time_str(t) for t in d.late_times}
@@ -634,6 +956,20 @@ def generate_schedule(
                 model.Add(sum(ctx["team_game_vars"][(code, t)]) == g_eq)
                 for dt in gdates:
                     model.Add(sum(ctx["team_date_game_vars"][(code, t, dt)]) <= 1)
+
+            # Optional Date-Window Rules: per-team max games per ISO week within window
+            for dwr in config.date_window_rules_for(code):
+                if dwr.max_games_per_week is None:
+                    continue
+                for t in teams:
+                    by_wk_g: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
+                    for dt in gdates:
+                        if dwr.matches_date(dt):
+                            iso = dt.isocalendar()
+                            by_wk_g[(iso[0], iso[1])].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
+                    for wvars in by_wk_g.values():
+                        if wvars:
+                            model.Add(sum(wvars) <= int(dwr.max_games_per_week))
 
             # Fri-late -> Sat-early rest for games
             gdate_set = set(gdates)
@@ -943,6 +1279,29 @@ def generate_schedule(
                                 model.Add(ends_on_prac >= pk)
                             else:
                                 model.Add(ends_on_prac >= pk - hga)
+
+                    # Optional Date-Window Rules: per-team max practices per ISO week within window
+                    for dwr in config.date_window_rules_for(code):
+                        if dwr.max_practices_per_week is None:
+                            continue
+                        by_wk_p: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
+                        for dt in all_event_dates:
+                            if dwr.matches_date(dt):
+                                iso = dt.isocalendar()
+                                by_wk_p[(iso[0], iso[1])].extend(team_date_prac_vars.get((t, dt), []))
+                        for wvars in by_wk_p.values():
+                            if wvars:
+                                model.Add(sum(wvars) <= int(dwr.max_practices_per_week))
+
+                    # Reserve capacity for active pre-season scrimmages so Stage 3 doesn't pack every
+                    # allowed day in the scrimmage window with practices.
+                    sr_rule = config.get_scrimmage_rule(code)
+                    if sr_rule is not None and sr_rule.is_active():
+                        win_pdates = sorted({ps['date'] for ps in pslots if sr_rule.window_start <= ps['date'] <= sr_rule.window_end})
+                        if win_pdates:
+                            win_pvars = [v for dt in win_pdates for v in team_date_prac_vars.get((t, dt), [])]
+                            if win_pvars:
+                                model.Add(sum(win_pvars) <= max(0, len(win_pdates) - int(sr_rule.count)))
 
                     # Optional max events per team per ISO week
                     if config.max_events_per_team_per_week is not None:
@@ -1321,6 +1680,11 @@ def generate_schedule(
                 if s4_solver.Value(s4_ctx["game_vars"][(code, pidx, sidx)]) == 1:
                     hi_var = s4_ctx["pair_date_home_i"].get((code, pidx, s["date"]))
                     is_i_home = (s4_solver.Value(hi_var) == 1) if hi_var is not None else True
+                    se_matches = [
+                        se for se in config.active_special_events_for(code, s["date"])
+                        if se.event_type == "Game" and se.counts_toward_standings
+                    ]
+                    ev_label = se_matches[0].event_name if se_matches else ""
                     rows.append({
                         "Date": s["date"],
                         "Day": s["date"].strftime("%a"),
@@ -1330,6 +1694,8 @@ def generate_schedule(
                         "Type": "Game",
                         "Home": ti if is_i_home else tj,
                         "Away": tj if is_i_home else ti,
+                        "Event": ev_label,
+                        "Counts Toward Standings": "Yes",
                         "_duration_min": int(s["duration"]),
                     })
 
@@ -1347,12 +1713,28 @@ def generate_schedule(
                 "Type": "Practice",
                 "Home": assigned[0],
                 "Away": assigned[1] if len(assigned) > 1 else "",
+                "Event": "",
+                "Counts Toward Standings": "",
                 "_duration_min": int(ps["duration"]),
             })
 
+    # Add Rice Day exhibition rows (if enabled and in-season)
+    rice_rows = _schedule_rice_day_rows(config)
+    rows.extend(rice_rows)
+
+    # Soft CP-SAT pass for pre-season scrimmages & non-standing special events
+    non_standing_rows, scrimmage_shortfalls = _schedule_non_standing_games(config, rows)
+    rows.extend(non_standing_rows)
+
     open_rows = build_open_slots(config, rows)
+    for orow in open_rows:
+        orow.setdefault("Event", "")
+        orow.setdefault("Counts Toward Standings", "")
     clean_rows = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows] + open_rows
-    sched_df = pd.DataFrame(clean_rows, columns=["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away"])
+    sched_df = pd.DataFrame(
+        clean_rows,
+        columns=["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away", "Event", "Counts Toward Standings"],
+    )
     if not sched_df.empty:
         sched_df["_sort_min"] = sched_df["Time"].map(time_to_minutes)
         sched_df = sched_df.sort_values(["Date", "_sort_min", "Field", "League"]).drop(columns=["_sort_min"]).reset_index(drop=True)
@@ -1404,6 +1786,9 @@ def generate_schedule(
             s2_status == cp_model.OPTIMAL and s3_status == cp_model.OPTIMAL
         ),
         "stage_timings": stage_timings,
+        "scrimmage_shortfalls": scrimmage_shortfalls,
+        "scrimmages_scheduled": sum(1 for r in non_standing_rows if r.get("Type") == "Scrimmage"),
+        "exhibitions_scheduled": len(rice_rows) + sum(1 for r in non_standing_rows if r.get("Type") == "Exhibition"),
         "total_solve_seconds": total_sec,
     }
     sched_df.attrs.update(attrs)
