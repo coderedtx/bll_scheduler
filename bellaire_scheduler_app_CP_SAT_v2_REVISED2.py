@@ -1312,7 +1312,7 @@ def parse_date_from_info(info, key, default):
             return date(2027, 2, 15)
 
 
-def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, allowed_days=None):
+def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, allowed_days=None, flex_rules=None):
     """
     Deterministic CP-SAT season scheduler (v2 fixed core).
 
@@ -1348,6 +1348,32 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
 
     allowed_days = allowed_days or {}
     blackout_set = set(blackouts or [])
+
+    # Ordered flex-rule configuration (strict primary rules always tried first;
+    # flex levers unlock ONLY when strict rules cannot reach targets).
+    raw_flex = flex_rules if flex_rules is not None else (master_info or {}).get("_flex_rules")
+    if raw_flex is True:
+        raw_flex = {"enabled": True}
+    elif not isinstance(raw_flex, dict):
+        raw_flex = {}
+    flex_enabled = bool(raw_flex.get("enabled", False))
+    flex_overflow_game_fields = raw_flex.get(
+        "overflow_game_fields",
+        {"TX": ["Tiras"]} if flex_enabled else {},
+    ) or {}
+    flex_practice_window_alignment = bool(
+        raw_flex.get("practice_window_alignment", flex_enabled)
+    )
+    flex_solo_odd_leagues = bool(
+        raw_flex.get("solo_practices_odd_leagues", flex_enabled)
+    )
+    flex_overflow_practice_fields = raw_flex.get(
+        "overflow_practice_fields",
+        {"TX": ["Tiras", ("Gee", "7:30pm")]} if flex_enabled else {},
+    ) or {}
+    flex_allow_ha_alternation = bool(
+        raw_flex.get("allow_ha_alternation_flex", flex_enabled)
+    )
 
     game_fields = {
         "TX": ["Kindle", "Fox"],
@@ -1566,27 +1592,57 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             "target_practices": target_practices,
         }
 
-    # Precompute legal slots. Practices are 90 minutes even when their start
-    # labels coincide with shorter game windows; NoOverlap handles the holds.
+    # Active flex state (starts 100% strict; populated only if strict stages fall short).
+    active_overflow_game_fields = {}
+    active_practice_durations = {lg: 90 for lg in sorted(leagues)}
+    active_solo_practice_leagues = set()
+    active_overflow_practice_fields = {}
+    flex_log = []
+
+    def _window_aligned_practice_duration(league):
+        if league == "RL":
+            return 75
+        if league in ("TB", "TB-MW", "TB-TTh"):
+            return 60
+        return 90
+
+    # Precompute legal slots. Practices default to 90 minutes under strict rules;
+    # flex helpers can rebuild a league's slots if an ordered flex lever unlocks.
     game_slot_defs = {}
     practice_slot_defs = {}
     game_dates_by_league = {}
-    for league in sorted(leagues):
+
+    def rebuild_game_slots(league):
         win = league_windows[league]
         gdates = [d for d in date_range(win["games_start"], win["last_game"]) if day_allowed(league, d, "Game")]
         game_dates_by_league[league] = gdates
         gslots = []
-        for d in gdates:
-            for field in game_fields.get(league, []):
-                for tm in times_for(d, "Game", league):
-                    gslots.append({
-                        "date": d, "field": field, "time": tm,
-                        "start": time_to_minutes(tm), "duration": event_duration("Game", league),
-                    })
+        seen = set()
+        primary_flds = list(game_fields.get(league, []))
+        overflow_flds = list(active_overflow_game_fields.get(league, []))
+        for is_ov, flds in ((False, primary_flds), (True, overflow_flds)):
+            for d in gdates:
+                for field in flds:
+                    for tm in times_for(d, "Game", league):
+                        key = (d, field, tm)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        gslots.append({
+                            "date": d, "field": field, "time": tm,
+                            "start": time_to_minutes(tm), "duration": event_duration("Game", league),
+                            "is_overflow": is_ov,
+                        })
         gslots.sort(key=lambda s: (s["date"], s["start"], s["field"]))
         game_slot_defs[league] = gslots
 
+    def rebuild_practice_slots(league):
+        win = league_windows[league]
+        dur = active_practice_durations.get(league, 90)
         pslots = []
+        seen = set()
+        primary_flds = list(practice_fields.get(league, []))
+        overflow_specs = list(active_overflow_practice_fields.get(league, []))
         for d in date_range(win["practice_start"], win["last_practice"]):
             if not day_allowed(league, d, "Practice"):
                 continue
@@ -1594,17 +1650,44 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             is_in = win["games_start"] <= d <= win["last_practice"]
             if not (is_pre or is_in):
                 continue
-            for field in practice_fields.get(league, []):
+            for field in primary_flds:
                 for tm in times_for(d, "Practice", league):
+                    key = (d, field, tm)
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     pslots.append({
                         "date": d, "field": field, "time": tm,
-                        "start": time_to_minutes(tm), "duration": 90,
+                        "start": time_to_minutes(tm), "duration": dur,
                         "is_pre": is_pre, "is_in": is_in,
+                        "is_overflow": False,
+                    })
+            for spec in overflow_specs:
+                if isinstance(spec, (tuple, list)) and len(spec) == 2:
+                    field, fixed_tm = spec[0], spec[1]
+                    tms = [fixed_tm]
+                else:
+                    field = str(spec)
+                    tms = times_for(d, "Practice", league)
+                for tm in tms:
+                    key = (d, field, tm)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    pslots.append({
+                        "date": d, "field": field, "time": tm,
+                        "start": time_to_minutes(tm), "duration": dur,
+                        "is_pre": is_pre, "is_in": is_in,
+                        "is_overflow": True,
                     })
         pslots.sort(key=lambda s: (s["date"], s["start"], s["field"]))
         practice_slot_defs[league] = pslots
 
-    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True, include_orientation=True, include_fairness=True, include_last_event_game=False):
+    for league in sorted(leagues):
+        rebuild_game_slots(league)
+        rebuild_practice_slots(league)
+
+    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True, include_orientation=True, include_fairness=True, include_last_event_game=False, relax_ha_alternation=False):
         model = cp_model.CpModel()
         ctx = {
             "game_vars": {},
@@ -1642,6 +1725,10 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             "equal_in_count": {},
             "wheel_vars": {},
             "practice_fairness": [],
+            "overflow_game_occ": [],
+            "overflow_practice_occ": [],
+            "solo_practice_vars": [],
+            "ha_alt_violation_vars": [],
         }
 
         # ------------------------------ GAMES ------------------------------
@@ -1715,6 +1802,8 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                     continue
                 occ = model.NewBoolVar(f"g_occ_{league}_{sidx}")
                 model.Add(sum(s_vars) == occ)
+                if slot.get("is_overflow"):
+                    ctx["overflow_game_occ"].append(occ)
                 iv = model.NewOptionalIntervalVar(
                     slot["start"], slot["duration"], slot["start"] + slot["duration"],
                     occ, f"giv_{league}_{sidx}"
@@ -1752,22 +1841,32 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                     if include_orientation:
                         orient_i = model.NewBoolVar(f"pair_ih_current_{league}_{pidx}_{didx}")
                         ctx["pair_date_ih_var"][(league, pidx, d)] = orient_i
-                        # orient_i == (current AND next_i_home)
                         model.Add(orient_i <= current)
-                        model.Add(orient_i <= next_i_home)
-                        model.Add(orient_i >= current + next_i_home - 1)
+                        if not relax_ha_alternation:
+                            model.Add(orient_i <= next_i_home)
+                            model.Add(orient_i >= current + next_i_home - 1)
+                            if didx + 1 < len(dates_sorted):
+                                nxt = model.NewBoolVar(f"pair_next_ih_{league}_{pidx}_{didx + 1}")
+                                model.Add(nxt <= next_i_home + current)
+                                model.Add(nxt >= next_i_home - current)
+                                model.Add(nxt >= current - next_i_home)
+                                model.Add(nxt <= 2 - next_i_home - current)
+                                next_i_home = nxt
+                        else:
+                            viol = model.NewBoolVar(f"ha_alt_viol_{league}_{pidx}_{didx}")
+                            model.Add(viol <= current)
+                            model.Add(viol >= next_i_home - orient_i - (1 - current))
+                            model.Add(viol >= orient_i - next_i_home - (1 - current))
+                            ctx["ha_alt_violation_vars"].append(viol)
+                            if didx + 1 < len(dates_sorted):
+                                nxt = model.NewBoolVar(f"pair_next_ih_{league}_{pidx}_{didx + 1}")
+                                model.Add(nxt == 1 - orient_i).OnlyEnforceIf(current)
+                                model.Add(nxt == next_i_home).OnlyEnforceIf(current.Not())
+                                next_i_home = nxt
                         ctx["home_vars"][(league, ti)].append(orient_i)
                         ctx["away_vars"][(league, tj)].append(orient_i)
                         ctx["home_vars"][(league, tj)].append(current - orient_i)
                         ctx["away_vars"][(league, ti)].append(current - orient_i)
-                        if didx + 1 < len(dates_sorted):
-                            nxt = model.NewBoolVar(f"pair_next_ih_{league}_{pidx}_{didx + 1}")
-                            # nxt == next_i_home XOR current
-                            model.Add(nxt <= next_i_home + current)
-                            model.Add(nxt >= next_i_home - current)
-                            model.Add(nxt >= current - next_i_home)
-                            model.Add(nxt <= 2 - next_i_home - current)
-                            next_i_home = nxt
 
             # Exact third-meeting sequencing:
             # A 3rd (or later) meeting between pair (a, b) on date d is allowed under
@@ -1970,12 +2069,12 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 in_dates = sorted({s["date"] for s in slots if s["is_in"]})
                 pre_slots_n = sum(1 for s in slots if s["is_pre"])
                 in_slots_n = sum(1 for s in slots if s["is_in"])
+                allow_solo = (league in active_solo_practice_leagues) and (len(teams) % 2 == 1)
                 pre_ub = min(len(pre_dates), (2 * pre_slots_n) // max(1, len(teams)))
-                if len(teams) % 2 == 1:
-                    # 2-team preseason practices require len(teams) * pre_equal to be even.
+                if len(teams) % 2 == 1 and not allow_solo:
                     pre_ub = (pre_ub // 2) * 2
                 pre_equal = model.NewIntVar(0, pre_ub, f"equal_pre_practice_{league}")
-                if len(teams) % 2 == 1 and pre_ub > 0:
+                if len(teams) % 2 == 1 and not allow_solo and pre_ub > 0:
                     half_pre = model.NewIntVar(0, pre_ub // 2, f"half_pre_practice_{league}")
                     model.Add(pre_equal == 2 * half_pre)
 
@@ -1989,22 +2088,21 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 in_ub = min(in_cap, len(in_dates))
                 if not has_wheel:
                     in_ub = min(in_ub, (2 * in_slots_n) // max(1, len(teams)))
-                    if len(teams) % 2 == 1:
+                    if len(teams) % 2 == 1 and not allow_solo:
                         in_ub = (in_ub // 2) * 2
                 in_equal = model.NewIntVar(0, in_ub, f"equal_in_practice_{league}")
-                if not has_wheel and len(teams) % 2 == 1 and in_ub > 0:
+                if not has_wheel and len(teams) % 2 == 1 and not allow_solo and in_ub > 0:
                     half_in = model.NewIntVar(0, in_ub // 2, f"half_in_practice_{league}")
                     model.Add(in_equal == 2 * half_in)
                 ctx["equal_pre_count"][league] = pre_equal
                 ctx["equal_in_count"][league] = in_equal
 
-                # Symmetry-free team-slot practice encoding:
-                # No rule depends on which two teams share a practice slot, only that
-                # each occupied slot holds exactly 2 distinct teams (O(N*S) vs O(N^2*S)).
                 for sidx, slot in enumerate(slots):
                     d = slot["date"]
                     p_occ = model.NewBoolVar(f"p_occ_{league}_{sidx}")
                     ctx["practice_slot_occ"][(league, sidx)] = p_occ
+                    if slot.get("is_overflow"):
+                        ctx["overflow_practice_occ"].append(p_occ)
                     slot_t_vars = []
                     for t in teams:
                         pt = model.NewBoolVar(f"pt_{league}_{safe_name(t)}_{sidx}")
@@ -2021,9 +2119,16 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                             ctx["practice_early_vars"][(league, t)].append(pt)
                         if slot["time"] in late_times:
                             ctx["practice_late_vars"][(league, t)].append(pt)
-                    model.Add(sum(slot_t_vars) == 2 * p_occ)
+                    if allow_solo:
+                        p_solo = model.NewBoolVar(f"p_solo_{league}_{sidx}")
+                        model.Add(p_solo <= p_occ)
+                        model.Add(sum(slot_t_vars) == 2 * p_occ - p_solo)
+                        ctx["solo_practice_vars"].append(p_solo)
+                    else:
+                        model.Add(sum(slot_t_vars) == 2 * p_occ)
+                    pdur = int(slot.get("duration", 90))
                     iv = model.NewOptionalIntervalVar(
-                        slot["start"], 90, slot["start"] + 90, p_occ,
+                        slot["start"], pdur, slot["start"] + pdur, p_occ,
                         f"piv_{league}_{sidx}"
                     )
                     ctx["physical_intervals"][(slot["date"], slot["field"])].append(iv)
@@ -2223,11 +2328,13 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             upper -= 1
         return max(0, upper)
 
-    stage1_upper_bounds = {lg: arithmetic_game_upper_bound(lg) for lg in sorted(leagues)}
-    stage1_candidates = {
-        lg: [g for g in range(stage1_upper_bounds[lg], -1, -1) if parity_valid_count(len(leagues[lg]), g)]
-        for lg in sorted(leagues)
-    }
+    def _run_stage1():
+        ub = {lg: arithmetic_game_upper_bound(lg) for lg in sorted(leagues)}
+        cands = {
+            lg: [g for g in range(ub[lg], -1, -1) if parity_valid_count(len(leagues[lg]), g)]
+            for lg in sorted(leagues)
+        }
+        return ub, cands
 
     def build_game_count_feasibility_model(fixed_counts):
         """Small Stage-1 model: pair/slot assignment only, no orientation or fairness."""
@@ -2295,65 +2402,101 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 model.AddNoOverlap(intervals)
         return model
 
-    # Search count vectors in descending quality order. Because each candidate
-    # is a pure feasibility test, the first proven-feasible vector is the best
-    # under the same priority as before: maximize total equal games first, then
-    # maximize the number of leagues reaching their configured/arithmetic cap.
     import heapq
-    league_order = sorted(leagues)
-    start_idx = tuple(0 for _ in league_order)
-    heap = []
-    seen_states = set()
 
-    def state_counts(state):
-        return {lg: stage1_candidates[lg][state[i]] for i, lg in enumerate(league_order)}
+    def solve_stage1_counts():
+        ub, cands = _run_stage1()
+        league_order = sorted(leagues)
+        start_idx = tuple(0 for _ in league_order)
+        heap = []
+        seen_states = set()
 
-    def state_priority(state):
-        counts = state_counts(state)
-        total = sum(counts.values())
-        hits = sum(1 for lg in league_order if counts[lg] == stage1_upper_bounds[lg])
-        # Deterministic third key prefers higher counts in alphabetical league order.
-        return (-total, -hits, tuple(-counts[lg] for lg in league_order), state)
+        def state_counts(state):
+            return {lg: cands[lg][state[i]] for i, lg in enumerate(league_order)}
 
-    heapq.heappush(heap, (state_priority(start_idx), start_idx))
-    seen_states.add(start_idx)
-    solved_game_counts = None
-    stage1_vectors_tested = 0
+        def state_priority(state):
+            counts = state_counts(state)
+            total = sum(counts.values())
+            hits = sum(1 for lg in league_order if counts[lg] == ub[lg])
+            return (-total, -hits, tuple(-counts[lg] for lg in league_order), state)
 
-    while heap:
-        _, state = heapq.heappop(heap)
-        candidate = state_counts(state)
-        stage1_vectors_tested += 1
-        m = build_game_count_feasibility_model(candidate)
-        s, status = solve_or_explain(
-            m,
-            "Stage-1 game-count feasibility " + ", ".join(f"{lg}={candidate[lg]}" for lg in league_order),
-            seconds=90.0,
-            require_optimal=False,
-        )
-        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            solved_game_counts = candidate
-            break
-        if status != cp_model.INFEASIBLE:
-            raise RuntimeError("Stage-1 game-count feasibility ended without a usable result.")
+        heapq.heappush(heap, (state_priority(start_idx), start_idx))
+        seen_states.add(start_idx)
+        solved = None
+        tested = 0
 
-        # Only after a candidate is PROVEN infeasible do we consider the next
-        # lower parity-valid count for one league.
-        for i, lg in enumerate(league_order):
-            ni = state[i] + 1
-            if ni >= len(stage1_candidates[lg]):
-                continue
-            nxt = list(state)
-            nxt[i] = ni
-            nxt = tuple(nxt)
-            if nxt not in seen_states:
-                seen_states.add(nxt)
-                heapq.heappush(heap, (state_priority(nxt), nxt))
+        while heap:
+            _, state = heapq.heappop(heap)
+            candidate = state_counts(state)
+            tested += 1
+            m = build_game_count_feasibility_model(candidate)
+            s, status = solve_or_explain(
+                m,
+                "Stage-1 game-count feasibility " + ", ".join(f"{lg}={candidate[lg]}" for lg in league_order),
+                seconds=90.0,
+                require_optimal=False,
+            )
+            if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                solved = candidate
+                break
+            if status != cp_model.INFEASIBLE:
+                raise RuntimeError("Stage-1 game-count feasibility ended without a usable result.")
 
-    if solved_game_counts is None:
-        raise RuntimeError(
-            "Stage-1 feasibility could not find any equal-game vector, even after descending to lower parity-valid counts."
-        )
+            for i, lg in enumerate(league_order):
+                ni = state[i] + 1
+                if ni >= len(cands[lg]):
+                    continue
+                nxt = list(state)
+                nxt[i] = ni
+                nxt = tuple(nxt)
+                if nxt not in seen_states:
+                    seen_states.add(nxt)
+                    heapq.heappush(heap, (state_priority(nxt), nxt))
+
+        if solved is None:
+            raise RuntimeError(
+                "Stage-1 feasibility could not find any equal-game vector, even after descending to lower parity-valid counts."
+            )
+        return solved, ub, tested
+
+    # Always solve Stage 1 under STRICT primary game fields first.
+    solved_game_counts, stage1_upper_bounds, stage1_vectors_tested = solve_stage1_counts()
+
+    # Ordered Flex Lever 1: Overflow game fields (only if strict Stage 1 fell short of target_games).
+    if flex_overflow_game_fields:
+        short_game_lgs = [
+            lg for lg in sorted(leagues)
+            if league_windows[lg].get("target_games") is not None
+            and solved_game_counts[lg] < int(league_windows[lg]["target_games"])
+            and flex_overflow_game_fields.get(lg)
+        ]
+        if short_game_lgs:
+            strict_counts = dict(solved_game_counts)
+            for lg in short_game_lgs:
+                active_overflow_game_fields[lg] = list(flex_overflow_game_fields[lg])
+                rebuild_game_slots(lg)
+            flexed_counts, flexed_ub, extra_tested = solve_stage1_counts()
+            stage1_vectors_tested += extra_tested
+            reverted = False
+            for lg in short_game_lgs:
+                if flexed_counts[lg] > strict_counts[lg]:
+                    flex_log.append({
+                        "lever": "overflow_game_fields",
+                        "league": lg,
+                        "fields": list(active_overflow_game_fields[lg]),
+                        "strict_games": int(strict_counts[lg]),
+                        "flexed_games": int(flexed_counts[lg]),
+                        "target_games": int(league_windows[lg]["target_games"]),
+                    })
+                else:
+                    active_overflow_game_fields.pop(lg, None)
+                    rebuild_game_slots(lg)
+                    reverted = True
+            if reverted:
+                solved_game_counts, stage1_upper_bounds, extra2 = solve_stage1_counts()
+                stage1_vectors_tested += extra2
+            else:
+                solved_game_counts, stage1_upper_bounds = flexed_counts, flexed_ub
 
     # ------------------------------------------------------------------
     # STAGE 2 — PROVE WHETHER THIRD-MEETING RELAXATION IS NEEDED
@@ -2409,34 +2552,109 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
     # so equal-practice, premature-third, diversity, and soft last-event-is-game
     # stages solve cleanly without symmetry or orientation bloat.
     # ------------------------------------------------------------------
-    stage3_model, s3_ctx = build_model(
-        fixed_game_counts=solved_game_counts,
-        strict_fixed=strict_by_league,
-        include_practices=True,
-        include_orientation=False,
-        include_fairness=False,
-        include_last_event_game=True,
-    )
-    # Seed the joint model with the proven game-only solution. The model remains
-    # free to move games to improve practices; the hint only accelerates search.
-    try:
-        for key, v in s3_ctx["game_vars"].items():
-            hv = game_hint_ctx["game_vars"].get(key)
-            if hv is not None:
-                stage3_model.AddHint(v, int(game_hint_solver.Value(hv)))
-    except Exception:
-        pass
-
-    practice_total_expr = sum(s3_ctx["equal_pre_count"].values()) + sum(s3_ctx["equal_in_count"].values())
-    stage3_model.Maximize(practice_total_expr)
-    practice_solver, practice_status = solve_or_explain(
-        stage3_model, "Equal-practice maximization", seconds=300.0, require_optimal=True
-    )
-    if practice_status == cp_model.INFEASIBLE:
-        raise RuntimeError(
-            "Equal-practice maximization: the maximum game counts cannot be combined with any equal-practice schedule under the hard constraints."
+    def _solve_stage3a():
+        m3, c3 = build_model(
+            fixed_game_counts=solved_game_counts,
+            strict_fixed=strict_by_league,
+            include_practices=True,
+            include_orientation=False,
+            include_fairness=False,
+            include_last_event_game=True,
         )
-    max_practice_score = int(practice_solver.Value(practice_total_expr))
+        try:
+            for key, v in c3["game_vars"].items():
+                hv = game_hint_ctx["game_vars"].get(key)
+                if hv is not None:
+                    m3.AddHint(v, int(game_hint_solver.Value(hv)))
+        except Exception:
+            pass
+        p_expr = sum(c3["equal_pre_count"].values()) + sum(c3["equal_in_count"].values())
+        m3.Maximize(p_expr)
+        p_solver, p_status = solve_or_explain(
+            m3, "Equal-practice maximization", seconds=300.0, require_optimal=True
+        )
+        if p_status == cp_model.INFEASIBLE:
+            raise RuntimeError(
+                "Equal-practice maximization: the maximum game counts cannot be combined with any equal-practice schedule under the hard constraints."
+            )
+        p_score = int(p_solver.Value(p_expr))
+        pre_map = {lg: int(p_solver.Value(v)) for lg, v in c3["equal_pre_count"].items()}
+        in_map = {lg: int(p_solver.Value(v)) for lg, v in c3["equal_in_count"].items()}
+        return m3, c3, p_solver, p_status, p_expr, p_score, pre_map, in_map
+
+    def _short_practice_leagues(pre_map, in_map):
+        short = []
+        for lg in sorted(leagues):
+            pre_dates_n = len({s["date"] for s in practice_slot_defs[lg] if s["is_pre"]})
+            tgt_in = league_windows[lg].get("target_practices")
+            pre_short = pre_map.get(lg, 0) < pre_dates_n
+            in_short = (tgt_in is not None) and (in_map.get(lg, 0) < int(tgt_in))
+            if pre_short or in_short:
+                short.append(lg)
+        return short
+
+    # Always solve Stage 3a under STRICT primary practice rules first.
+    stage3_model, s3_ctx, practice_solver, practice_status, practice_total_expr, max_practice_score, s3_pre, s3_in = _solve_stage3a()
+
+    # Ordered Practice Flex Lever 2: Align practice durations to league weekday windows
+    if flex_practice_window_alignment:
+        short_lgs = _short_practice_leagues(s3_pre, s3_in)
+        align_lgs = [
+            lg for lg in short_lgs
+            if _window_aligned_practice_duration(lg) < active_practice_durations.get(lg, 90)
+        ]
+        if align_lgs:
+            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+            for lg in align_lgs:
+                active_practice_durations[lg] = _window_aligned_practice_duration(lg)
+                rebuild_practice_slots(lg)
+            stage3_model, s3_ctx, practice_solver, practice_status, practice_total_expr, max_practice_score, s3_pre, s3_in = _solve_stage3a()
+            for lg in align_lgs:
+                flex_log.append({
+                    "lever": "practice_window_alignment",
+                    "league": lg,
+                    "duration_min": active_practice_durations[lg],
+                    "strict_practices": (prev_pre.get(lg, 0), prev_in.get(lg, 0)),
+                    "flexed_practices": (s3_pre.get(lg, 0), s3_in.get(lg, 0)),
+                })
+
+    # Ordered Practice Flex Lever 3: Generic solo practice slots for odd-team leagues
+    if flex_solo_odd_leagues:
+        short_lgs = _short_practice_leagues(s3_pre, s3_in)
+        odd_short = [lg for lg in short_lgs if len(leagues[lg]) % 2 == 1]
+        if odd_short:
+            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+            for lg in odd_short:
+                active_solo_practice_leagues.add(lg)
+            stage3_model, s3_ctx, practice_solver, practice_status, practice_total_expr, max_practice_score, s3_pre, s3_in = _solve_stage3a()
+            for lg in odd_short:
+                flex_log.append({
+                    "lever": "solo_practices_odd_leagues",
+                    "league": lg,
+                    "n_teams": len(leagues[lg]),
+                    "strict_practices": (prev_pre.get(lg, 0), prev_in.get(lg, 0)),
+                    "flexed_practices": (s3_pre.get(lg, 0), s3_in.get(lg, 0)),
+                })
+
+    # Ordered Practice Flex Lever 4: Overflow practice fields
+    if flex_overflow_practice_fields:
+        short_lgs = _short_practice_leagues(s3_pre, s3_in)
+        ov_prac_lgs = [lg for lg in short_lgs if flex_overflow_practice_fields.get(lg)]
+        if ov_prac_lgs:
+            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+            for lg in ov_prac_lgs:
+                active_overflow_practice_fields[lg] = list(flex_overflow_practice_fields[lg])
+                rebuild_practice_slots(lg)
+            stage3_model, s3_ctx, practice_solver, practice_status, practice_total_expr, max_practice_score, s3_pre, s3_in = _solve_stage3a()
+            for lg in ov_prac_lgs:
+                flex_log.append({
+                    "lever": "overflow_practice_fields",
+                    "league": lg,
+                    "fields": [str(x) for x in active_overflow_practice_fields[lg]],
+                    "strict_practices": (prev_pre.get(lg, 0), prev_in.get(lg, 0)),
+                    "flexed_practices": (s3_pre.get(lg, 0), s3_in.get(lg, 0)),
+                })
+
     stage3_model.Add(practice_total_expr == max_practice_score)
     s3_best_solver = practice_solver
 
@@ -2507,51 +2725,75 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
     # Reintroduce home/away orientation and fairness with all proven primary
     # optima locked and warm-started from Stage 3's best solution.
     # ------------------------------------------------------------------
-    final_model, ctx = build_model(
-        fixed_game_counts=solved_game_counts,
-        strict_fixed=strict_by_league,
-        include_practices=True,
-        include_orientation=True,
-        include_fairness=True,
-        include_last_event_game=True,
-    )
-    final_model.Add(
-        sum(ctx["equal_pre_count"].values()) + sum(ctx["equal_in_count"].values()) == max_practice_score
-    )
-    if ctx["early_repeat_vars"]:
-        final_model.Add(sum(ctx["early_repeat_vars"]) == min_premature_thirds)
-    final_model.Add(sum(ctx["pair_used_vars"].values()) == max_diversity)
-    if ctx["last_event_practice_vars"]:
-        final_model.Add(sum(ctx["last_event_practice_vars"].values()) <= min_last_event_practice)
+    def _run_stage4(relax_ha=False):
+        fm, fctx = build_model(
+            fixed_game_counts=solved_game_counts,
+            strict_fixed=strict_by_league,
+            include_practices=True,
+            include_orientation=True,
+            include_fairness=True,
+            include_last_event_game=True,
+            relax_ha_alternation=relax_ha,
+        )
+        fm.Add(
+            sum(fctx["equal_pre_count"].values()) + sum(fctx["equal_in_count"].values()) == max_practice_score
+        )
+        if fctx["early_repeat_vars"]:
+            fm.Add(sum(fctx["early_repeat_vars"]) == min_premature_thirds)
+        fm.Add(sum(fctx["pair_used_vars"].values()) == max_diversity)
+        if fctx["last_event_practice_vars"]:
+            fm.Add(sum(fctx["last_event_practice_vars"].values()) <= min_last_event_practice)
 
-    # Hint Stage 4 from Stage 3's solution (guaranteed feasible for games & practices).
-    try:
-        for key, v in ctx["game_vars"].items():
-            hv = s3_ctx["game_vars"].get(key)
-            if hv is not None:
-                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
-        for key, v in ctx["practice_team_vars"].items():
-            hv = s3_ctx["practice_team_vars"].get(key)
-            if hv is not None:
-                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
-        for key, v in ctx["wheel_vars"].items():
-            hv = s3_ctx["wheel_vars"].get(key)
-            if hv is not None:
-                final_model.AddHint(v, int(s3_best_solver.Value(hv)))
-    except Exception:
-        pass
+        try:
+            for key, v in fctx["game_vars"].items():
+                hv = s3_ctx["game_vars"].get(key)
+                if hv is not None:
+                    fm.AddHint(v, int(s3_best_solver.Value(hv)))
+            for key, v in fctx["practice_team_vars"].items():
+                hv = s3_ctx["practice_team_vars"].get(key)
+                if hv is not None:
+                    fm.AddHint(v, int(s3_best_solver.Value(hv)))
+            for key, v in fctx["wheel_vars"].items():
+                hv = s3_ctx["wheel_vars"].get(key)
+                if hv is not None:
+                    fm.AddHint(v, int(s3_best_solver.Value(hv)))
+        except Exception:
+            pass
 
-    # Strong preference against third meetings before broad second-meeting spread,
-    # followed by home/away, early/late and field balance for games/practices.
-    fairness_expr = (
-        5000 * sum(ctx["third_meeting_excess"])
-        + sum(ctx["game_fairness"])
-        + sum(ctx["practice_fairness"])
-    )
-    final_model.Minimize(fairness_expr)
-    final_solver, final_status = solve_or_explain(
-        final_model, "Fairness optimization", seconds=45.0, require_optimal=False
-    )
+        fairness_terms = [
+            5000 * sum(fctx["third_meeting_excess"]),
+            sum(fctx["game_fairness"]),
+            sum(fctx["practice_fairness"]),
+        ]
+        if fctx["overflow_game_occ"]:
+            fairness_terms.append(250000 * sum(fctx["overflow_game_occ"]))
+        if fctx["overflow_practice_occ"]:
+            fairness_terms.append(50000 * sum(fctx["overflow_practice_occ"]))
+        if fctx["solo_practice_vars"]:
+            fairness_terms.append(5000 * sum(fctx["solo_practice_vars"]))
+        if fctx["ha_alt_violation_vars"]:
+            fairness_terms.append(500000 * sum(fctx["ha_alt_violation_vars"]))
+        fm.Minimize(sum(fairness_terms))
+        fsolver, fstatus = solve_or_explain(
+            fm,
+            "Fairness optimization" + (" (soft H/A alternation flex)" if relax_ha else ""),
+            seconds=45.0,
+            require_optimal=False,
+        )
+        return fm, fctx, fsolver, fstatus
+
+    # Always attempt strict chronological home/away alternation first.
+    ha_alternation_relaxed = False
+    final_model, ctx, final_solver, final_status = _run_stage4(relax_ha=False)
+    if final_status == cp_model.INFEASIBLE and flex_allow_ha_alternation:
+        ha_alternation_relaxed = True
+        final_model, ctx, final_solver, final_status = _run_stage4(relax_ha=True)
+        if final_status != cp_model.INFEASIBLE:
+            n_ha_viol = sum(int(final_solver.Value(v)) for v in ctx["ha_alt_violation_vars"])
+            flex_log.append({
+                "lever": "ha_alternation_flex",
+                "violations": int(n_ha_viol),
+            })
     if final_status == cp_model.INFEASIBLE:
         raise RuntimeError("Internal inconsistency during final fairness optimization.")
 
@@ -2560,6 +2802,9 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
     # ------------------------------------------------------------------
     schedule_rows = []
     occupied = defaultdict(list)  # Special 11th Wheel is intentionally omitted.
+    overflow_games_used = defaultdict(int)
+    overflow_practices_used = defaultdict(int)
+    solo_practices_used = defaultdict(int)
 
     for league in sorted(leagues):
         teams = leagues[league]
@@ -2575,10 +2820,14 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                     home, away = teams[i], teams[j]
                 else:
                     home, away = teams[j], teams[i]
+                g_note = ""
+                if slot.get("is_overflow"):
+                    overflow_games_used[league] += 1
+                    g_note = f"Overflow game field ({slot['field']}) — flex lever"
                 schedule_rows.append({
                     "Date": slot["date"], "Type": "Game", "League": league,
                     "Away": away, "Home": home, "Field": slot["field"],
-                    "Time": slot["time"], "Notes": "",
+                    "Time": slot["time"], "Notes": g_note,
                 })
                 occupied[(slot["date"], slot["field"])].append(
                     (slot["start"], slot["start"] + slot["duration"], "Game", league)
@@ -2587,6 +2836,7 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
     for league in sorted(leagues):
         teams = leagues[league]
         slots = practice_slot_defs[league]
+        allow_solo = (league in active_solo_practice_leagues) and (len(teams) % 2 == 1)
         for sidx, slot in enumerate(slots):
             assigned = [
                 t for t in teams
@@ -2594,20 +2844,29 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             ]
             if not assigned:
                 continue
-            if len(assigned) != 2:
+            pdur = int(slot.get("duration", 90))
+            if len(assigned) == 1 and allow_solo:
+                solo_practices_used[league] += 1
+                home, away = assigned[0], ""
+                p_note = f"{pdur}-min solo practice (odd-team league flex)"
+            elif len(assigned) == 2:
+                home, away = assigned[0], assigned[1]
+                p_note = f"{pdur}-min practice: {pdur // 2}-min field / {pdur - pdur // 2}-min cages, then switch"
+            else:
                 raise RuntimeError(
-                    f"Internal practice-slot invariant violated for {league} slot {sidx}: expected 2 teams, got {assigned}"
+                    f"Internal practice-slot invariant violated for {league} slot {sidx}: expected {'1 or 2' if allow_solo else '2'} teams, got {assigned}"
                 )
-            # Practices have no true home/away; stable display only.
-            home, away = assigned[0], assigned[1]
+            if slot.get("is_overflow"):
+                overflow_practices_used[league] += 1
+                p_note += f" [overflow practice field: {slot['field']}]"
             schedule_rows.append({
                 "Date": slot["date"], "Type": "Practice", "League": league,
                 "Away": away, "Home": home, "Field": slot["field"],
                 "Time": slot["time"],
-                "Notes": "90-min practice: 45-min field / 45-min cages, then switch",
+                "Notes": p_note,
             })
             occupied[(slot["date"], slot["field"])].append(
-                (slot["start"], slot["start"] + 90, "Practice", league)
+                (slot["start"], slot["start"] + pdur, "Practice", league)
             )
 
     for (team, d), w in sorted(ctx["wheel_vars"].items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -2700,6 +2959,16 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         ),
         "last_event_game_optimal": bool(last_event_status == cp_model.OPTIMAL),
         "fairness_optimal": bool(final_status == cp_model.OPTIMAL),
+        "flex_rules_activated": list(dict.fromkeys(entry["lever"] for entry in flex_log)),
+        "flex_details": flex_log,
+        "overflow_games_used": dict(overflow_games_used),
+        "overflow_practices_used": dict(overflow_practices_used),
+        "solo_practices_used": dict(solo_practices_used),
+        "ha_alternation_relaxed": bool(ha_alternation_relaxed),
+        "ha_alternation_violations": int(
+            sum(int(final_solver.Value(v)) for v in ctx["ha_alt_violation_vars"])
+        ),
+        "practice_durations_by_league": dict(active_practice_durations),
     }
     if out.empty:
         for k, v in attrs.items():
@@ -3685,6 +3954,9 @@ def build_rules_report(schedule_df, teams_df, master_info, allowed_days, blackou
             # Explicit configured exception: this special TX practice coexists
             # with the AL Weston 5:30 game and counts for TX practice parity.
             continue
+        elif typ.lower() == "practice":
+            pdurs = (getattr(schedule_df, "attrs", None) or {}).get("practice_durations_by_league") or {}
+            dur = int(pdurs.get(lg, 90))
         else:
             dur = 90
         intervals[(r["Date"], field)].append((sm, sm+dur))
@@ -3732,11 +4004,17 @@ def build_rules_report(schedule_df, teams_df, master_info, allowed_days, blackou
             gc[str(r["Home"])] += 1
             gc[str(r["Away"])] += 1
         for _, r in p.iterrows():
-            pc[str(r["Home"])] += 1
-            pc[str(r["Away"])] += 1
+            h_tm = str(r.get("Home") or "").strip()
+            a_tm = str(r.get("Away") or "").strip()
+            if h_tm:
+                pc[h_tm] += 1
+            if a_tm:
+                pc[a_tm] += 1
             if gs and r["Date"] >= gs:
-                pi[str(r["Home"])] += 1
-                pi[str(r["Away"])] += 1
+                if h_tm:
+                    pi[h_tm] += 1
+                if a_tm:
+                    pi[a_tm] += 1
 
         gvals = [gc.get(t, 0) for t in roster]
         tgt = (targets.get(lg) or {}).get("games")
@@ -3893,6 +4171,34 @@ def build_rules_report(schedule_df, teams_df, master_info, allowed_days, blackou
             else f"{len(last_event_prac_teams)} team(s) end on a practice (soft rule relaxed): " + ", ".join(last_event_prac_teams)
         ),
     })
+
+    s_attrs = getattr(schedule_df, "attrs", None) or {}
+    flex_activated = list(s_attrs.get("flex_rules_activated") or [])
+    if flex_activated:
+        parts = []
+        ov_g = s_attrs.get("overflow_games_used") or {}
+        if ov_g:
+            parts.append("overflow games: " + ", ".join(f"{k}={v}" for k, v in sorted(ov_g.items())))
+        ov_p = s_attrs.get("overflow_practices_used") or {}
+        if ov_p:
+            parts.append("overflow practices: " + ", ".join(f"{k}={v}" for k, v in sorted(ov_p.items())))
+        solo_p = s_attrs.get("solo_practices_used") or {}
+        if solo_p:
+            parts.append("solo odd-league practices: " + ", ".join(f"{k}={v}" for k, v in sorted(solo_p.items())))
+        if s_attrs.get("ha_alternation_relaxed"):
+            parts.append(f"H/A alternation violations={s_attrs.get('ha_alternation_violations', 0)}")
+        flex_detail = "Activated: " + ", ".join(flex_activated) + ((" (" + "; ".join(parts) + ")") if parts else "")
+        rows.append({
+            "Rule": "Ordered flex levers",
+            "Status": "Optimized",
+            "Detail": flex_detail,
+        })
+    else:
+        rows.append({
+            "Rule": "Ordered flex levers",
+            "Status": "Pass",
+            "Detail": "None — strict primary rules satisfied",
+        })
 
     rows.append({
         "Rule": "Unused field/time marked Open Time Slot",
