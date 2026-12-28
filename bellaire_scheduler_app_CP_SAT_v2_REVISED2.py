@@ -1568,13 +1568,13 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         pslots.sort(key=lambda s: (s["date"], s["start"], s["field"]))
         practice_slot_defs[league] = pslots
 
-    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True):
+    def build_model(fixed_game_counts=None, strict_fixed=None, include_practices=False, include_repeat_logic=True, include_orientation=True, include_fairness=True):
         model = cp_model.CpModel()
         ctx = {
             "game_vars": {},
             "pair_lists": {},
             "pair_date_vars": defaultdict(list),
-            "pair_date_orient_vars": defaultdict(list),
+            "pair_date_ih_var": {},
             "team_date_game_vars": defaultdict(list),
             "team_game_vars": defaultdict(list),
             "home_vars": defaultdict(list),
@@ -1633,40 +1633,27 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             if strict_fixed is not None and league in strict_fixed:
                 model.Add(strict == (1 if strict_fixed[league] else 0))
 
+            slot_game_vars = [[] for _ in range(len(slots))]
             for pidx, (i, j) in enumerate(pairs):
                 ti, tj = teams[i], teams[j]
                 pair_all = []
                 for sidx, slot in enumerate(slots):
-                    v_ij = model.NewBoolVar(f"g_{league}_{pidx}_{sidx}_ih")
-                    v_ji = model.NewBoolVar(f"g_{league}_{pidx}_{sidx}_jh")
-                    model.Add(v_ij + v_ji <= 1)
-                    ctx["game_vars"][(league, pidx, sidx, 0)] = v_ij
-                    ctx["game_vars"][(league, pidx, sidx, 1)] = v_ji
-                    pair_all.extend([v_ij, v_ji])
+                    v = model.NewBoolVar(f"g_{league}_{pidx}_{sidx}")
+                    ctx["game_vars"][(league, pidx, sidx)] = v
+                    pair_all.append(v)
                     d = slot["date"]
-                    ctx["pair_date_vars"][(league, pidx, d)].extend([v_ij, v_ji])
-                    ctx["pair_date_orient_vars"][(league, pidx, d, 0)].append(v_ij)
-                    ctx["pair_date_orient_vars"][(league, pidx, d, 1)].append(v_ji)
+                    ctx["pair_date_vars"][(league, pidx, d)].append(v)
                     for t in (ti, tj):
-                        ctx["team_date_game_vars"][(league, t, d)].extend([v_ij, v_ji])
-                        ctx["team_game_vars"][(league, t)].extend([v_ij, v_ji])
+                        ctx["team_date_game_vars"][(league, t, d)].append(v)
+                        ctx["team_game_vars"][(league, t)].append(v)
                         if slot["time"] in early_times:
-                            ctx["early_game_vars"][(league, t)].extend([v_ij, v_ji])
+                            ctx["early_game_vars"][(league, t)].append(v)
                         if slot["time"] in late_times:
-                            ctx["late_game_vars"][(league, t)].extend([v_ij, v_ji])
-                        ctx["field_game_vars"][(league, t, slot["field"])].extend([v_ij, v_ji])
-                    ctx["home_vars"][(league, ti)].append(v_ij)
-                    ctx["away_vars"][(league, tj)].append(v_ij)
-                    ctx["home_vars"][(league, tj)].append(v_ji)
-                    ctx["away_vars"][(league, ti)].append(v_ji)
-                    for orient, v in enumerate((v_ij, v_ji)):
-                        iv = model.NewOptionalIntervalVar(
-                            slot["start"], slot["duration"], slot["start"] + slot["duration"],
-                            v, f"giv_{league}_{pidx}_{sidx}_{orient}"
-                        )
-                        ctx["physical_intervals"][(d, slot["field"])].append(iv)
+                            ctx["late_game_vars"][(league, t)].append(v)
+                        ctx["field_game_vars"][(league, t, slot["field"])].append(v)
+                    slot_game_vars[sidx].append(v)
                     if league == "AL" and slot["field"] == "Weston" and slot["time"] == "5:30pm":
-                        ctx["al_weston_early"][d].extend([v_ij, v_ji])
+                        ctx["al_weston_early"][d].append(v)
 
                 count = model.NewIntVar(0, target_cap, f"pair_count_{league}_{pidx}")
                 model.Add(count == sum(pair_all))
@@ -1679,6 +1666,20 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 model.Add(excess3 >= count - 2)
                 ctx["third_meeting_excess"].append(excess3)
 
+            # One optional physical interval per legal league-slot (instead of per
+            # matchup/orientation), matching Stage 1 while remaining 100% exact.
+            for sidx, slot in enumerate(slots):
+                s_vars = slot_game_vars[sidx]
+                if not s_vars:
+                    continue
+                occ = model.NewBoolVar(f"g_occ_{league}_{sidx}")
+                model.Add(sum(s_vars) == occ)
+                iv = model.NewOptionalIntervalVar(
+                    slot["start"], slot["duration"], slot["start"] + slot["duration"],
+                    occ, f"giv_{league}_{sidx}"
+                )
+                ctx["physical_intervals"][(slot["date"], slot["field"])].append(iv)
+
             # Equal game count and at most one game/team/date.
             for t in teams:
                 model.Add(sum(ctx["team_game_vars"][(league, t)]) == g_equal)
@@ -1688,103 +1689,179 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             pair_lookup = {frozenset((i, j)): pidx for pidx, (i, j) in enumerate(pairs)}
             dates_sorted = sorted(gdates)
 
-            # Chronological home/away alternation for every repeated pair.
+            # Per-pair, per-date meeting indicator (shared by alternation and
+            # third-meeting sequencing). Home/away orientation is attached at the
+            # (pair, date) level only when include_orientation=True, eliminating
+            # slot-level orientation symmetry and keeping Stage 2 lean.
+            pair_cur = {}
             for pidx, (i, j) in enumerate(pairs):
-                first_i_home = model.NewBoolVar(f"first_home_i_{league}_{pidx}")
+                ti, tj = teams[i], teams[j]
+                if include_orientation:
+                    first_i_home = model.NewBoolVar(f"first_home_i_{league}_{pidx}")
+                    model.Add(first_i_home <= ctx["pair_used_vars"][(league, pidx)])
+                    next_i_home = first_i_home
                 for didx, d in enumerate(dates_sorted):
                     cur_vars = ctx["pair_date_vars"][(league, pidx, d)]
                     if not cur_vars:
+                        pair_cur[(pidx, didx)] = None
                         continue
                     current = model.NewBoolVar(f"pair_current_{league}_{pidx}_{didx}")
                     model.Add(current == sum(cur_vars))
-                    orient_i = model.NewBoolVar(f"pair_ih_current_{league}_{pidx}_{didx}")
-                    model.Add(orient_i == sum(ctx["pair_date_orient_vars"][(league, pidx, d, 0)]))
-                    prior = []
-                    for pd0 in dates_sorted[:didx]:
-                        prior.extend(ctx["pair_date_vars"][(league, pidx, pd0)])
-                    parity = model.NewIntVar(0, 1, f"pair_parity_{league}_{pidx}_{didx}")
-                    if prior:
-                        model.AddModuloEquality(parity, sum(prior), 2)
-                    else:
-                        model.Add(parity == 0)
-                    allowed = []
-                    for par in (0, 1):
-                        for first in (0, 1):
-                            allowed.append((0, par, first, 0))
-                    allowed.extend([
-                        (1, 0, 0, 0), (1, 0, 1, 1),
-                        (1, 1, 0, 1), (1, 1, 1, 0),
-                    ])
-                    model.AddAllowedAssignments([current, parity, first_i_home, orient_i], allowed)
+                    pair_cur[(pidx, didx)] = current
+                    if include_orientation:
+                        orient_i = model.NewBoolVar(f"pair_ih_current_{league}_{pidx}_{didx}")
+                        ctx["pair_date_ih_var"][(league, pidx, d)] = orient_i
+                        # orient_i == (current AND next_i_home)
+                        model.Add(orient_i <= current)
+                        model.Add(orient_i <= next_i_home)
+                        model.Add(orient_i >= current + next_i_home - 1)
+                        ctx["home_vars"][(league, ti)].append(orient_i)
+                        ctx["away_vars"][(league, tj)].append(orient_i)
+                        ctx["home_vars"][(league, tj)].append(current - orient_i)
+                        ctx["away_vars"][(league, ti)].append(current - orient_i)
+                        if didx + 1 < len(dates_sorted):
+                            nxt = model.NewBoolVar(f"pair_next_ih_{league}_{pidx}_{didx + 1}")
+                            # nxt == next_i_home XOR current
+                            model.Add(nxt <= next_i_home + current)
+                            model.Add(nxt >= next_i_home - current)
+                            model.Add(nxt >= current - next_i_home)
+                            model.Add(nxt <= 2 - next_i_home - current)
+                            next_i_home = nxt
 
-                # Repeat sequencing and explicit violation variable. Stage 1
-                # (game-count proof) can omit this expensive logic because opponent
-                # sequencing is tested separately at the proven maximum counts.
-                if not include_repeat_logic or target_cap < 3:
-                    continue
-                for didx, d in enumerate(dates_sorted):
-                    # A third meeting cannot occur until there have been at
-                    # least two prior game dates for this pair. Skipping the
-                    # first two dates avoids unnecessary coverage variables.
-                    if didx < 2:
-                        continue
-                    current_vars = ctx["pair_date_vars"][(league, pidx, d)]
-                    if not current_vars:
-                        continue
-                    current = model.NewBoolVar(f"repeat_current_{league}_{pidx}_{didx}")
-                    model.Add(current == sum(current_vars))
-                    prior_pair_vars = []
-                    for pd0 in dates_sorted[:didx]:
-                        prior_pair_vars.extend(ctx["pair_date_vars"][(league, pidx, pd0)])
-                    if not prior_pair_vars:
-                        continue
-                    # Second meetings are always allowed. The sequencing rule
-                    # applies only when the current game would be the THIRD (or
-                    # later) meeting between this pair.
-                    had_two_prior = model.NewBoolVar(f"third_had_two_prior_{league}_{pidx}_{didx}")
-                    model.Add(sum(prior_pair_vars) >= 2).OnlyEnforceIf(had_two_prior)
-                    model.Add(sum(prior_pair_vars) <= 1).OnlyEnforceIf(had_two_prior.Not())
-                    is_third_or_more = model.NewBoolVar(f"is_third_or_more_{league}_{pidx}_{didx}")
-                    model.Add(is_third_or_more <= current)
-                    model.Add(is_third_or_more <= had_two_prior)
-                    model.Add(is_third_or_more >= current + had_two_prior - 1)
+            # Exact third-meeting sequencing:
+            # A 3rd (or later) meeting between pair (a, b) on date d is allowed under
+            # strict sequencing iff BOTH a and b have played every other team in the
+            # league strictly before date d.
+            #
+            # Compact O(N^2 * D) Boolean-chain encoding:
+            #   - met_before[p, d]    : pair p met >= 1 time on dates < d (monotonic OR)
+            #   - had_two_prior[p, d] : pair p met >= 2 times on dates < d (monotonic)
+            #   - team_ready[t, d]    : team t met ALL other opponents on dates < d
+            # Since a team plays at most 1 game/date, a valid 3rd meeting requires
+            # >= (N - 2) other opponents + 2 prior meetings with b = N prior games,
+            # so any 3rd meeting on didx < N is always premature, and under strict
+            # mode a league with max_games <= N can never have a legal 3rd meeting.
+            n_teams = len(teams)
+            max_games_possible = (
+                int(fixed_game_counts[league])
+                if fixed_game_counts is not None and league in fixed_game_counts
+                else target_cap
+            )
+            league_strict_known_true = (strict_fixed is not None and bool(strict_fixed.get(league, False)))
+            league_strict_known_false = (strict_fixed is not None and league in strict_fixed and not bool(strict_fixed[league]))
 
-                    full_cov = []
-                    for team_idx, mate_idx in ((i, j), (j, i)):
-                        met_flags = []
-                        for other_idx in range(len(teams)):
-                            if other_idx in (team_idx, mate_idx):
-                                continue
-                            qidx = pair_lookup[frozenset((team_idx, other_idx))]
-                            qprior = []
-                            for pd0 in dates_sorted[:didx]:
-                                qprior.extend(ctx["pair_date_vars"][(league, qidx, pd0)])
-                            met = model.NewBoolVar(f"met_before_{league}_{pidx}_{didx}_{team_idx}_{other_idx}")
-                            if qprior:
-                                model.Add(sum(qprior) >= 1).OnlyEnforceIf(met)
-                                model.Add(sum(qprior) == 0).OnlyEnforceIf(met.Not())
+            if include_repeat_logic and n_teams >= 3 and max_games_possible >= 3 and len(dates_sorted) >= 3:
+                if league_strict_known_true and (max_games_possible <= n_teams or len(dates_sorted) <= n_teams):
+                    # Under strict mode, a legal 3rd meeting requires >= N+1 games
+                    # and date index >= N, so no pair may exceed 2 meetings.
+                    for pidx in range(len(pairs)):
+                        model.Add(ctx["pair_count_vars"][(league, pidx)] <= 2)
+                else:
+                    n_dates = len(dates_sorted)
+                    # Build shared per-pair met_before[p, d] and had_two_prior[p, d].
+                    met_before = {}
+                    had_two_prior = {}
+                    for pidx in range(len(pairs)):
+                        met_before[(pidx, 0)] = None
+                        had_two_prior[(pidx, 0)] = None
+                        for didx in range(1, n_dates):
+                            prev_cur = pair_cur[(pidx, didx - 1)]
+                            prev_met = met_before[(pidx, didx - 1)]
+                            if prev_cur is None:
+                                met_before[(pidx, didx)] = prev_met
+                            elif prev_met is None:
+                                met_before[(pidx, didx)] = prev_cur
                             else:
-                                model.Add(met == 0)
-                            met_flags.append(met)
-                        fc = model.NewBoolVar(f"full_cov_{league}_{pidx}_{didx}_{team_idx}")
-                        if met_flags:
-                            for m in met_flags:
-                                model.Add(fc <= m)
-                            model.Add(fc >= sum(met_flags) - (len(met_flags) - 1))
+                                mb = model.NewBoolVar(f"met_before_{league}_{pidx}_{didx}")
+                                model.Add(mb >= prev_met)
+                                model.Add(mb >= prev_cur)
+                                model.Add(mb <= prev_met + prev_cur)
+                                met_before[(pidx, didx)] = mb
+
+                            if didx == 1:
+                                had_two_prior[(pidx, didx)] = None
+                            else:
+                                prev_h2 = had_two_prior[(pidx, didx - 1)]
+                                if prev_cur is None or prev_met is None:
+                                    had_two_prior[(pidx, didx)] = prev_h2
+                                else:
+                                    h2 = model.NewBoolVar(f"had_two_prior_{league}_{pidx}_{didx}")
+                                    if prev_h2 is None:
+                                        model.Add(h2 <= prev_met)
+                                        model.Add(h2 <= prev_cur)
+                                        model.Add(h2 >= prev_met + prev_cur - 1)
+                                    else:
+                                        model.Add(h2 >= prev_h2)
+                                        model.Add(h2 >= prev_met + prev_cur - 1)
+                                        model.Add(h2 <= prev_h2 + prev_met)
+                                        model.Add(h2 <= prev_h2 + prev_cur)
+                                    had_two_prior[(pidx, didx)] = h2
+
+                    # Shared per-team readiness team_ready[t, d] for d >= n_teams.
+                    # (On d < n_teams, no pair can simultaneously have had_two_prior==1
+                    # and have faced all N-2 other opponents strictly before d.)
+                    team_ready = {}
+                    for didx in range(n_teams, n_dates):
+                        for t_idx in range(n_teams):
+                            opp_mets = [
+                                met_before[(pair_lookup[frozenset((t_idx, o_idx))], didx)]
+                                for o_idx in range(n_teams)
+                                if o_idx != t_idx
+                            ]
+                            if any(m is None for m in opp_mets):
+                                team_ready[(t_idx, didx)] = None
+                            else:
+                                tr = model.NewBoolVar(f"team_ready_{league}_{t_idx}_{didx}")
+                                for m in opp_mets:
+                                    model.Add(tr <= m)
+                                model.Add(tr >= sum(opp_mets) - (len(opp_mets) - 1))
+                                team_ready[(t_idx, didx)] = tr
+
+                    # Link 3rd+ meetings to readiness / premature-third violations.
+                    for pidx, (i, j) in enumerate(pairs):
+                        if league_strict_known_true:
+                            # No 3rd meeting on dates 0..n_teams-1.
+                            early_curs = [pair_cur[(pidx, d0)] for d0 in range(min(n_teams, n_dates)) if pair_cur[(pidx, d0)] is not None]
+                            if early_curs:
+                                model.Add(sum(early_curs) <= 2)
+                            # On dates >= n_teams, a 3rd+ meeting requires both teams ready.
+                            for didx in range(n_teams, n_dates):
+                                cur = pair_cur[(pidx, didx)]
+                                h2 = had_two_prior[(pidx, didx)]
+                                if cur is None or h2 is None:
+                                    continue
+                                ra = team_ready[(i, didx)]
+                                rb = team_ready[(j, didx)]
+                                model.Add(cur + h2 <= (1 if ra is None else 1 + ra))
+                                model.Add(cur + h2 <= (1 if rb is None else 1 + rb))
                         else:
-                            model.Add(fc == 1)
-                        full_cov.append(fc)
-                    ready = model.NewBoolVar(f"pair_ready_{league}_{pidx}_{didx}")
-                    model.Add(ready <= full_cov[0])
-                    model.Add(ready <= full_cov[1])
-                    model.Add(ready >= full_cov[0] + full_cov[1] - 1)
-                    viol = model.NewBoolVar(f"premature_third_violation_{league}_{pidx}_{didx}")
-                    model.Add(viol <= is_third_or_more)
-                    model.Add(viol <= 1 - ready)
-                    model.Add(viol >= is_third_or_more - ready)
-                    model.Add(viol == 0).OnlyEnforceIf(strict)
-                    ctx["early_repeat_vars"].append(viol)
-                    ctx["early_repeat_by_league"][league].append(viol)
+                            # Relaxable or relaxed mode: track exact premature-third violations.
+                            for didx in range(2, n_dates):
+                                cur = pair_cur[(pidx, didx)]
+                                h2 = had_two_prior[(pidx, didx)]
+                                if cur is None or h2 is None:
+                                    continue
+                                is_third = model.NewBoolVar(f"is_third_or_more_{league}_{pidx}_{didx}")
+                                model.Add(is_third <= cur)
+                                model.Add(is_third <= h2)
+                                model.Add(is_third >= cur + h2 - 1)
+                                if didx < n_teams:
+                                    viol = is_third
+                                else:
+                                    ra = team_ready[(i, didx)]
+                                    rb = team_ready[(j, didx)]
+                                    if ra is None or rb is None:
+                                        viol = is_third
+                                    else:
+                                        viol = model.NewBoolVar(f"premature_third_violation_{league}_{pidx}_{didx}")
+                                        model.Add(viol <= is_third)
+                                        model.Add(viol >= is_third - ra)
+                                        model.Add(viol >= is_third - rb)
+                                        model.Add(viol <= 2 - ra - rb)
+                                if not league_strict_known_false:
+                                    model.Add(viol == 0).OnlyEnforceIf(strict)
+                                ctx["early_repeat_vars"].append(viol)
+                                ctx["early_repeat_by_league"][league].append(viol)
 
             # Fri late -> Saturday early hard protection.
             for t in teams:
@@ -1796,49 +1873,50 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                         if t not in (teams[i], teams[j]):
                             continue
                         for sidx, slot in enumerate(slots):
-                            vs = [ctx["game_vars"][(league, pidx, sidx, 0)], ctx["game_vars"][(league, pidx, sidx, 1)]]
+                            v = ctx["game_vars"][(league, pidx, sidx)]
                             if slot["date"] == fri and slot["time"] in late_friday_times:
-                                late_vs.extend(vs)
+                                late_vs.append(v)
                             if slot["date"] == sat and slot["time"] in early_saturday_times:
-                                early_vs.extend(vs)
+                                early_vs.append(v)
                     if late_vs and early_vs:
                         model.Add(sum(late_vs) + sum(early_vs) <= 1)
 
             # Fairness variables (secondary objective only).
-            maxg = max(1, target_cap)
-            fields = game_fields.get(league, [])
-            for t in teams:
-                h = sum(ctx["home_vars"][(league, t)])
-                a = sum(ctx["away_vars"][(league, t)])
-                hd = model.NewIntVar(0, maxg, f"ha_diff_{league}_{safe_name(t)}")
-                model.Add(hd >= h - a)
-                model.Add(hd >= a - h)
-                ctx["game_fairness"].append(10000 * hd)
-                ha_excess = model.NewIntVar(0, maxg, f"ha_excess1_{league}_{safe_name(t)}")
-                model.Add(ha_excess >= hd - 1)
-                ctx["game_fairness"].append(100000 * ha_excess)
+            if include_fairness:
+                maxg = max(1, target_cap)
+                fields = game_fields.get(league, [])
+                for t in teams:
+                    h = sum(ctx["home_vars"][(league, t)])
+                    a = sum(ctx["away_vars"][(league, t)])
+                    hd = model.NewIntVar(0, maxg, f"ha_diff_{league}_{safe_name(t)}")
+                    model.Add(hd >= h - a)
+                    model.Add(hd >= a - h)
+                    ctx["game_fairness"].append(10000 * hd)
+                    ha_excess = model.NewIntVar(0, maxg, f"ha_excess1_{league}_{safe_name(t)}")
+                    model.Add(ha_excess >= hd - 1)
+                    ctx["game_fairness"].append(100000 * ha_excess)
 
-                e = sum(ctx["early_game_vars"][(league, t)])
-                l = sum(ctx["late_game_vars"][(league, t)])
-                ed = model.NewIntVar(0, maxg, f"el_diff_{league}_{safe_name(t)}")
-                model.Add(ed >= e - l)
-                model.Add(ed >= l - e)
-                ctx["game_fairness"].append(1000 * ed)
-                el_excess = model.NewIntVar(0, maxg, f"el_excess1_{league}_{safe_name(t)}")
-                model.Add(el_excess >= ed - 1)
-                ctx["game_fairness"].append(10000 * el_excess)
+                    e = sum(ctx["early_game_vars"][(league, t)])
+                    l = sum(ctx["late_game_vars"][(league, t)])
+                    ed = model.NewIntVar(0, maxg, f"el_diff_{league}_{safe_name(t)}")
+                    model.Add(ed >= e - l)
+                    model.Add(ed >= l - e)
+                    ctx["game_fairness"].append(1000 * ed)
+                    el_excess = model.NewIntVar(0, maxg, f"el_excess1_{league}_{safe_name(t)}")
+                    model.Add(el_excess >= ed - 1)
+                    ctx["game_fairness"].append(10000 * el_excess)
 
-                if len(fields) >= 2:
-                    for f1, f2 in itertools.combinations(fields, 2):
-                        c1 = sum(ctx["field_game_vars"][(league, t, f1)])
-                        c2 = sum(ctx["field_game_vars"][(league, t, f2)])
-                        fd = model.NewIntVar(0, maxg, f"gfld_diff_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
-                        model.Add(fd >= c1 - c2)
-                        model.Add(fd >= c2 - c1)
-                        ctx["game_fairness"].append(100 * fd)
-                        fld_excess = model.NewIntVar(0, maxg, f"gfld_excess1_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
-                        model.Add(fld_excess >= fd - 1)
-                        ctx["game_fairness"].append(1000 * fld_excess)
+                    if len(fields) >= 2:
+                        for f1, f2 in itertools.combinations(fields, 2):
+                            c1 = sum(ctx["field_game_vars"][(league, t, f1)])
+                            c2 = sum(ctx["field_game_vars"][(league, t, f2)])
+                            fd = model.NewIntVar(0, maxg, f"gfld_diff_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
+                            model.Add(fd >= c1 - c2)
+                            model.Add(fd >= c2 - c1)
+                            ctx["game_fairness"].append(100 * fd)
+                            fld_excess = model.NewIntVar(0, maxg, f"gfld_excess1_{league}_{safe_name(t)}_{safe_name(f1)}_{safe_name(f2)}")
+                            model.Add(fld_excess >= fd - 1)
+                            ctx["game_fairness"].append(1000 * fld_excess)
 
         # ----------------------------- PRACTICES -----------------------------
         if include_practices:
@@ -1858,6 +1936,7 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                 ctx["equal_pre_count"][league] = pre_equal
                 ctx["equal_in_count"][league] = in_equal
 
+                slot_practice_vars = [[] for _ in range(len(slots))]
                 for pidx, (i, j) in enumerate(pairs):
                     ti, tj = teams[i], teams[j]
                     for sidx, slot in enumerate(slots):
@@ -1875,11 +1954,19 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
                                 ctx["practice_early_vars"][(league, t)].append(v)
                             if slot["time"] in late_times:
                                 ctx["practice_late_vars"][(league, t)].append(v)
-                        iv = model.NewOptionalIntervalVar(
-                            slot["start"], 90, slot["start"] + 90, v,
-                            f"piv_{league}_{pidx}_{sidx}"
-                        )
-                        ctx["physical_intervals"][(d, slot["field"])].append(iv)
+                        slot_practice_vars[sidx].append(v)
+
+                for sidx, slot in enumerate(slots):
+                    s_vars = slot_practice_vars[sidx]
+                    if not s_vars:
+                        continue
+                    p_occ = model.NewBoolVar(f"p_occ_{league}_{sidx}")
+                    model.Add(sum(s_vars) == p_occ)
+                    iv = model.NewOptionalIntervalVar(
+                        slot["start"], 90, slot["start"] + 90, p_occ,
+                        f"piv_{league}_{sidx}"
+                    )
+                    ctx["physical_intervals"][(slot["date"], slot["field"])].append(iv)
 
                 # Optional TX 11th-Wheel: one-team practice, explicitly allowed
                 # to coexist with the AL Weston 5:30 game. It counts toward TX
@@ -2152,6 +2239,8 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         fixed_game_counts=solved_game_counts,
         strict_fixed=all_strict,
         include_practices=False,
+        include_orientation=False,
+        include_fairness=False,
     )
     strict_solver, strict_status = solve_or_explain(
         strict_model, "Strict third-meeting sequencing feasibility", seconds=300.0, require_optimal=False
@@ -2165,6 +2254,8 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
             fixed_game_counts=solved_game_counts,
             strict_fixed=None,
             include_practices=False,
+            include_orientation=False,
+            include_fairness=False,
         )
         strict_sum = sum(relax_ctx["strict_flags"].values())
         # Primary: minimize number of relaxed leagues. Secondary deterministic
@@ -2220,15 +2311,18 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
 
     # Minimize the actual number of premature-third violations in any league
     # that was authorized to relax. Strict leagues are already fixed at zero.
-    premature_third_expr = sum(ctx["early_repeat_vars"])
-    final_model.Minimize(premature_third_expr)
-    repeat_solver, repeat_status = solve_or_explain(
-        final_model, "Premature-third minimization", seconds=180.0, require_optimal=True
-    )
-    if repeat_status == cp_model.INFEASIBLE:
-        raise RuntimeError("Internal inconsistency after fixing maximum equal practices.")
-    min_premature_thirds = repeat_solver.Value(premature_third_expr)
-    final_model.Add(premature_third_expr == min_premature_thirds)
+    if ctx["early_repeat_vars"]:
+        premature_third_expr = sum(ctx["early_repeat_vars"])
+        final_model.Minimize(premature_third_expr)
+        repeat_solver, repeat_status = solve_or_explain(
+            final_model, "Premature-third minimization", seconds=180.0, require_optimal=True
+        )
+        if repeat_status == cp_model.INFEASIBLE:
+            raise RuntimeError("Internal inconsistency after fixing maximum equal practices.")
+        min_premature_thirds = repeat_solver.Value(premature_third_expr)
+        final_model.Add(premature_third_expr == min_premature_thirds)
+    else:
+        min_premature_thirds = 0
 
     # Maximize unique opponent pairings after preserving all higher priorities.
     diversity_expr = sum(ctx["pair_used_vars"].values())
@@ -2267,14 +2361,14 @@ def generate_advanced_schedule(master_info, league_infos, teams_df, blackouts, a
         pairs = ctx["pair_lists"][league]
         for pidx, (i, j) in enumerate(pairs):
             for sidx, slot in enumerate(slots):
-                vij = ctx["game_vars"][(league, pidx, sidx, 0)]
-                vji = ctx["game_vars"][(league, pidx, sidx, 1)]
-                if final_solver.Value(vij):
-                    home, away = teams[i], teams[j]
-                elif final_solver.Value(vji):
-                    home, away = teams[j], teams[i]
-                else:
+                v = ctx["game_vars"][(league, pidx, sidx)]
+                if not final_solver.Value(v):
                     continue
+                ih = ctx["pair_date_ih_var"][(league, pidx, slot["date"])]
+                if final_solver.Value(ih):
+                    home, away = teams[i], teams[j]
+                else:
+                    home, away = teams[j], teams[i]
                 schedule_rows.append({
                     "Date": slot["date"], "Type": "Game", "League": league,
                     "Away": away, "Home": home, "Field": slot["field"],
