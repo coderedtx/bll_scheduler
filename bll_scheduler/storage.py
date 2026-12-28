@@ -1,0 +1,291 @@
+"""
+Shared persistent season & schedule storage for the Bellaire Little League scheduler.
+
+Named seasons live under ``BLL_DATA_DIR/seasons/<season_id>/``:
+
+    config.json      SeasonConfig (via SeasonConfig.to_dict)
+    schedule.csv     the generated / rescheduled schedule (may be empty)
+    metadata.json    saved_by, saved_at, note, version, schedule attrs
+    backups/vNNN/    previous versions (kept on every overwrite, e.g. rainout updates)
+
+All 5-8 authorized users therefore see the same live schedule, Season Inputs
+edits, and rainout history. Writes are atomic (temp file + os.replace).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+import pandas as pd
+
+from .auth import get_data_dir
+from .config import SeasonConfig
+
+SCHEDULE_COLUMNS = ["Date", "Day", "Time", "Field", "League", "Type", "Home", "Away"]
+ACTIVE_FILENAME = "active_season.json"
+_SEASON_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
+
+
+class StorageError(ValueError):
+    """Raised for invalid season ids or missing saved seasons."""
+
+
+def seasons_dir() -> Path:
+    return get_data_dir() / "seasons"
+
+
+def slugify_season_id(name: str) -> str:
+    """Turn a human season name (e.g. 'Fall 2026') into a safe folder id ('fall-2026')."""
+    s = re.sub(r"[^a-z0-9._-]+", "-", str(name or "").strip().lower()).strip("-._")
+    if not s:
+        raise StorageError("Season name must contain at least one letter or number.")
+    return s[:80]
+
+
+def _validate_season_id(season_id: str) -> str:
+    sid = str(season_id or "").strip().lower()
+    if not _SEASON_ID_RE.match(sid) or ".." in sid:
+        raise StorageError(
+            f"Invalid season id {season_id!r}: use letters, numbers, '-', '_' or '.' only."
+        )
+    return sid
+
+
+def _season_path(season_id: str) -> Path:
+    return seasons_dir() / _validate_season_id(season_id)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if hasattr(value, "item") and not isinstance(value, (str, bytes)):
+        try:
+            return value.item()
+        except Exception:
+            pass
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _to_config(config: Union[SeasonConfig, Dict[str, Any], str]) -> SeasonConfig:
+    if isinstance(config, SeasonConfig):
+        return config
+    if isinstance(config, str):
+        return SeasonConfig.from_json(config)
+    if isinstance(config, dict):
+        return SeasonConfig.from_dict(config)
+    raise StorageError(f"Unsupported config type: {type(config).__name__}")
+
+
+def _normalize_schedule(df: Optional[pd.DataFrame]) -> pd.DataFrame:
+    if df is None:
+        return pd.DataFrame(columns=SCHEDULE_COLUMNS)
+    out = df.copy()
+    if "Date" in out.columns:
+        def _d(v: Any) -> Any:
+            if isinstance(v, datetime):
+                return v.date()
+            if isinstance(v, date):
+                return v
+            if v is None or (isinstance(v, float) and pd.isna(v)):
+                return ""
+            try:
+                return pd.to_datetime(v).date()
+            except Exception:
+                return v
+        out["Date"] = out["Date"].map(_d)
+    for col in out.columns:
+        if col != "Date":
+            out[col] = out[col].astype(object).where(out[col].notna(), "")
+    return out
+
+
+def _read_metadata(season_path: Path) -> Dict[str, Any]:
+    p = season_path / "metadata.json"
+    if not p.exists():
+        return {}
+    with open(p, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _backup_existing(season_path: Path) -> Optional[str]:
+    """Copy the current snapshot into backups/vNNN before it is overwritten."""
+    if not (season_path / "config.json").exists():
+        return None
+    backups = season_path / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    existing = [d.name for d in backups.iterdir() if d.is_dir() and re.match(r"^v\d+$", d.name)]
+    next_n = max([int(n[1:]) for n in existing], default=0) + 1
+    dest = backups / f"v{next_n:03d}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for fname in ("config.json", "schedule.csv", "metadata.json"):
+        src = season_path / fname
+        if src.exists():
+            shutil.copy2(src, dest / fname)
+    return dest.name
+
+
+def list_season_backups(season_id: str) -> List[str]:
+    """Version folder names (e.g. ['v001', 'v002']) kept for a season, oldest first."""
+    backups = _season_path(season_id) / "backups"
+    if not backups.exists():
+        return []
+    return sorted(d.name for d in backups.iterdir() if d.is_dir() and re.match(r"^v\d+$", d.name))
+
+
+def save_season_state(
+    season_id: str,
+    config: Union[SeasonConfig, Dict[str, Any], str],
+    schedule_df: Optional[pd.DataFrame],
+    saved_by: str,
+    note: str = "",
+) -> Dict[str, Any]:
+    """Save (or overwrite) a named shared season. Overwrites keep a versioned backup.
+
+    Returns the metadata written.
+    """
+    sid = _validate_season_id(season_id)
+    cfg = _to_config(config)
+    spath = seasons_dir() / sid
+    spath.mkdir(parents=True, exist_ok=True)
+
+    prev_meta = _read_metadata(spath)
+    backup_name = _backup_existing(spath)
+    version = int(prev_meta.get("version", 0) or 0) + 1 if prev_meta else 1
+
+    df = schedule_df if schedule_df is not None else pd.DataFrame(columns=SCHEDULE_COLUMNS)
+    attrs = _json_safe(dict(getattr(df, "attrs", {}) or {}))
+
+    metadata = {
+        "season_id": sid,
+        "season_label": cfg.season_label,
+        "league_name": cfg.league_name,
+        "saved_by": str(saved_by or ""),
+        "saved_at": _now_iso(),
+        "note": str(note or ""),
+        "version": version,
+        "previous_backup": backup_name,
+        "schedule_rows": int(len(df)),
+        "schedule_attrs": attrs,
+    }
+
+    _atomic_write_text(spath / "config.json", cfg.to_json())
+    _atomic_write_text(spath / "schedule.csv", df.to_csv(index=False))
+    _atomic_write_text(spath / "metadata.json", json.dumps(metadata, indent=2))
+    return metadata
+
+
+def load_season_state(season_id: str, version: Optional[str] = None) -> Dict[str, Any]:
+    """Load a saved season. Returns {'season_id', 'config': SeasonConfig, 'schedule_df', 'metadata'}.
+
+    Pass ``version`` (e.g. 'v001') to load a historical backup instead of the current snapshot.
+    """
+    sid = _validate_season_id(season_id)
+    spath = seasons_dir() / sid
+    if version:
+        if not re.match(r"^v\d+$", str(version)):
+            raise StorageError(f"Invalid backup version {version!r}.")
+        spath = spath / "backups" / str(version)
+    if not (spath / "config.json").exists():
+        raise StorageError(f"No saved season {season_id!r}" + (f" version {version}" if version else "") + ".")
+
+    cfg = SeasonConfig.from_json((spath / "config.json").read_text(encoding="utf-8"))
+    metadata = _read_metadata(spath)
+
+    csv_path = spath / "schedule.csv"
+    schedule_df: pd.DataFrame
+    if csv_path.exists() and csv_path.stat().st_size > 0:
+        raw = csv_path.read_text(encoding="utf-8")
+        try:
+            schedule_df = pd.read_csv(io.StringIO(raw), dtype=str, keep_default_na=False)
+        except pd.errors.EmptyDataError:
+            schedule_df = pd.DataFrame(columns=SCHEDULE_COLUMNS)
+    else:
+        schedule_df = pd.DataFrame(columns=SCHEDULE_COLUMNS)
+    schedule_df = _normalize_schedule(schedule_df)
+    attrs = metadata.get("schedule_attrs") or {}
+    if isinstance(attrs, dict):
+        schedule_df.attrs.update(attrs)
+
+    return {"season_id": sid, "config": cfg, "schedule_df": schedule_df, "metadata": metadata}
+
+
+def list_saved_seasons() -> List[Dict[str, Any]]:
+    """Metadata for every saved season (most recently saved first), with 'season_id'."""
+    root = seasons_dir()
+    if not root.exists():
+        return []
+    out: List[Dict[str, Any]] = []
+    for d in root.iterdir():
+        if not d.is_dir() or not (d / "config.json").exists():
+            continue
+        meta = _read_metadata(d)
+        meta = dict(meta)
+        meta["season_id"] = d.name
+        meta["backups"] = len(list_season_backups(d.name))
+        meta.pop("schedule_attrs", None)
+        out.append(meta)
+    out.sort(key=lambda m: str(m.get("saved_at") or ""), reverse=True)
+    return out
+
+
+def get_active_season_id() -> Optional[str]:
+    p = get_data_dir() / ACTIVE_FILENAME
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    sid = data.get("active_season_id") if isinstance(data, dict) else None
+    if not sid:
+        return None
+    if not (seasons_dir() / str(sid) / "config.json").exists():
+        return None
+    return str(sid)
+
+
+def set_active_season_id(season_id: Optional[str]) -> None:
+    """Mark a saved season as the league's live season (None clears it)."""
+    p = get_data_dir() / ACTIVE_FILENAME
+    if season_id is None:
+        _atomic_write_text(p, json.dumps({"active_season_id": None}, indent=2))
+        return
+    sid = _validate_season_id(season_id)
+    if not (seasons_dir() / sid / "config.json").exists():
+        raise StorageError(f"No saved season {season_id!r}.")
+    _atomic_write_text(p, json.dumps({"active_season_id": sid, "updated_at": _now_iso()}, indent=2))

@@ -1,0 +1,21 @@
+# Render Blueprint for the Bellaire Little League Scheduler.
+# In Render: New > Blueprint > connect this repo. Secrets are prompted at creation.
+services:
+  - type: web
+    name: bll-scheduler
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: standard
+    healthCheckPath: /_stcore/health
+    disk:
+      name: bll-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: BLL_DATA_DIR
+        value: /data
+      - key: BLL_ADMIN_EMAIL
+        sync: false
+      - key: BLL_ADMIN_PASSWORD
+        sync: false

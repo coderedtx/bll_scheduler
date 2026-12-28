@@ -34,6 +34,9 @@ from bll_scheduler import (
     verify_schedule_independent,
 )
 from bll_scheduler.config import format_weekdays_list, parse_weekdays_list
+from bll_scheduler import auth, storage
+from bll_scheduler.auth import AuthError
+from bll_scheduler.storage import StorageError
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -87,6 +90,8 @@ def _render_sidebar() -> None:
         st.markdown(f"### {cfg.league_name}")
         st.caption(f"Active Config: **{cfg.season_label}** ({st.session_state.get('config_source', 'Custom')})")
         st.divider()
+        _render_sidebar_account()
+        _render_sidebar_shared_seasons()
 
         st.subheader("1. Load Season Config")
         uploaded = st.file_uploader(
@@ -632,13 +637,341 @@ def _render_rainout_tab() -> None:
                 st.rerun()
 
 
+
+# ---------------------------------------------------------------------------
+# Authentication, shared seasons, and admin panel
+# ---------------------------------------------------------------------------
+
+BELLAIRE_RED = "#ED2D3A"
+
+
+def _current_user() -> Dict[str, Any]:
+    return st.session_state.get("auth_user") or {}
+
+
+def _user_label(user: Dict[str, Any]) -> str:
+    return user.get("email") or user.get("name") or "unknown"
+
+
+def _login_card_header(subtitle: str) -> None:
+    logo = REPO_ROOT / "assets" / "bellaire_logo.png"
+    c1, c2, c3 = st.columns([1, 1.4, 1])
+    with c2:
+        if logo.exists():
+            lc1, lc2, lc3 = st.columns([1, 1.2, 1])
+            lc2.image(str(logo), width="stretch")
+        st.markdown(
+            f"""
+            <div style="text-align:center; margin-bottom: 8px;">
+              <div style="height:5px; background:{BELLAIRE_RED}; border-radius:3px; margin: 6px 0 14px 0;"></div>
+              <h2 style="margin:0; color:#1f1f1f;">Bellaire Little League</h2>
+              <p style="margin:2px 0 0 0; color:{BELLAIRE_RED}; font-weight:600;">Scheduling Engine</p>
+              <p style="margin:6px 0 0 0; color:#666;">{subtitle}</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def _render_first_run_setup() -> None:
+    _login_card_header("First-time setup: create the initial Admin account")
+    c1, c2, c3 = st.columns([1, 1.4, 1])
+    with c2:
+        st.info(
+            "No user accounts exist yet. Create the initial **Admin** account below. "
+            "The admin can then add the other authorized BLL users from the **Admin** tab."
+        )
+        with st.form("bll_first_run_form"):
+            name = st.text_input("Your Name")
+            email = st.text_input("Admin Email")
+            pw1 = st.text_input("Password", type="password", help=f"At least {auth.MIN_PASSWORD_LENGTH} characters.")
+            pw2 = st.text_input("Confirm Password", type="password")
+            submitted = st.form_submit_button("Create Initial Admin Account", type="primary", width="stretch")
+        if submitted:
+            if pw1 != pw2:
+                st.error("Passwords do not match.")
+                return
+            try:
+                auth.create_initial_admin(email, name, pw1)
+                user = auth.authenticate(email, pw1)
+            except AuthError as exc:
+                st.error(str(exc))
+                return
+            if user:
+                st.session_state["auth_user"] = user
+                st.rerun()
+
+
+def _render_login() -> None:
+    _login_card_header("Authorized users only — please sign in")
+    c1, c2, c3 = st.columns([1, 1.4, 1])
+    with c2:
+        with st.form("bll_login_form"):
+            email = st.text_input("Email")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign In", type="primary", width="stretch")
+        if submitted:
+            user = auth.authenticate(email, password)
+            if user is None:
+                st.error("Invalid email or password, or this account is inactive.")
+            else:
+                st.session_state["auth_user"] = user
+                st.rerun()
+        st.caption("Forgot your password? Ask a BLL scheduler admin to reset it.")
+
+
+def _require_login() -> bool:
+    """Gate the app. Returns True if the main dashboard may render."""
+    if auth.auth_disabled():
+        if "auth_user" not in st.session_state:
+            st.session_state["auth_user"] = {
+                "email": "local-dev",
+                "name": "Local Developer",
+                "role": "admin",
+                "active": True,
+                "auth_disabled": True,
+            }
+        return True
+
+    try:
+        auth.ensure_bootstrap_admin()
+    except AuthError as exc:
+        st.error(f"Initial admin could not be created from BLL_ADMIN_EMAIL / BLL_ADMIN_PASSWORD: {exc}")
+
+    user = st.session_state.get("auth_user")
+    if user:
+        fresh = auth.get_user(user.get("email", ""))
+        if fresh is None or not fresh.get("active", False):
+            st.session_state.pop("auth_user", None)
+            st.warning("Your session ended because this account was removed or deactivated.")
+        else:
+            st.session_state["auth_user"] = fresh
+            return True
+
+    if not auth.users_exist():
+        _render_first_run_setup()
+    else:
+        _render_login()
+    return False
+
+
+def _apply_shared_season(season_id: str) -> Dict[str, Any]:
+    state = storage.load_season_state(season_id)
+    meta = state["metadata"]
+    st.session_state["season_config"] = state["config"]
+    df = state["schedule_df"]
+    st.session_state["schedule_df"] = df if df is not None and not df.empty else None
+    st.session_state["solve_result"] = None
+    st.session_state["rainout_preview"] = None
+    st.session_state["surgical_cands"] = None
+    st.session_state["loaded_shared_season"] = season_id
+    st.session_state["config_source"] = (
+        f"Shared season '{season_id}' (saved by {meta.get('saved_by') or 'unknown'}, v{meta.get('version', 1)})"
+    )
+    return state
+
+
+def _autoload_active_shared_season() -> None:
+    """On a new session, open the league's active shared season so everyone sees the same live schedule."""
+    if st.session_state.get("_shared_autoload_done"):
+        return
+    st.session_state["_shared_autoload_done"] = True
+    try:
+        active = storage.get_active_season_id()
+        if active:
+            _apply_shared_season(active)
+    except Exception as exc:  # never block the app on a bad saved file
+        st.session_state["_shared_autoload_error"] = str(exc)
+
+
+def _render_sidebar_account() -> None:
+    user = _current_user()
+    role = str(user.get("role", "scheduler"))
+    st.markdown(f"Signed in as **{user.get('name') or user.get('email')}**  \nRole: **{role.capitalize()}**")
+    if user.get("auth_disabled"):
+        st.caption("Authentication disabled (BLL_AUTH_DISABLED=1) — local development mode.")
+    elif st.button("Sign Out", width="stretch"):
+        for k in ("auth_user", "_shared_autoload_done", "loaded_shared_season"):
+            st.session_state.pop(k, None)
+        st.rerun()
+    st.divider()
+
+
+def _render_sidebar_shared_seasons() -> None:
+    st.subheader("Shared Seasons")
+    st.caption("Saved on shared persistent storage — every authorized user sees the same live schedule.")
+    if st.session_state.get("_shared_autoload_error"):
+        st.warning(f"Could not auto-load the active shared season: {st.session_state['_shared_autoload_error']}")
+    try:
+        saved = storage.list_saved_seasons()
+        active = storage.get_active_season_id()
+    except Exception as exc:
+        st.error(f"Shared storage unavailable: {exc}")
+        return
+
+    if saved:
+        ids = [s["season_id"] for s in saved]
+        labels = {
+            s["season_id"]: f"{s['season_id']}" + (" (active)" if s["season_id"] == active else "")
+            for s in saved
+        }
+        default_idx = ids.index(active) if active in ids else 0
+        sel = st.selectbox("Saved shared seasons", ids, index=default_idx, format_func=lambda i: labels[i])
+        chosen = next(s for s in saved if s["season_id"] == sel)
+        st.caption(
+            f"v{chosen.get('version', 1)} · saved by {chosen.get('saved_by') or 'unknown'} · "
+            f"{chosen.get('saved_at') or ''} UTC · {chosen.get('backups', 0)} backup(s)"
+            + (f" · Note: {chosen.get('note')}" if chosen.get("note") else "")
+        )
+        b1, b2 = st.columns(2)
+        if b1.button("Load", width="stretch", key="shared_load_btn"):
+            try:
+                _apply_shared_season(sel)
+                st.rerun()
+            except (StorageError, Exception) as exc:
+                st.error(f"Load failed: {exc}")
+        if b2.button("Make Active", width="stretch", key="shared_active_btn",
+                     help="New sessions open the active shared season automatically."):
+            try:
+                storage.set_active_season_id(sel)
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not set active season: {exc}")
+    else:
+        st.caption("No shared seasons saved yet.")
+
+    with st.expander("Save Shared Season"):
+        cfg_now: SeasonConfig = st.session_state["season_config"]
+        default_name = st.session_state.get("loaded_shared_season") or cfg_now.season_label
+        name = st.text_input("Season name", value=str(default_name), key="shared_save_name")
+        note = st.text_input("Note (optional)", value="", key="shared_save_note",
+                             placeholder="e.g. Rainout reschedule for Oct 10")
+        make_active = st.checkbox("Make this the active shared season", value=True, key="shared_save_active")
+        st.caption("Saving over an existing season keeps the previous version as a backup (rainout history).")
+        if st.button("Save Shared Season", type="primary", width="stretch", key="shared_save_btn"):
+            try:
+                sid = storage.slugify_season_id(name)
+                meta = storage.save_season_state(
+                    sid,
+                    cfg_now,
+                    st.session_state.get("schedule_df"),
+                    saved_by=_user_label(_current_user()),
+                    note=note,
+                )
+                if make_active:
+                    storage.set_active_season_id(sid)
+                st.session_state["loaded_shared_season"] = sid
+                st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
+            except Exception as exc:
+                st.error(f"Save failed: {exc}")
+    st.divider()
+
+
+def _render_admin_tab() -> None:
+    me = _current_user()
+    if me.get("role") != "admin":
+        st.error("Admin access required.")
+        return
+    st.subheader("Admin — Authorized BLL Users")
+    st.caption(
+        "Manage the allowlist of authorized users (typically 5–8 BLL schedulers). "
+        "Passwords are stored only as salted PBKDF2-SHA256 hashes."
+    )
+    if me.get("auth_disabled"):
+        st.info("Authentication is disabled in this local session (BLL_AUTH_DISABLED=1). "
+                "Accounts managed here apply when the app runs with authentication enabled.")
+
+    users = auth.list_users()
+    if users:
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Email": u["email"],
+                    "Name": u["name"],
+                    "Role": u["role"],
+                    "Active": u["active"],
+                    "Created (UTC)": u["created_at"],
+                    "Last Login (UTC)": u["last_login_at"] or "—",
+                }
+                for u in users
+            ]),
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No user accounts yet.")
+
+    with st.expander("Add a New User", expanded=not users):
+        with st.form("admin_add_user", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            new_email = c1.text_input("Email")
+            new_name = c2.text_input("Name")
+            c3, c4 = st.columns(2)
+            new_pw = c3.text_input("Temporary Password", type="password",
+                                   help=f"At least {auth.MIN_PASSWORD_LENGTH} characters.")
+            new_role = c4.selectbox("Role", ["scheduler", "admin"])
+            if st.form_submit_button("Add User", type="primary"):
+                try:
+                    auth.create_user(new_email, new_name, new_pw, new_role)
+                    st.success(f"Added {auth.normalize_email(new_email)} as {new_role}.")
+                    st.rerun()
+                except AuthError as exc:
+                    st.error(str(exc))
+
+    if not users:
+        return
+    emails = [u["email"] for u in users]
+
+    col_reset, col_toggle = st.columns(2)
+    with col_reset:
+        st.markdown("#### Reset a Password")
+        with st.form("admin_reset_pw", clear_on_submit=True):
+            target = st.selectbox("User", emails, key="admin_reset_target")
+            pw = st.text_input("New Password", type="password")
+            if st.form_submit_button("Reset Password"):
+                try:
+                    auth.reset_password(target, pw)
+                    st.success(f"Password reset for {target}.")
+                except AuthError as exc:
+                    st.error(str(exc))
+
+    with col_toggle:
+        st.markdown("#### Activate / Deactivate")
+        target2 = st.selectbox("User", emails, key="admin_active_target")
+        rec = next(u for u in users if u["email"] == target2)
+        st.caption(f"Currently **{'active' if rec['active'] else 'inactive'}** · role **{rec['role']}**")
+        label = "Deactivate User" if rec["active"] else "Activate User"
+        if st.button(label, key="admin_active_btn"):
+            try:
+                auth.set_user_active(target2, not rec["active"])
+                st.rerun()
+            except AuthError as exc:
+                st.error(str(exc))
+
+    st.markdown("#### Remove a User")
+    r1, r2 = st.columns([2, 1])
+    target3 = r1.selectbox("User", emails, key="admin_delete_target")
+    confirm = r2.checkbox("Confirm removal", key="admin_delete_confirm")
+    if st.button("Remove User", key="admin_delete_btn", disabled=not confirm):
+        try:
+            auth.delete_user(target3)
+            st.success(f"Removed {target3}.")
+            st.rerun()
+        except AuthError as exc:
+            st.error(str(exc))
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Little League Scheduling Engine",
         page_icon="⚾",
         layout="wide",
     )
+    _inject_brand_css(BELLAIRE_RED)
+    if not _require_login():
+        return
     _init_state()
+    _autoload_active_shared_season()
     cfg: SeasonConfig = st.session_state["season_config"]
     _inject_brand_css(cfg.primary_color)
     _render_sidebar()
@@ -649,20 +982,22 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    tab_dash, tab_inputs, tab_explorer, tab_rainout = st.tabs([
-        "Dashboard",
-        "Season Inputs",
-        "Schedule Explorer",
-        "Rainout Rescheduler",
-    ])
-    with tab_dash:
+    is_admin = _current_user().get("role") == "admin"
+    labels = ["Dashboard", "Season Inputs", "Schedule Explorer", "Rainout Rescheduler"]
+    if is_admin:
+        labels.append("Admin")
+    tabs = st.tabs(labels)
+    with tabs[0]:
         _render_dashboard_tab()
-    with tab_inputs:
+    with tabs[1]:
         _render_season_inputs_tab()
-    with tab_explorer:
+    with tabs[2]:
         _render_schedule_explorer_tab()
-    with tab_rainout:
+    with tabs[3]:
         _render_rainout_tab()
+    if is_admin:
+        with tabs[4]:
+            _render_admin_tab()
 
 
 if __name__ == "__main__":

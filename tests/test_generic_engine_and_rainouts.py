@@ -162,6 +162,9 @@ def test_bll_sept11_38_team_benchmark_via_generic_package():
 def test_streamlit_app_smoke():
     """Streamlit AppTest boots app.py cleanly with zero exceptions."""
     from streamlit.testing.v1 import AppTest
+    import os
+    # Production auth is on by default; exercise the dashboard tabs in local-dev mode.
+    os.environ["BLL_AUTH_DISABLED"] = "1"
     at = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=20)
     at.run()
     assert not at.exception, f"Streamlit app raised exception: {at.exception}"

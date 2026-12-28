@@ -69,3 +69,20 @@ python tests/test_third_meeting_sequencing.py
 python tests/test_stage3_and_rules.py
 python tests/test_sept11_replication.py
 ```
+
+## Production Sign-In, Shared Seasons & Deployment (December 28, 2026)
+
+The Streamlit app can now be hosted for the 5–8 authorized BLL users.
+
+- `bll_scheduler/auth.py` — email + password allowlist using stdlib PBKDF2-SHA256 (random 16-byte salt, 240,000 iterations, constant-time check). Users are stored in `users.json` inside `BLL_DATA_DIR` (default `./data`, `/data` in production) with atomic writes. The first admin is bootstrapped from `BLL_ADMIN_EMAIL` + `BLL_ADMIN_PASSWORD` when `users.json` does not exist; if neither is set, the app shows a first-run **Create Initial Admin Account** form. `BLL_AUTH_DISABLED=1` turns sign-in off for local development only. The last active admin cannot be deleted, deactivated, or demoted.
+- `bll_scheduler/storage.py` — shared saved seasons in `BLL_DATA_DIR/seasons/<season_id>/` (`config.json`, `schedule.csv`, `metadata.json` with `saved_by`, `saved_at`, `note`, version), with a versioned backup under `backups/` on every overwrite, plus an active-season pointer so every user opens the same live schedule.
+- `app.py` — Bellaire-branded sign-in card, sidebar signed-in user + **Sign Out**, **Shared Seasons** load/save/make-active controls, and an **Admin** tab (admins only) to add users, reset passwords, activate/deactivate, and remove users.
+- Deployment: `Dockerfile` (Python 3.13-slim, non-root, health check on `/_stcore/health`), `.dockerignore`, `render.yaml` (1 GB disk at `/data`), and `docs/DEPLOYMENT_GUIDE.md` (Render/Railway/Fly.io, admin setup, `scheduler.bellairell.org` CNAME, WordPress link/embed).
+
+```sh
+# Local development without sign-in
+BLL_AUTH_DISABLED=1 streamlit run app.py
+
+# Auth & shared storage tests
+python tests/test_auth_and_storage.py
+```

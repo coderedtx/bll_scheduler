@@ -1,0 +1,14 @@
+.git
+.gitignore
+tests
+archive
+docs/ui_and_context
+historical_outputs
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+data/
+.streamlit/secrets.toml
+.env
+.DS_Store
