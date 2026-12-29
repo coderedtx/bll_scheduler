@@ -296,6 +296,11 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
             hard_failures.append(f"Blackout violation on {dt} for {code} {et}")
         if et == "Game":
             legal_f = set(div.game_fields) | {parse_overflow_field_spec(s)[0] for s in div.overflow_game_fields}
+            if getattr(config, "soft_flex_rules", None):
+                from .soft_flex import field_minimum_rules
+                for _fmr in field_minimum_rules(config):
+                    if _fmr.applies_to(code) and _fmr.field_name:
+                        legal_f.add(_fmr.field_name)
             if fld not in legal_f:
                 field_viols += 1
                 hard_failures.append(f"Illegal game field {fld} for {code} on {dt}")

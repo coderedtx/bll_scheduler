@@ -688,7 +688,7 @@ def _render_season_inputs_tab() -> None:
                 _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
             _sf_rows.append(dict(zip(_sf_cols, rule_to_row(_r))))
         _sf_df = pd.DataFrame(_sf_rows, columns=_sf_cols) if _sf_rows else pd.DataFrame(columns=_sf_cols)
-        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule"):
+        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "Counts", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule"):
             _sf_df[_c] = _sf_df[_c].map(lambda v: "" if v is None else str(v))
         for _c in ("Target", "Max", "Nights per Week (N)", "Bend Order"):
             _sf_df[_c] = pd.to_numeric(_sf_df[_c], errors="coerce")
@@ -697,6 +697,7 @@ def _render_season_inputs_tab() -> None:
             num_rows="dynamic",
             width="stretch",
             column_config={
+                "Counts": st.column_config.SelectboxColumn("Counts", options=["", "Games only", "All activities", "Practices only"]),
                 "Priority": st.column_config.SelectboxColumn("Priority", options=["", "Must", "Strongly prefer", "Nice to have"]),
                 "Mode / Toggle": st.column_config.SelectboxColumn(
                     "Mode / Toggle",
@@ -939,12 +940,15 @@ def _render_season_inputs_tab() -> None:
 def _apply_edited_soft_flex(prev, edited):
     """Apply Soft and Flex settings that map onto config fields when the user changed them here."""
     import copy
-    from bll_scheduler.soft_flex import GAMES, PRACTICES, WEEKDAY_TIMES, LAST_EVENT, apply_soft_flex_rules
+    from bll_scheduler.soft_flex import (
+        GAMES, PRACTICES, WEEKDAY_TIMES, PRACTICE_TIMES, PRACTICE_DURATION,
+        SATURDAY_TIMES, GAME_FIELD_ORDER, LAST_EVENT, apply_soft_flex_rules,
+    )
 
     def sig(r):
-        return (r.rule, r.league, r.setting_min, r.min_value, r.target, r.max_value, r.mode_toggle)
+        return (r.rule, r.league, r.field_name, r.setting_min, r.min_value, r.target, r.max_value, r.mode_toggle, r.counts)
 
-    keys = {GAMES, PRACTICES, WEEKDAY_TIMES, LAST_EVENT}
+    keys = {GAMES, PRACTICES, WEEKDAY_TIMES, PRACTICE_TIMES, PRACTICE_DURATION, SATURDAY_TIMES, GAME_FIELD_ORDER, LAST_EVENT}
     before = [sig(r) for r in (prev.soft_flex_rules or []) if r.rule in keys]
     changed = []
     for r in edited.soft_flex_rules or []:

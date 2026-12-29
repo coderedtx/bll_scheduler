@@ -2302,7 +2302,15 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
                                 teams_by_div.setdefault(code, []).append(tn)
                         break
 
-    # Also check per-league tabs for target overrides
+    # Also check per-league Override tabs for target & key-date overrides
+    date_overrides_map: Dict[str, Dict[str, Optional[date]]] = {}
+    master_dates = {
+        "practice_start": practice_start,
+        "practice_only_end": practice_only_end,
+        "games_start": games_start,
+        "last_game": last_game,
+        "last_practice": last_practice,
+    }
     for sname in xl.sheet_names:
         if sname == overview_sheet or "instruction" in sname.lower() or "team" in sname.lower():
             continue
@@ -2310,12 +2318,31 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         if not code or code not in _BLL_LEGACY_DIVISION_DEFAULTS:
             continue
         ldf = xl.parse(sname, header=None)
+        dov = date_overrides_map.setdefault(code, {})
         for _, row in ldf.iterrows():
             if len(row) < 2 or pd.isna(row.iloc[0]) or pd.isna(row.iloc[1]):
                 continue
             k = str(row.iloc[0]).strip().lower()
+            raw_v = row.iloc[1]
+            # Key date overrides (only stored when different from Season Overview Master)
+            dkey = None
+            if any(p in k for p in ("practice start", "first practice", "start of practice")):
+                dkey = "practice_start"
+            elif any(p in k for p in ("practice-only period end", "practice-only end", "practice only end", "preseason end")):
+                dkey = "practice_only_end"
+            elif any(p in k for p in ("regular games start", "games start", "first game", "regular season start")):
+                dkey = "games_start"
+            elif any(p in k for p in ("last regular-season game", "last regular season game", "last game")):
+                dkey = "last_game"
+            elif any(p in k for p in ("last practice", "practice end", "end of practices")):
+                dkey = "last_practice"
+            if dkey is not None:
+                parsed_d = parse_optional_date(raw_v, default_year=default_year)
+                if parsed_d is not None and parsed_d != master_dates.get(dkey):
+                    dov[dkey] = parsed_d
+                continue
             try:
-                v = int(float(row.iloc[1]))
+                v = int(float(raw_v))
             except (ValueError, TypeError):
                 continue
             prev_g, prev_p = targets_map.get(code, (10, 4))
@@ -2371,6 +2398,11 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             practice_duration_min=int(defaults["practice_duration_min"]),
             early_times=list(defaults["early_times"]),
             late_times=list(defaults["late_times"]),
+            practice_start=date_overrides_map.get(code, {}).get("practice_start"),
+            practice_only_end=date_overrides_map.get(code, {}).get("practice_only_end"),
+            games_start=date_overrides_map.get(code, {}).get("games_start"),
+            last_game=date_overrides_map.get(code, {}).get("last_game"),
+            last_practice=date_overrides_map.get(code, {}).get("last_practice"),
         ))
 
     cfg = SeasonConfig(

@@ -285,8 +285,23 @@ def _non_standing_specials(config: SeasonConfig, code: str) -> List[Any]:
     ]
 
 
-def _scrimmage_window_slots(config: SeasonConfig, div: DivisionConfig, start: date, end: date) -> List[Dict[str, Any]]:
+def _scrimmage_window_slots(
+    config: SeasonConfig,
+    div: DivisionConfig,
+    start: date,
+    end: date,
+    include_overflow: bool = False,
+) -> List[Dict[str, Any]]:
     """Candidate slots exactly as the soft scrimmage pass builds them (any weekday in window)."""
+    from .config import parse_overflow_field_spec
+    fields = list(div.game_fields)
+    if include_overflow and div.overflow_game_fields:
+        seen_f = {f.lower() for f in fields}
+        for spec in div.overflow_game_fields:
+            ov_f, _ = parse_overflow_field_spec(spec)
+            if ov_f and ov_f.lower() not in seen_f:
+                fields.append(ov_f)
+                seen_f.add(ov_f.lower())
     slots: List[Dict[str, Any]] = []
     for d in _daterange(start, end):
         if config.date_blocks_event(d, "Game", div.code, include_special_blocks=False):
@@ -294,7 +309,7 @@ def _scrimmage_window_slots(config: SeasonConfig, div: DivisionConfig, start: da
         seen: Set[Tuple[str, str]] = set()
         for t in _division_times_for_date(div, d, "Game"):
             st = time_to_minutes(t)
-            for f in div.game_fields:
+            for f in fields:
                 if (f, t) in seen:
                     continue
                 seen.add((f, t))
@@ -702,6 +717,9 @@ def _run_checks(
             sev = TIGHT
             note = (f" Overflow game fields ({', '.join(sorted(display.get(f, f) for f in overflow_fields))}) "
                     f"raise capacity to {avail_with_overflow} if the overflow flex lever is used.")
+        elif sev == TIGHT and overflow_cand and avail_with_overflow > avail:
+            note = (f" Overflow game fields ({', '.join(sorted(display.get(f, f) for f in overflow_fields))}) "
+                    f"provide backup capacity up to {avail_with_overflow} slots.")
         if sev == IMPOSSIBLE:
             msg = (f"Game fields {group_label}: {needed} games needed ({'; '.join(need_parts)}) but only "
                    f"{avail} game slots fit — impossible as entered.{note}")
@@ -739,7 +757,7 @@ def _run_checks(
                 fsev, "field_minimum", f"{fm.league}@{fm.field}",
                 f"{fm.league}: at least {fm.min_games_per_team} game(s) per team at {fm.field} needs {fneed} games, "
                 f"and {fm.field} offers {favail} slot(s) on {fm.league}'s playable dates — "
-                f"{'OK' if fsev == OK else fsev.lower()}." + (f" {fm.notes} (stored; placement not yet enforced)." if fm.notes else ""),
+                f"{'OK' if fsev == OK else fsev.lower()}." + (f" {fm.notes}." if fm.notes else ""),
                 "Allow more dates/times at that field or lower the minimum." if fsev != OK else "",
                 fneed, favail,
             ))
@@ -774,7 +792,7 @@ def _run_checks(
                 f"{fm.league}: at least {fm.min_games_per_team} game(s) per team at {fm.field} needs {fneed} games, "
                 f"and {fm.field} offers up to {favail} slot(s) on {fm.league}'s playable dates — "
                 f"{'OK' if fsev == OK else fsev.lower()}.{share}"
-                + (f" {fm.notes} (stored; placement not yet enforced)." if fm.notes else ""),
+                + (f" {fm.notes}." if fm.notes else ""),
                 "Allow more dates/times at that field or lower the minimum." if fsev != OK else "",
                 fneed, favail,
             ))
@@ -821,6 +839,19 @@ def _run_checks(
         ws = [windows[i] for i in idxs]
         all_slots = [s for w in ws for s in w["slots"]]
         avail = _max_compatible_games(config, all_slots)
+        ov_slots = []
+        ov_field_names: Set[str] = set()
+        if overflow_allowed:
+            for w in ws:
+                d_w = div_map[w["code"]]
+                if d_w.overflow_game_fields:
+                    w_ov = _scrimmage_window_slots(config, d_w, w["start"], w["end"], include_overflow=True)
+                    ov_slots.extend(w_ov)
+                    prim_low = {f.lower() for f in d_w.game_fields}
+                    for sl in w_ov:
+                        if sl["field"].lower() not in prim_low:
+                            ov_field_names.add(sl["field"])
+        avail_with_ov = _max_compatible_games(config, all_slots + ov_slots) if ov_slots else avail
         needed = sum(w["games"] for w in ws)
         all_scrim = all(w["kind"] == "scrimmage" for w in ws)
         start = min(w["start"] for w in ws)
@@ -849,6 +880,15 @@ def _run_checks(
                 forced_notes.append(f"{code} at least {per_team}/team")
         needed_total = needed + forced_games
         sev = _severity(needed_total, avail)
+        ov_note = ""
+        eff_avail = avail
+        if sev == IMPOSSIBLE and ov_slots and needed_total <= avail_with_ov:
+            eff_avail = avail_with_ov
+            sev = TIGHT
+            ov_note = (
+                f" Overflow game field(s) ({', '.join(sorted(ov_field_names))}) raise window capacity "
+                f"from {avail} to {avail_with_ov} slots ({_pct(needed_total, avail_with_ov)} used)."
+            )
         what = "Scrimmage window" if all_scrim else "Special-game window"
         label = "/".join(sorted({w["code"] for w in ws}))
         forced_txt = (f", plus official games that must fall in the window ({', '.join(forced_notes)})"
@@ -861,12 +901,10 @@ def _run_checks(
             msg = f"{head}, but only {_plural(avail, 'game slot')} fit in the window — impossible as entered.{soft_txt}"
             fix = "Widen the window by a night or two, allow another field, or lower the count."
         elif sev == TIGHT:
-            msg = (f"{head}, for {avail} game slots ({_pct(needed_total, avail)} used) — tight. "
-                   "Practices and regular games placed earlier can take these slots first.")
-            fix = "Widen the window or reserve window slots before practices are placed."
+            msg = (f"{head}, for {eff_avail} game slots ({_pct(needed_total, eff_avail)} used) — tight.{ov_note}")
+            fix = "Overflow game field will absorb the extra game(s), or widen the window." if ov_note else "Widen the window or reserve window slots before practices are placed."
         else:
-            msg = (f"{head}, for {avail} game slots ({_pct(needed_total, avail)} used) — OK on raw slots. "
-                   "Practices and regular games placed earlier can still take these slots first.")
+            msg = (f"{head}, for {avail} game slots ({_pct(needed_total, avail)} used) — OK on raw slots.")
             fix = ""
         report.findings.append(CapacityFinding(sev, "window", label, msg, fix, needed_total, avail, soft=all_scrim))
 

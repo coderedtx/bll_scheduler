@@ -80,7 +80,7 @@ def _is_weekend(d: date) -> bool:
 
 
 def _division_times_for_date(div: DivisionConfig, d: date, event_type: str) -> List[str]:
-    if event_type == "Practice" and div.practice_times:
+    if event_type == "Practice" and div.practice_times and not _is_weekend(d):
         return [format_time_str(t) for t in div.practice_times]
     if _is_weekend(d):
         src = div.weekend_game_times or div.weekday_game_times
@@ -135,6 +135,7 @@ def build_division_game_slots(
     div: DivisionConfig,
     include_overflow: bool = False,
     min_date: Optional[date] = None,
+    include_field_minimums: bool = False,
 ) -> List[Dict[str, Any]]:
     """Build all legal game slots for a division."""
     dates_info = config.get_division_dates(div)
@@ -149,6 +150,19 @@ def build_division_game_slots(
     if include_overflow:
         for spec in div.overflow_game_fields:
             overflow_specs.append(parse_overflow_field_spec(spec))
+
+    field_order_ranks: Dict[str, int] = {}
+    field_min_extra_fields: List[str] = []
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import field_minimum_rules, game_field_order_for
+        for idx_fo, fname in enumerate(game_field_order_for(config, div.code)):
+            field_order_ranks[fname.lower()] = idx_fo
+        if include_field_minimums:
+            prim_low = {f.lower() for f in primary_fields}
+            for fmr in field_minimum_rules(config):
+                if fmr.applies_to(div.code) and fmr.field_name and fmr.field_name.lower() not in prim_low:
+                    if fmr.field_name not in field_min_extra_fields:
+                        field_min_extra_fields.append(fmr.field_name)
 
     zero_game_dwrs = [
         r for r in config.date_window_rules_for(div.code)
@@ -177,6 +191,26 @@ def build_division_game_slots(
                     "duration": int(div.game_duration_min),
                     "field": f,
                     "is_overflow": False,
+                    "is_field_min": False,
+                    "field_min_tier": 0,
+                    "field_order_rank": field_order_ranks.get(f.lower(), 0),
+                })
+        for fm_field in field_min_extra_fields:
+            for t in times:
+                if (fm_field, t) in seen_ft:
+                    continue
+                seen_ft.add((fm_field, t))
+                st = time_to_minutes(t)
+                slots.append({
+                    "date": d,
+                    "time": t,
+                    "start": st,
+                    "duration": int(div.game_duration_min),
+                    "field": fm_field,
+                    "is_overflow": False,
+                    "is_field_min": True,
+                    "field_min_tier": 1 if d.weekday() < 5 else 2,
+                    "field_order_rank": field_order_ranks.get(fm_field.lower(), 0),
                 })
         for ov_field, ov_time in overflow_specs:
             ov_times = [ov_time] if ov_time else times
@@ -192,6 +226,9 @@ def build_division_game_slots(
                     "duration": int(div.game_duration_min),
                     "field": ov_field,
                     "is_overflow": True,
+                    "is_field_min": False,
+                    "field_min_tier": 3,
+                    "field_order_rank": field_order_ranks.get(ov_field.lower(), len(primary_fields)),
                 })
     return slots
 
@@ -536,6 +573,13 @@ def _schedule_non_standing_games(
             if wk_dates:
                 cand_dates = wk_dates
 
+        cand_fields: List[Tuple[str, bool, int]] = [(f, False, idx_f) for idx_f, f in enumerate(div.game_fields)]
+        if config.flex.active_overflow_game_fields():
+            for idx_ov, spec in enumerate(div.overflow_game_fields):
+                ov_f, _ = parse_overflow_field_spec(spec)
+                if ov_f and all(ov_f.lower() != cf[0].lower() for cf in cand_fields):
+                    cand_fields.append((ov_f, True, len(div.game_fields) + idx_ov))
+
         slots: List[Dict[str, Any]] = []
         for d in cand_dates:
             times = _division_times_for_date(div, d, "Game")
@@ -544,7 +588,7 @@ def _schedule_non_standing_games(
                 st = time_to_minutes(t)
                 dur = int(div.game_duration_min)
                 end_min = st + dur
-                for f in div.game_fields:
+                for f, is_ov, f_rank in cand_fields:
                     if (f, t) in seen_ft:
                         continue
                     seen_ft.add((f, t))
@@ -574,6 +618,8 @@ def _schedule_non_standing_games(
                             "start": st,
                             "duration": dur,
                             "field": f,
+                            "is_overflow": is_ov,
+                            "field_order_rank": f_rank,
                         })
         task_slots[tid] = slots
         tvars: Dict[Tuple[int, int], cp_model.IntVar] = {}
@@ -652,6 +698,10 @@ def _schedule_non_standing_games(
             tm = format_time_str(sl["time"])
             if task["type"] == "Scrimmage" and dt.weekday() not in set(div.allowed_weekdays):
                 obj_terms.append(-1 * v)
+            if sl.get("is_overflow"):
+                obj_terms.append(-15 * v)
+            elif sl.get("field_order_rank", 0) > 0:
+                obj_terms.append(-1 * int(sl["field_order_rank"]) * v)
             i, j = task_pairs[tid][pidx]
             for team in (div.teams[i], div.teams[j]):
                 if dt.weekday() == 4 and tm in late:
@@ -774,9 +824,14 @@ def generate_schedule(
     game_slots: Dict[str, List[Dict[str, Any]]] = {}
     prac_slots: Dict[str, List[Dict[str, Any]]] = {}
 
+    active_field_min_divs: Set[str] = set()
+
     def _rebuild_game_slots(code: str) -> None:
         game_slots[code] = build_division_game_slots(
-            config, div_map[code], include_overflow=(code in active_overflow_game_divs)
+            config,
+            div_map[code],
+            include_overflow=(code in active_overflow_game_divs),
+            include_field_minimums=(code in active_field_min_divs),
         )
 
     def _rebuild_prac_slots(code: str) -> None:
@@ -928,6 +983,18 @@ def generate_schedule(
             solved_games = _run_stage1()
     stage_timings["stage1_games"] = round(time.perf_counter() - t1, 3)
 
+    # Activate named-field minimum candidate slots (e.g. a league's named-field minimum) AFTER Stage 1 so
+    # home leagues' official game counts are already locked and cannot be reduced.
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import field_minimum_rules
+        for _fmr in field_minimum_rules(config):
+            for _code in div_codes:
+                if _fmr.applies_to(_code):
+                    active_field_min_divs.add(_code)
+                    if div_map[_code].overflow_game_fields and config.flex.active_overflow_game_fields():
+                        active_overflow_game_divs.add(_code)
+                    _rebuild_game_slots(_code)
+
     # -----------------------------------------------------------------------
     # Shared Core Model Builder (Stages 2, 3a, 3c, 3d, 4)
     # -----------------------------------------------------------------------
@@ -943,6 +1010,7 @@ def generate_schedule(
         fixed_in_practices: Optional[Dict[str, int]] = None,
         fixed_overflow_game_cap: Optional[Dict[str, int]] = None,
         fixed_games: Optional[Set[Tuple[str, int, int]]] = None,
+        locked_external_rows: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[cp_model.CpModel, Dict[str, Any]]:
         model = cp_model.CpModel()
         ctx: Dict[str, Any] = {
@@ -981,6 +1049,28 @@ def generate_schedule(
         fixed_team_late_fri: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
         fixed_team_early_sat: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
         fixed_pair_dates: Dict[Tuple[str, int], List[date]] = defaultdict(list)
+        ext_field_intervals: Dict[Tuple[date, str], List[Tuple[int, int]]] = defaultdict(list)
+        ext_team_dates: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        ext_team_late_fri: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        ext_team_early_sat: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        if locked_external_rows:
+            for er in locked_external_rows:
+                e_dt = er["Date"]
+                e_st = time_to_minutes(er["Time"])
+                e_dur = int(er.get("_duration_min") or 90)
+                e_code = er["League"]
+                e_div = div_map.get(e_code)
+                e_early = {format_time_str(x) for x in e_div.early_times} if e_div else set()
+                e_late = {format_time_str(x) for x in e_div.late_times} if e_div else set()
+                e_tn = format_time_str(er["Time"])
+                ext_field_intervals[(e_dt, er["Field"])].append((e_st, e_st + e_dur))
+                for e_tm in (er.get("Home"), er.get("Away")):
+                    if e_tm:
+                        ext_team_dates[(e_code, e_tm)].add(e_dt)
+                        if e_dt.weekday() == 4 and e_tn in e_late:
+                            ext_team_late_fri[(e_code, e_tm)].add(e_dt)
+                        if e_dt.weekday() == 5 and e_tn in e_early:
+                            ext_team_early_sat[(e_code, e_tm)].add(e_dt)
         if fixed_games is not None:
             for fg_code, fg_pidx, fg_sidx in fixed_games:
                 fg_div = div_map[fg_code]
@@ -1060,6 +1150,16 @@ def generate_schedule(
                     pair_all = []
                     for sidx, s in enumerate(slots):
                         v = model.NewBoolVar(f"g_{_safe_name(code)}_{pidx}_{sidx}")
+                        if locked_external_rows:
+                            s_st = int(s["start"])
+                            s_en = s_st + int(s["duration"])
+                            s_dt = s["date"]
+                            if (
+                                any(s_st < ge and gs < s_en for gs, ge in ext_field_intervals.get((s_dt, s["field"]), ()))
+                                or s_dt in ext_team_dates.get((code, ti), ())
+                                or s_dt in ext_team_dates.get((code, tj), ())
+                            ):
+                                model.Add(v == 0)
                         ctx["game_vars"][(code, pidx, sidx)] = v
                         pair_all.append(v)
                         dt = s["date"]
@@ -1423,9 +1523,13 @@ def generate_schedule(
 
                 ctx.setdefault("team_date_prac_vars_by_div", {})[code] = team_date_prac_vars
                 for pidx, ps in enumerate(pslots):
+                    ps_st = int(ps["start"])
+                    ps_en = ps_st + int(ps["duration"])
+                    if ext_field_intervals and any(
+                        ps_st < ge and gs < ps_en for gs, ge in ext_field_intervals.get((ps["date"], ps["field"]), ())
+                    ):
+                        continue
                     if fixed_games is not None:
-                        ps_st = int(ps["start"])
-                        ps_en = ps_st + int(ps["duration"])
                         if any(ps_st < ge and gs < ps_en for gs, ge in fixed_field_intervals.get((ps["date"], ps["field"]), ())):
                             continue
                     slot_tvs = []
@@ -1433,6 +1537,13 @@ def generate_schedule(
                     ps_is_fri_late = (ps_dt.weekday() == 4 and ps["time"] in late_set)
                     ps_is_sat_early = (ps_dt.weekday() == 5 and ps["time"] in early_set)
                     for t in teams:
+                        if ext_team_dates:
+                            if ps_dt in ext_team_dates.get((code, t), ()):
+                                continue
+                            if ps_is_sat_early and (ps_dt - timedelta(days=1)) in ext_team_late_fri.get((code, t), ()):
+                                continue
+                            if ps_is_fri_late and (ps_dt + timedelta(days=1)) in ext_team_early_sat.get((code, t), ()):
+                                continue
                         if fixed_games is not None:
                             if ps_dt in fixed_team_game_dates.get((code, t), ()):
                                 continue
@@ -1584,9 +1695,9 @@ def generate_schedule(
                                 model.Add(sum(wvars) <= int(dwr.max_practices_per_week))
 
                     # Reserve capacity for active pre-season scrimmages so Stage 3 doesn't pack every
-                    # allowed day in the scrimmage window with practices.
+                    # allowed day in the scrimmage window with practices (skip when exact scrimmages are already locked).
                     sr_rule = config.get_scrimmage_rule(code)
-                    if sr_rule is not None and sr_rule.is_active():
+                    if sr_rule is not None and sr_rule.is_active() and not locked_external_rows:
                         win_pdates = sorted({ps['date'] for ps in pslots if sr_rule.window_start <= ps['date'] <= sr_rule.window_end})
                         if win_pdates:
                             win_pvars = [v for dt in win_pdates for v in team_date_prac_vars.get((t, dt), [])]
@@ -1646,6 +1757,7 @@ def generate_schedule(
         if getattr(config, "soft_flex_rules", None):
             _add_soft_flex_constraints(
                 model, ctx, config, div_map, include_practices, fixed_games, fixed_team_game_dates,
+                game_slots=game_slots, prac_slots=prac_slots,
             )
 
         # Global physical field NoOverlap across all divisions
@@ -1686,9 +1798,24 @@ def generate_schedule(
     t2 = time.perf_counter()
     strict_fixed: Dict[str, bool] = {c: True for c in div_codes}
     s2_model, s2_ctx = _build_model(include_practices=False, include_third_meeting=True, strict_fixed=strict_fixed)
-    all_ov_games = [v for lst in s2_ctx["overflow_game_occ_by_div"].values() for v in lst]
-    if all_ov_games:
-        s2_model.Minimize(sum(all_ov_games))
+    def _s2_penalty_expr(c_ctx: Dict[str, Any]) -> Any:
+        terms: List[Any] = []
+        ov_g = [v for lst in c_ctx["overflow_game_occ_by_div"].values() for v in lst]
+        if ov_g:
+            terms.append(30 * sum(ov_g))
+        if c_ctx.get("field_min_shortfall_vars"):
+            terms.append(500 * sum(c_ctx["field_min_shortfall_vars"]))
+        if c_ctx.get("soft_flex_penalty_vars"):
+            terms.append(200 * sum(c_ctx["soft_flex_penalty_vars"]))
+        if c_ctx.get("sat_split_penalties"):
+            terms.append(120 * sum(c_ctx["sat_split_penalties"]))
+        if c_ctx.get("field_min_extra_penalties"):
+            terms.append(sum(c_ctx["field_min_extra_penalties"]))
+        return sum(terms) if terms else None
+
+    s2_pen = _s2_penalty_expr(s2_ctx)
+    if s2_pen is not None:
+        s2_model.Minimize(s2_pen)
     s2_solver = _make_solver(stage_time_limit_sec)
     s2_status = s2_solver.Solve(s2_model)
     third_meeting_relaxed = False
@@ -1697,10 +1824,11 @@ def generate_schedule(
         # Only relax when CP-SAT proves all-strict infeasible
         third_meeting_relaxed = True
         s2_model, s2_ctx = _build_model(include_practices=False, include_third_meeting=True, strict_fixed=None)
+        s2_pen_rel = _s2_penalty_expr(s2_ctx)
         s2_model.Maximize(
-            1000 * sum(s2_ctx["strict_flags"].values())
-            - 10 * sum(s2_ctx["premature_third_vars"])
-            - sum(v for lst in s2_ctx["overflow_game_occ_by_div"].values() for v in lst)
+            10000 * sum(s2_ctx["strict_flags"].values())
+            - 100 * sum(s2_ctx["premature_third_vars"])
+            - (s2_pen_rel if s2_pen_rel is not None else 0)
         )
         s2_solver = _make_solver(stage_time_limit_sec)
         s2_status = s2_solver.Solve(s2_model)
@@ -1719,8 +1847,42 @@ def generate_schedule(
 
     active_fixed_games: Set[Tuple[str, int, int]] = _extract_fixed_games(s2_solver, s2_ctx)
 
+    # Place scrimmages (and non-standing special games) BEFORE Stage 3a practices when toggled on.
+    pre_rice_rows: List[Dict[str, Any]] = []
+    pre_non_standing_rows: List[Dict[str, Any]] = []
+    pre_scrimmage_shortfalls: List[Dict[str, Any]] = []
+    scrims_placed_early = False
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import place_scrimmages_before_practices
+        if place_scrimmages_before_practices(config):
+            t_scrim = time.perf_counter()
+            pre_rice_rows = _schedule_rice_day_rows(config)
+            s2_game_rows: List[Dict[str, Any]] = []
+            for fg_code, fg_pidx, fg_sidx in active_fixed_games:
+                fg_div = div_map[fg_code]
+                fg_i, fg_j = pairs_by_div[fg_code][fg_pidx]
+                fg_s = game_slots[fg_code][fg_sidx]
+                s2_game_rows.append({
+                    "Date": fg_s["date"],
+                    "Day": fg_s["date"].strftime("%a"),
+                    "Time": fg_s["time"],
+                    "Field": fg_s["field"],
+                    "League": fg_code,
+                    "Type": "Game",
+                    "Home": fg_div.teams[fg_i],
+                    "Away": fg_div.teams[fg_j],
+                    "_duration_min": int(fg_s["duration"]),
+                })
+            pre_non_standing_rows, pre_scrimmage_shortfalls = _schedule_non_standing_games(
+                config, s2_game_rows + pre_rice_rows,
+            )
+            scrims_placed_early = True
+            stage_timings["stage2b_scrimmages"] = round(time.perf_counter() - t_scrim, 3)
+
+    locked_ext = (pre_rice_rows + pre_non_standing_rows) if scrims_placed_early else None
+
     # -----------------------------------------------------------------------
-    # Stage 3a: Maximize equal preseason & in-season practices + ordered flex
+    # Stage 3a: Maximize equal in-season (priority) & preseason practices + ordered flex
     # -----------------------------------------------------------------------
     t3a = time.perf_counter()
 
@@ -1730,18 +1892,35 @@ def generate_schedule(
         use_fixed_games: bool = True,
         time_cap: Optional[float] = None,
     ):
-        m, c = _build_model(
-            include_practices=True,
-            include_third_meeting=not use_fixed_games,
-            strict_fixed=strict_fixed,
-            fixed_games=active_fixed_games if use_fixed_games else None,
-        )
-        _add_hint_from_solver(m, prev_solver, prev_ctx, c)
-        p_expr = sum(c["pre_prac_count"].values()) + sum(c["in_prac_count"].values())
-        m.Maximize(p_expr)
-        lim = time_cap if time_cap is not None else min(15.0 if use_fixed_games else 60.0, stage_time_limit_sec)
+        def _build_3a(with_hint: bool):
+            m, c = _build_model(
+                include_practices=True,
+                include_third_meeting=not use_fixed_games,
+                strict_fixed=strict_fixed,
+                fixed_games=active_fixed_games if use_fixed_games else None,
+                locked_external_rows=locked_ext,
+            )
+            if with_hint:
+                _add_hint_from_solver(m, prev_solver, prev_ctx, c)
+            sf_pen = sum(c["soft_flex_penalty_vars"]) if c.get("soft_flex_penalty_vars") else 0
+            has_active_sf = any(r.is_set for r in getattr(config, "soft_flex_rules", None) or [])
+            if has_active_sf:
+                # Required in-season practices strictly outrank extra preseason practices.
+                p_expr = 200 * sum(c["in_prac_count"].values()) + 20 * sum(c["pre_prac_count"].values()) - 5 * sf_pen
+            else:
+                p_expr = sum(c["in_prac_count"].values()) + sum(c["pre_prac_count"].values())
+            m.Maximize(p_expr)
+            return m, c
+
+        m, c = _build_3a(with_hint=True)
+        lim = time_cap if time_cap is not None else min(45.0 if use_fixed_games else 60.0, stage_time_limit_sec)
         slv = _make_solver(lim)
         st = slv.Solve(m)
+        if st == cp_model.UNKNOWN:
+            # Retry once cleanly without hint and with more workers if CP-SAT timed out.
+            m, c = _build_3a(with_hint=False)
+            slv = _make_solver(min(60.0, stage_time_limit_sec), num_workers=8)
+            st = slv.Solve(m)
         if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             raise RuntimeError(f"Stage 3a failed with status {slv.StatusName(st)}.")
         pre_res = {code: int(slv.Value(c["pre_prac_count"][code])) for code in div_codes}
@@ -1759,74 +1938,76 @@ def generate_schedule(
 
     s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s2_solver, s2_ctx)
 
-    # Ordered Practice Flex Lever 2: Practice window alignment
-    if config.flex.active_practice_window_alignment():
-        short = _short_practice_divs(s3_pre, s3_in)
-        align = [
-            c for c in short
-            if div_map[c].window_aligned_practice_duration() < active_prac_durations[c]
-        ]
-        if align:
-            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
-            for c in align:
-                active_prac_durations[c] = div_map[c].window_aligned_practice_duration()
-                _rebuild_prac_slots(c)
-            s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
-            for c in align:
-                flex_log.append({
-                    "lever": "practice_window_alignment",
-                    "division": c,
-                    "duration_min": active_prac_durations[c],
-                    "strict_practices": (prev_pre[c], prev_in[c]),
-                    "flexed_practices": (s3_pre[c], s3_in[c]),
-                })
+    # Ordered Practice Flex Levers (follows Soft and Flex Rules bend order when present)
+    prac_lever_order = ["practice_window_alignment", "solo_practices_odd_leagues", "overflow_practice_fields"]
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import flex_lever_order
+        prac_lever_order = [lv for lv in flex_lever_order(config) if lv in prac_lever_order]
 
-    # Ordered Practice Flex Lever 3: Solo practices for odd-team divisions
-    if config.flex.active_solo_practices_odd_leagues():
-        short = _short_practice_divs(s3_pre, s3_in)
-        odd_short = [c for c in short if len(div_map[c].teams) % 2 == 1 and c not in active_solo_prac_divs]
-        if odd_short:
-            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
-            for c in odd_short:
-                active_solo_prac_divs.add(c)
-            s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
-            for c in odd_short:
-                flex_log.append({
-                    "lever": "solo_practices_odd_leagues",
-                    "division": c,
-                    "n_teams": len(div_map[c].teams),
-                    "strict_practices": (prev_pre[c], prev_in[c]),
-                    "flexed_practices": (s3_pre[c], s3_in[c]),
-                })
-
-    # Ordered Practice Flex Lever 4: Overflow practice fields
-    if config.flex.active_overflow_practice_fields():
-        short = _short_practice_divs(s3_pre, s3_in)
-        ov_p_short = [c for c in short if div_map[c].overflow_practice_fields]
-        if getattr(config, "soft_flex_rules", None):
-            from .soft_flex import overflow_practice_allowed
-            ov_p_short = [c for c in ov_p_short if overflow_practice_allowed(config, c)]
-        if ov_p_short:
-            prev_pre, prev_in = dict(s3_pre), dict(s3_in)
-            for c in ov_p_short:
-                active_overflow_prac_divs.add(c)
-                _rebuild_prac_slots(c)
-            s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
-            for c in ov_p_short:
-                flex_log.append({
-                    "lever": "overflow_practice_fields",
-                    "division": c,
-                    "fields": list(div_map[c].overflow_practice_fields),
-                    "strict_practices": (prev_pre[c], prev_in[c]),
-                    "flexed_practices": (s3_pre[c], s3_in[c]),
-                })
+    for _lever in prac_lever_order:
+        if _lever == "practice_window_alignment" and config.flex.active_practice_window_alignment():
+            short = _short_practice_divs(s3_pre, s3_in)
+            align = [
+                c for c in short
+                if div_map[c].window_aligned_practice_duration() < active_prac_durations[c]
+            ]
+            if align:
+                prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+                for c in align:
+                    active_prac_durations[c] = div_map[c].window_aligned_practice_duration()
+                    _rebuild_prac_slots(c)
+                s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
+                for c in align:
+                    flex_log.append({
+                        "lever": "practice_window_alignment",
+                        "division": c,
+                        "duration_min": active_prac_durations[c],
+                        "strict_practices": (prev_pre[c], prev_in[c]),
+                        "flexed_practices": (s3_pre[c], s3_in[c]),
+                    })
+        elif _lever == "solo_practices_odd_leagues" and config.flex.active_solo_practices_odd_leagues():
+            short = _short_practice_divs(s3_pre, s3_in)
+            odd_short = [c for c in short if len(div_map[c].teams) % 2 == 1 and c not in active_solo_prac_divs]
+            if odd_short:
+                prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+                for c in odd_short:
+                    active_solo_prac_divs.add(c)
+                s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
+                for c in odd_short:
+                    flex_log.append({
+                        "lever": "solo_practices_odd_leagues",
+                        "division": c,
+                        "n_teams": len(div_map[c].teams),
+                        "strict_practices": (prev_pre[c], prev_in[c]),
+                        "flexed_practices": (s3_pre[c], s3_in[c]),
+                    })
+        elif _lever == "overflow_practice_fields" and config.flex.active_overflow_practice_fields():
+            short = _short_practice_divs(s3_pre, s3_in)
+            ov_p_short = [c for c in short if div_map[c].overflow_practice_fields]
+            if getattr(config, "soft_flex_rules", None):
+                from .soft_flex import overflow_practice_allowed
+                ov_p_short = [c for c in ov_p_short if overflow_practice_allowed(config, c)]
+            if ov_p_short:
+                prev_pre, prev_in = dict(s3_pre), dict(s3_in)
+                for c in ov_p_short:
+                    active_overflow_prac_divs.add(c)
+                    _rebuild_prac_slots(c)
+                s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s3_solver, s3_ctx)
+                for c in ov_p_short:
+                    flex_log.append({
+                        "lever": "overflow_practice_fields",
+                        "division": c,
+                        "fields": list(div_map[c].overflow_practice_fields),
+                        "strict_practices": (prev_pre[c], prev_in[c]),
+                        "flexed_practices": (s3_pre[c], s3_in[c]),
+                    })
 
     if _short_practice_divs(s3_pre, s3_in):
         try:
             jm, jc, jslv, jst, jpre, jin = _solve_stage3a(
                 s3_solver, s3_ctx, use_fixed_games=False, time_cap=min(30.0, stage_time_limit_sec)
             )
-            if (sum(jpre.values()) + sum(jin.values())) > (sum(s3_pre.values()) + sum(s3_in.values())):
+            if (sum(jin.values()), sum(jpre.values())) > (sum(s3_in.values()), sum(s3_pre.values())):
                 s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = jm, jc, jslv, jst, jpre, jin
                 active_fixed_games = _extract_fixed_games(jslv, jc)
         except RuntimeError:
@@ -1849,6 +2030,7 @@ def generate_schedule(
             fixed_pre_practices=s3_pre,
             fixed_in_practices=s3_in,
             fixed_games=active_fixed_games,
+            locked_external_rows=locked_ext,
         )
         _add_hint_from_solver(s3d_model, s3_solver, s3_ctx, s3d_ctx)
         if s3d_ctx["last_event_practice_vars"]:
@@ -1870,6 +2052,7 @@ def generate_schedule(
                         fixed_pre_practices=s3_pre,
                         fixed_in_practices=s3_in,
                         fixed_games=None,
+                        locked_external_rows=locked_ext,
                     )
                     _add_hint_from_solver(j3d_model, s3d_solver, s3d_ctx, j3d_ctx)
                     j3d_model.Minimize(sum(j3d_ctx["last_event_practice_vars"].values()))
@@ -1907,6 +2090,7 @@ def generate_schedule(
             fixed_in_practices=s3_in,
             fixed_overflow_game_cap=best_ov_game_cap or None,
             fixed_games=active_fixed_games if use_fixed_games else None,
+            locked_external_rows=locked_ext,
         )
         _add_hint_from_solver(m, s3d_solver, s3d_ctx, c)
         if config.flex.soft_last_event_is_game and c["last_event_practice_vars"] and best_last_prac_count is not None:
@@ -2020,23 +2204,36 @@ def generate_schedule(
                                 coach_conflict_vars.append(ov)
         c["coach_conflict_vars"] = coach_conflict_vars
 
+        _w = {
+            "prefer_solo": PREFER_SOLO_PRACTICE_WEIGHT,
+            "pair_used": 100,
+            "third_excess": 50,
+            "overflow_game": 30,
+            "overflow_prac": 10,
+            "ha_alt": 1000,
+            "last_event": 400,
+            "coach": 250,
+        }
+        if getattr(config, "soft_flex_rules", None):
+            from .soft_flex import stage4_soft_weights
+            _w = stage4_soft_weights(config)
+
         obj = (
-            100 * sum(c["pair_used_vars"].values())
-            - 50 * sum(c["third_meeting_excess"])
+            _w["pair_used"] * sum(c["pair_used_vars"].values())
+            - _w["third_excess"] * sum(c["third_meeting_excess"])
             - 500 * sum(c["premature_third_vars"])
-            - 1000 * sum(c["ha_alt_violation_vars"])
+            - _w["ha_alt"] * sum(c["ha_alt_violation_vars"])
             - 20 * sum(ha_penalties)
             - 3 * sum(el_penalties)
-            - 30 * sum(v for lst in c["overflow_game_occ_by_div"].values() for v in lst)
-            - 10 * sum(v for lst in c["overflow_prac_occ_by_div"].values() for v in lst)
-            - (400 * sum(c["last_event_practice_vars"].values()) if (config.flex.soft_last_event_is_game and c["last_event_practice_vars"]) else 0)
-            - (250 * sum(coach_conflict_vars) if coach_conflict_vars else 0)
-            # Soft Prefer Solo Practices (fields flagged in Fields & Rules): penalize shared
-            # practices there; weight stays below overflow-practice (10) so it never pushes
-            # practices onto overflow fields, and it can never cause infeasibility.
-            - (PREFER_SOLO_PRACTICE_WEIGHT * sum(c["prefer_solo_shared_vars"]) if c.get("prefer_solo_shared_vars") else 0)
-            # Soft and Flex Rules: weeknight-rotation misses when Priority is not Must
-            - (SOFT_FLEX_WEEKNIGHT_WEIGHT * sum(c["soft_flex_penalty_vars"]) if c.get("soft_flex_penalty_vars") else 0)
+            - _w["overflow_game"] * sum(v for lst in c["overflow_game_occ_by_div"].values() for v in lst)
+            - _w["overflow_prac"] * sum(v for lst in c["overflow_prac_occ_by_div"].values() for v in lst)
+            - (_w["last_event"] * sum(c["last_event_practice_vars"].values()) if (config.flex.soft_last_event_is_game and c["last_event_practice_vars"]) else 0)
+            - (_w["coach"] * sum(coach_conflict_vars) if coach_conflict_vars else 0)
+            - (_w["prefer_solo"] * sum(c["prefer_solo_shared_vars"]) if c.get("prefer_solo_shared_vars") else 0)
+            - (200 * sum(c["soft_flex_penalty_vars"]) if c.get("soft_flex_penalty_vars") else 0)
+            - (120 * sum(c["sat_split_penalties"]) if c.get("sat_split_penalties") else 0)
+            - (500 * sum(c["field_min_shortfall_vars"]) if c.get("field_min_shortfall_vars") else 0)
+            - (sum(c["field_min_extra_penalties"]) if c.get("field_min_extra_penalties") else 0)
         )
         m.Maximize(obj)
         slv = _make_solver(polish_time_limit_sec)
@@ -2122,13 +2319,17 @@ def generate_schedule(
                 "_duration_min": int(ps["duration"]),
             })
 
-    # Add Rice Day exhibition rows (if enabled and in-season)
-    rice_rows = _schedule_rice_day_rows(config)
-    rows.extend(rice_rows)
-
-    # Soft CP-SAT pass for pre-season scrimmages & non-standing special events
-    non_standing_rows, scrimmage_shortfalls = _schedule_non_standing_games(config, rows)
-    rows.extend(non_standing_rows)
+    if scrims_placed_early:
+        rice_rows = pre_rice_rows
+        non_standing_rows = pre_non_standing_rows
+        rows.extend(rice_rows)
+        rows.extend(non_standing_rows)
+        scrimmage_shortfalls = pre_scrimmage_shortfalls
+    else:
+        rice_rows = _schedule_rice_day_rows(config)
+        rows.extend(rice_rows)
+        non_standing_rows, scrimmage_shortfalls = _schedule_non_standing_games(config, rows)
+        rows.extend(non_standing_rows)
 
     open_rows = build_open_slots(config, rows)
     for orow in open_rows:
@@ -2215,21 +2416,37 @@ def _add_soft_flex_constraints(
     include_practices: bool,
     fixed_games: Optional[Set[Tuple[str, int, int]]],
     fixed_team_game_dates: Dict[Tuple[str, str], Set[date]],
+    game_slots: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+    prac_slots: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> None:
     """
     Apply enforceable rows of the optional 'Soft and Flex Rules' tab:
-      * Max activities (games + practices) per team per week, per league.
-      * Weeknight assignment, Rotate mode: each team uses at most N of the listed
-        weeknights per ISO week (hard when Priority is Must, otherwise a soft penalty).
-      * Weeknight assignment, 'League uses all listed nights every week': in each ISO week
-        where every listed night is an open date for the league, each listed night gets at
-        least one league event.
+      * Max activities (games + practices) per team per ISO week, per league.
+      * Weeknight assignment:
+          - Rotate mode: each team uses at most N of the listed weeknights per ISO week,
+            scoped by Counts ('Games only' vs 'All activities'), plus optional 'league uses
+            all listed nights every week'. Hard when Priority == 'Must', soft penalty otherwise.
+          - Fixed mode: each team gets ONE primary weeknight from Allowed Nights for the
+            entire season (hard when Priority == 'Must', soft penalty otherwise), with optional
+            'league uses all listed nights every week' (each listed night assigned teams).
+      * Minimum games per team at a named field (e.g. a league's named-field minimum) with ordered fallback
+        (weeknight at field -> Saturday at field -> overflow fallback field).
+      * Saturday dedicated-field split between two leagues sharing two fields (e.g. two leagues on two shared fields).
     No-op when the tab is missing or those rows are blank.
     """
-    from .soft_flex import max_activities_for, normalize_weeknight_mode, weeknight_rule_for
+    from .soft_flex import (
+        field_minimum_rules,
+        max_activities_for,
+        normalize_weeknight_mode,
+        saturday_split_rules,
+        weeknight_rule_for,
+    )
 
     prac_by_div = ctx.get("team_date_prac_vars_by_div", {}) if include_practices else {}
     penalties: List[Any] = ctx.setdefault("soft_flex_penalty_vars", [])
+    fm_shortfalls: List[Any] = ctx.setdefault("field_min_shortfall_vars", [])
+    fm_extra: List[Any] = ctx.setdefault("field_min_extra_penalties", [])
+    sat_penalties: List[Any] = ctx.setdefault("sat_split_penalties", [])
 
     def game_terms(code: str, t: str, dt: date) -> Tuple[List[Any], bool]:
         if fixed_games is not None:
@@ -2242,24 +2459,25 @@ def _add_soft_flex_constraints(
             return []
         return list(tdp.get((t, dt), []))
 
+    # --- 1. Per-league weekly activity cap & weeknight rules ---
     for code, d in div_map.items():
         teams = d.teams
-        # Dates on which the league has any game or practice slot
+        safe = _safe_name(code)
         dates: Set[date] = set()
-        for t in teams:
-            for (c2, t2, dt) in ctx["team_date_game_vars"].keys():
-                if c2 == code:
-                    dates.add(dt)
-            if fixed_games is not None:
+        for (c2, _t2, dt) in ctx["team_date_game_vars"].keys():
+            if c2 == code:
+                dates.add(dt)
+        if fixed_games is not None:
+            for t in teams:
                 dates |= set(fixed_team_game_dates.get((code, t), set()))
         tdp = prac_by_div.get(code)
         if tdp:
-            for (t, dt) in tdp.keys():
+            for (_t, dt) in tdp.keys():
                 dates.add(dt)
         if not dates:
             continue
 
-        # --- Max activities per team per week ---
+        # Max activities (games + practices) per team per ISO week
         cap = max_activities_for(config, code)
         if cap is not None:
             for t in teams:
@@ -2279,67 +2497,244 @@ def _add_soft_flex_constraints(
                     if terms:
                         model.Add(sum(terms) <= limit)
 
-        # --- Weeknight assignment (rotate mode) ---
+        # Weeknight assignment (Rotate or Fixed)
         wr = weeknight_rule_for(config, code)
-        if wr is None or normalize_weeknight_mode(wr.mode_toggle) != "rotate":
+        if wr is None:
             continue
+        mode = normalize_weeknight_mode(wr.mode_toggle)
         nights = [n for n in wr.allowed_nights if n <= 4]
-        n_per = wr.nights_per_week
-        if not nights or not n_per:
+        if not nights:
             continue
-        hard = wr.priority in ("", "Must", "Strongly prefer")
-        weeks: Dict[Tuple[int, int], Dict[int, List[date]]] = defaultdict(lambda: defaultdict(list))
-        for dt in dates:
-            if dt.weekday() in nights:
-                iso = dt.isocalendar()
-                weeks[(iso[0], iso[1])][dt.weekday()].append(dt)
-        safe = _safe_name(code)
-        for t in teams:
-            for wk, by_night in weeks.items():
-                used_vars = []
-                for wd, dts in by_night.items():
-                    terms: List[Any] = []
+        hard = (wr.priority == "Must")
+        counts_scope = wr.counts or "All activities"
+        use_games = (counts_scope != "Practices only")
+        use_pracs = (counts_scope != "Games only") and include_practices
+
+        if mode == "rotate":
+            n_per = wr.nights_per_week
+            if not n_per:
+                continue
+            # If Games only and games are already fixed, nothing left to constrain here.
+            if not use_pracs and fixed_games is not None:
+                continue
+            weeks: Dict[Tuple[int, int], Dict[int, List[date]]] = defaultdict(lambda: defaultdict(list))
+            for dt in dates:
+                if dt.weekday() in nights:
+                    iso = dt.isocalendar()
+                    weeks[(iso[0], iso[1])][dt.weekday()].append(dt)
+            for t in teams:
+                for wk, by_night in weeks.items():
+                    used_vars = []
+                    for wd, dts in by_night.items():
+                        terms: List[Any] = []
+                        const = False
+                        for dt in dts:
+                            if use_games:
+                                gv, gfix = game_terms(code, t, dt)
+                                const = const or gfix
+                                terms.extend(gv)
+                            if use_pracs:
+                                terms.extend(prac_terms(code, t, dt))
+                        if const:
+                            used_vars.append(1)
+                        elif terms:
+                            u = model.NewBoolVar(f"wn_{safe}_{_safe_name(t)}_{wk[1]}_{wd}")
+                            model.AddMaxEquality(u, terms)
+                            used_vars.append(u)
+                    if len(used_vars) <= int(n_per):
+                        continue
+                    if hard:
+                        model.Add(sum(used_vars) <= int(n_per))
+                    else:
+                        viol = model.NewIntVar(0, len(nights), f"wnviol_{safe}_{_safe_name(t)}_{wk[1]}")
+                        model.Add(viol >= sum(used_vars) - int(n_per))
+                        penalties.append(viol)
+            if _yes(wr.setting_min):
+                for wk, by_night in weeks.items():
+                    if any(wd not in by_night for wd in nights):
+                        continue
+                    for wd in nights:
+                        terms = []
+                        const = False
+                        for t in teams:
+                            for dt in by_night[wd]:
+                                if use_games:
+                                    gv, gfix = game_terms(code, t, dt)
+                                    const = const or gfix
+                                    terms.extend(gv)
+                                if use_pracs:
+                                    terms.extend(prac_terms(code, t, dt))
+                        if const or not terms:
+                            continue
+                        if hard:
+                            model.Add(sum(terms) >= 1)
+                        else:
+                            miss = model.NewBoolVar(f"wnmiss_{safe}_{wk[1]}_{wd}")
+                            model.Add(sum(terms) + miss >= 1)
+                            penalties.append(miss)
+
+        elif mode == "fixed":
+            if not use_pracs and fixed_games is not None:
+                continue
+            fix_wn: Dict[Tuple[str, int], cp_model.IntVar] = {}
+            for t in teams:
+                t_vars = []
+                for wd in nights:
+                    v = model.NewBoolVar(f"fixwn_{safe}_{_safe_name(t)}_{wd}")
+                    fix_wn[(t, wd)] = v
+                    t_vars.append(v)
+                model.Add(sum(t_vars) == 1)
+            # League uses all listed nights (assign at least 2 teams per night when possible so pairs can play)
+            if _yes(wr.setting_min) and len(nights) >= 2:
+                min_per = 2 if len(teams) >= 2 * len(nights) else 1
+                for wd in nights:
+                    model.Add(sum(fix_wn[(t, wd)] for t in teams) >= min_per)
+            for t in teams:
+                for dt in sorted(dates):
+                    wd = dt.weekday()
+                    if wd not in nights:
+                        continue
+                    terms = []
                     const = False
-                    for dt in dts:
+                    if use_games:
                         gv, gfix = game_terms(code, t, dt)
                         const = const or gfix
                         terms.extend(gv)
+                    if use_pracs:
                         terms.extend(prac_terms(code, t, dt))
-                    if const:
-                        used_vars.append(1)
-                    elif terms:
-                        u = model.NewBoolVar(f"wn_{safe}_{_safe_name(t)}_{wk[1]}_{wd}")
-                        model.AddMaxEquality(u, terms)
-                        used_vars.append(u)
-                if len(used_vars) <= int(n_per):
-                    continue
-                if hard:
-                    model.Add(sum(used_vars) <= int(n_per))
-                else:
-                    viol = model.NewIntVar(0, len(nights), f"wnviol_{safe}_{_safe_name(t)}_{wk[1]}")
-                    model.Add(viol >= sum(used_vars) - int(n_per))
-                    penalties.append(viol)
-        if _yes(wr.setting_min):
-            for wk, by_night in weeks.items():
-                if any(wd not in by_night for wd in nights):
-                    continue  # a listed night is not open this week
-                for wd in nights:
-                    terms = []
-                    const = False
-                    for t in teams:
-                        for dt in by_night[wd]:
-                            gv, gfix = game_terms(code, t, dt)
-                            const = const or gfix
-                            terms.extend(gv)
-                            terms.extend(prac_terms(code, t, dt))
-                    if const or not terms:
+                    if not const and not terms:
                         continue
+                    chosen = fix_wn[(t, wd)]
                     if hard:
-                        model.Add(sum(terms) >= 1)
+                        if const:
+                            model.Add(chosen == 1)
+                        else:
+                            model.Add(sum(terms) <= chosen)
                     else:
-                        miss = model.NewBoolVar(f"wnmiss_{safe}_{wk[1]}_{wd}")
-                        model.Add(sum(terms) + miss >= 1)
-                        penalties.append(miss)
+                        if const:
+                            viol = model.NewBoolVar(f"fwnv_{safe}_{_safe_name(t)}_{dt.isoformat()}")
+                            model.Add(viol >= 1 - chosen)
+                            penalties.append(50 * viol)
+                        else:
+                            viol = model.NewBoolVar(f"fwnv_{safe}_{_safe_name(t)}_{dt.isoformat()}")
+                            model.Add(sum(terms) <= chosen + viol)
+                            penalties.append(50 * viol)
+
+    # --- 2. Minimum games per team at a named field (runs whenever games are variables) ---
+    if fixed_games is None and game_slots:
+        for fmr in field_minimum_rules(config):
+            target_f = fmr.field_name.strip().lower()
+            min_g = int(fmr.min_value or 0)
+            if not target_f or min_g <= 0:
+                continue
+            hard_fm = (fmr.priority == "Must")
+            for code, d in div_map.items():
+                if not fmr.applies_to(code):
+                    continue
+                slots = game_slots.get(code, [])
+                if not slots:
+                    continue
+                safe = _safe_name(code)
+                fb_fields = {parse_overflow_field_spec(sp)[0].lower() for sp in d.overflow_game_fields}
+                target_sidxs = {i for i, sl in enumerate(slots) if sl["field"].strip().lower() == target_f}
+                fb_sidxs = {i for i, sl in enumerate(slots) if sl["field"].strip().lower() in fb_fields}
+                qual_sidxs = target_sidxs | fb_sidxs
+                if not qual_sidxs:
+                    continue
+                # Per-team minimum
+                teams = d.teams
+                for t_idx, t in enumerate(teams):
+                    t_qual = []
+                    n_t = len(teams)
+                    pidx = 0
+                    for i in range(n_t):
+                        for j in range(i + 1, n_t):
+                            if i == t_idx or j == t_idx:
+                                for sidx in qual_sidxs:
+                                    gv = ctx["game_vars"].get((code, pidx, sidx))
+                                    if gv is not None:
+                                        t_qual.append(gv)
+                            pidx += 1
+                    if not t_qual:
+                        continue
+                    if hard_fm:
+                        model.Add(sum(t_qual) >= min_g)
+                    else:
+                        sh = model.NewIntVar(0, min_g, f"fmsh_{safe}_{_safe_name(t)}")
+                        model.Add(sum(t_qual) + sh >= min_g)
+                        fm_shortfalls.append(sh)
+                # Ordered fallback tier preferences on occupied slots
+                for c2, sl, occ in ctx["game_slot_occs"]:
+                    if c2 != code:
+                        continue
+                    if sl.get("is_field_min"):
+                        tier = int(sl.get("field_min_tier", 1))
+                        fm_extra.append((2 if tier == 1 else 15) * occ)
+                    elif sl.get("field_order_rank", 0) > 0 and not sl.get("is_overflow"):
+                        fm_extra.append(int(sl["field_order_rank"]) * occ)
+
+    # --- 3. Saturday dedicated-field split between two leagues sharing two fields ---
+    sat_rules = saturday_split_rules(config)
+    if sat_rules and (fixed_games is None or include_practices):
+        occ_by_div_df: Dict[Tuple[str, date, str], List[Any]] = defaultdict(list)
+        const_by_div_df: Dict[Tuple[str, date, str], int] = defaultdict(int)
+        if fixed_games is None:
+            for c2, sl, occ in ctx["game_slot_occs"]:
+                if sl["date"].weekday() == 5:
+                    occ_by_div_df[(c2, sl["date"], sl["field"].strip().lower())].append(occ)
+        else:
+            for c2, _pidx, sidx in fixed_games:
+                sl = game_slots[c2][sidx]
+                if sl["date"].weekday() == 5:
+                    const_by_div_df[(c2, sl["date"], sl["field"].strip().lower())] += 1
+        if include_practices:
+            for (c2, _t, pidx), pv in ctx["team_prac_vars"].items():
+                ps = prac_slots[c2][pidx]
+                if ps["date"].weekday() == 5:
+                    occ_by_div_df[(c2, ps["date"], ps["field"].strip().lower())].append(pv)
+        for la, lb, fa, fb, pri in sat_rules:
+            if la not in div_map or lb not in div_map:
+                continue
+            fa_l, fb_l = fa.strip().lower(), fb.strip().lower()
+            all_keys = set(occ_by_div_df.keys()) | set(const_by_div_df.keys())
+            sats = sorted({
+                dt for (c2, dt, fl) in all_keys
+                if c2 in (la, lb) and fl in (fa_l, fb_l)
+            })
+            hard_sat = (pri == "Must")
+            for dt in sats:
+                la_fa = occ_by_div_df.get((la, dt, fa_l), [])
+                la_fb = occ_by_div_df.get((la, dt, fb_l), [])
+                lb_fa = occ_by_div_df.get((lb, dt, fa_l), [])
+                lb_fb = occ_by_div_df.get((lb, dt, fb_l), [])
+                c_la_fa = const_by_div_df.get((la, dt, fa_l), 0)
+                c_la_fb = const_by_div_df.get((la, dt, fb_l), 0)
+                c_lb_fa = const_by_div_df.get((lb, dt, fa_l), 0)
+                c_lb_fb = const_by_div_df.get((lb, dt, fb_l), 0)
+                has_la = bool(la_fa or la_fb or c_la_fa or c_la_fb)
+                has_lb = bool(lb_fa or lb_fb or c_lb_fa or c_lb_fb)
+                if not has_la or not has_lb:
+                    continue
+                # assign_1 == 1 => la gets fa, lb gets fb; assign_1 == 0 => la gets fb, lb gets fa
+                assign_1 = model.NewBoolVar(f"satsplit_{_safe_name(la)}_{_safe_name(lb)}_{dt.isoformat()}")
+                if c_la_fa + c_lb_fb > c_la_fb + c_lb_fa:
+                    model.Add(assign_1 == 1)
+                elif c_la_fb + c_lb_fa > c_la_fa + c_lb_fb:
+                    model.Add(assign_1 == 0)
+                for k, v in enumerate(la_fa + lb_fb):
+                    if hard_sat:
+                        model.Add(v <= assign_1)
+                    else:
+                        viol = model.NewBoolVar(f"ssv1_{_safe_name(la)}_{dt.isoformat()}_{k}")
+                        model.Add(viol >= v - assign_1)
+                        sat_penalties.append(50 * viol)
+                for k, v in enumerate(la_fb + lb_fa):
+                    if hard_sat:
+                        model.Add(v <= 1 - assign_1)
+                    else:
+                        viol = model.NewBoolVar(f"ssv0_{_safe_name(la)}_{dt.isoformat()}_{k}")
+                        model.Add(viol >= v - (1 - assign_1))
+                        sat_penalties.append(50 * viol)
 
 
 def _yes(raw: Any) -> bool:

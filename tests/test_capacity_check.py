@@ -44,7 +44,10 @@ def test_synthetic_too_many_targets_reports_impossible_with_numbers():
 
 def test_single_night_scrimmage_with_too_few_slots_is_flagged():
     cfg = load_from_workbook(SPRING_2027)
-    # AL: 10 teams, one scrimmage => 5 games, on a single Monday night with 2 fields x 2 times = 4 slots.
+    # Without overflow game fields, AL (10 teams => 5 games) on a single Monday night has only 4 slots.
+    for d in cfg.divisions:
+        if d.code == "AL":
+            d.overflow_game_fields = []
     cfg.scrimmages = [
         ScrimmageRule(league="AL", count=1, window_start=date(2027, 2, 8), window_end=date(2027, 2, 8))
         if s.league == "AL" else s
@@ -69,13 +72,13 @@ def test_spring_2027_runtime_under_5s_and_flags_known_tight_spots():
     assert time.perf_counter() - t0 < 5.0
     text = report.to_text()
     assert "RL" in text
-    # Dec 29, 2026 decisions: Rookie is 10 games / 10 practices, and the AL scrimmage is Mon 2/8 only,
-    # which needs 5 games but has only 4 slots (expected Impossible until Cody decides how to handle it).
+    # Dec 29, 2026 decisions: Rookie is 10 games / 10 practices, and AL Mon 2/8 scrimmage
+    # uses Bayland 1 as tertiary overflow (5 games for 6 slots => Tight, no longer Impossible).
     rl = report.division_details["RL"]
     assert rl["inseason_practice_target"] == 10
     assert rl["official_games"] == 10
     assert any(
-        f.severity == "Impossible" and "Scrimmage window Mon 2/8 for AL" in f.message
+        f.severity == "Tight" and "Scrimmage window Mon 2/8 for AL" in f.message and "Bayland 1" in f.message
         for f in report.findings
     )
     # Tiras/Weston game group shared by AL/NL stays tight.

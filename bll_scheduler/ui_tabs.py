@@ -616,12 +616,13 @@ ABOUT_FLEX_RULES: List[tuple] = [
 ABOUT_SOFT_FLEX_TAB: List[tuple] = [
     ("Soft and Flex Rules tab:", "An optional workbook tab, also editable in Season Inputs, listing general soft and flex rules one per row with Yes/No toggles, min/target/max ranges, a Priority (Must / Strongly prefer / Nice to have), and a Bend Order; a missing or blank tab keeps the previous behavior."),
     ("Games and in-season practices per team:", "Min / Target / Max per league; the Target is what the solver aims for, and the capacity check treats falling short of the Min as Impossible and falling short of the Target as Tight."),
-    ("Scrimmages per team:", "Min / Target / Max scrimmages per league, plus 'Place scrimmages before practices' (read but not yet enforced)."),
+    ("Scrimmages per team:", "Min / Target / Max scrimmages per league, plus 'Place scrimmages before practices' (enforced: places scrimmages ahead of Stage 3 practices when Yes)."),
     ("Max activities per team per week:", "Caps games plus practices per team in one week for a league (enforced)."),
-    ("Weeknight assignment:", "Fixed one weeknight per team all season (read but not yet enforced) or Rotate N of listed nights per team per week (enforced), with an option that the league uses all listed nights every week."),
-    ("Minimum games per team at a named field:", "Checked by the capacity check, with the fallback order stored in Notes; placement and fallback are read but not yet enforced."),
-    ("Saturday field/time arrangement:", "Free-text arrangement per league, read but not yet enforced."),
-    ("Weekday start times:", "Replaces a league's weekday start times, for example Tee Ball at 5:15 and 6:30 (enforced)."),
+    ("Weeknight assignment:", "Fixed one weeknight per team all season or Rotate N of listed nights per team per week (both enforced, with Counts = Games only or All activities, hard when Must and soft penalty otherwise), plus an option that the league uses all listed nights every week."),
+    ("Game-field overflow order:", "Ordered list of game fields per league; fields beyond primary act as overflow game fields used only when earlier fields are full that night, and are counted in the capacity check and validator."),
+    ("Minimum games per team at a named field:", "Enforced in the solver using the ordered fallback (weeknights at that field without costing home leagues games, then Saturdays at that field, then overflow fallback field) and checked by the capacity check."),
+    ("Saturday field/time arrangement:", "Toggleable dedicated-field split when two leagues share two fields on Saturdays (hard when Must, soft penalty otherwise)."),
+    ("Per-league times & lengths:", "Weekday game start times, weekday practice start times, practice/event lengths in minutes, and Saturday start times per league, plus per-league Override tab start dates (all enforced)."),
     ("Last event of season must be a game:", "Soft rule; Yes/No turns the existing soft preference on or off."),
     ("Bye-team practice after last Saturday game:", "Default No; read but not yet enforced."),
     ("Multi-team coach overlap avoidance:", "Soft rule; No turns the avoidance off."),
@@ -631,7 +632,7 @@ ABOUT_SOFT_FLEX_TAB: List[tuple] = [
     ("Rainouts move practices before games:", "Yes keeps the practice-first rainout preference; No weighs moved games and practices equally."),
     ("Prefer solo practices:", "Reference only; the per-field toggle stays on Fields & Rules. Nice to have, first in the bend order."),
     ("Strict opponent rotation / balance:", "Nice to have, second in the bend order; read but not yet enforced as a setting."),
-    ("Bend order:", "Lists the order in which soft rules and flex levers are given up; the existing flex levers keep their current order unless a row moves one."),
+    ("Bend order:", "Exact order for Stage 3a practice flex levers and weighted approximation for Stage 4 soft preferences (solo practices and strict opponent rotation bend first by default)."),
 ]
 
 
