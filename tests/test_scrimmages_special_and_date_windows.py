@@ -314,3 +314,63 @@ def test_exports_include_scrimmage_exhibition_event_and_non_standing_tags():
     rules = set(rep["Rule"].tolist())
     assert "Date-Window Rules (Allowed Days & Weekly Caps)" in rules
     assert "Pre-Season Scrimmages (Soft)" in rules
+
+
+def test_scrimmages_use_nonregular_days_and_dates_after_official_start():
+    from bll_scheduler.config import BlackoutRule
+    from bll_scheduler.solver import _schedule_non_standing_games
+
+    cfg = _mini_spring_config(
+        practice_only_end=date(2027, 2, 7),
+        games_start=date(2027, 2, 8),
+        scrimmages=[ScrimmageRule("AL", 1, date(2027, 2, 8), date(2027, 2, 13))],
+    )
+    al = cfg.divisions[0]
+    al.allowed_weekdays = [0, 2, 4]
+    al.game_fields = ["Tiras"]
+    al.weekday_game_times = ["5:30pm"]
+
+    def busy(day):
+        return [
+            {"Date": date(2027, 2, day), "Day": date(2027, 2, day).strftime("%a"),
+             "Time": "5:30pm", "Field": "Tiras" if i == 0 else "Weston", "League": "AL",
+             "Type": "Game" if i == 0 else "Practice",
+             "Home": al.teams[i], "Away": al.teams[i + 1], "Event": "",
+             "Counts Toward Standings": "Yes", "_duration_min": 120}
+            for i in (0, 2)
+        ]
+
+    # Official games occupy both regular days after the season starts; Saturday is blacked out.
+    existing = busy(8) + busy(10) + busy(11) + busy(12)
+    cfg.blackouts = [BlackoutRule(date=date(2027, 2, 13), description="No games or practices", kind="full", leagues=[])]
+    rows, shortfalls = _schedule_non_standing_games(cfg, existing)
+    assert len(shortfalls) == 2  # One Tuesday slot fits only two teams.
+    assert {r["Date"] for r in rows} == {date(2027, 2, 9)}  # Tuesday, not an AL regular day
+    assert len(rows) == 1  # Only one field/time slot on Tuesday.
+    assert all(r["Counts Toward Standings"] == "No" for r in rows)
+
+    # Tuesday blackout: Friday (after official start) is the remaining open day.
+    existing = busy(8) + busy(10) + busy(11)
+    cfg.blackouts.append(BlackoutRule(date=date(2027, 2, 9), description="No games or practices", kind="full", leagues=[]))
+    rows, shortfalls = _schedule_non_standing_games(cfg, existing)
+    assert {r["Date"] for r in rows} == {date(2027, 2, 12)}
+
+    # With two open Tuesday slots, all four teams scrimmage on a nonregular day.
+    cfg.blackouts = [BlackoutRule(date=date(2027, 2, 13), description="No games or practices", kind="full", leagues=[])]
+    rows, shortfalls = _schedule_non_standing_games(cfg, busy(8) + busy(10) + busy(12))
+    assert shortfalls == []
+    assert len(rows) == 2
+    assert {r["Date"] for r in rows} == {date(2027, 2, 9), date(2027, 2, 11)}
+    df = pd.DataFrame(busy(8) + busy(10) + busy(12) + rows)
+    ver = verify_schedule_independent(df, cfg)
+    assert ver["allowed_day_violations"] == 0
+    assert ver["blackout_violations"] == 0
+    assert ver["doubleheaders"] == 0
+    assert ver["field_overlaps"] == 0
+
+
+def test_spring_2027_al_scrimmages_use_full_week():
+    cfg = load_from_workbook(Path(__file__).resolve().parents[1] / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx")
+    sr = cfg.get_scrimmage_rule("AL")
+    assert sr.count == 1
+    assert (sr.window_start, sr.window_end) == (date(2027, 2, 8), date(2027, 2, 13))

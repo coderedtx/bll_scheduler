@@ -146,11 +146,17 @@ def build_division_game_slots(
         for spec in div.overflow_game_fields:
             overflow_specs.append(parse_overflow_field_spec(spec))
 
+    zero_game_dwrs = [
+        r for r in config.date_window_rules_for(div.code)
+        if r.max_games_per_week is not None and int(r.max_games_per_week) == 0
+    ]
     slots: List[Dict[str, Any]] = []
     for d in _daterange(start_d, end_d):
         if d.weekday() not in config.allowed_game_weekdays_for(div, d):
             continue
         if config.date_blocks_event(d, "Game", div.code):
+            continue
+        if any(r.matches_date(d) for r in zero_game_dwrs):
             continue
         times = _division_times_for_date(div, d, "Game")
         seen_ft: Set[Tuple[str, str]] = set()
@@ -209,11 +215,17 @@ def build_division_practice_slots(
         for spec in div.overflow_practice_fields:
             overflow_specs.append(parse_overflow_field_spec(spec))
 
+    zero_prac_dwrs = [
+        r for r in config.date_window_rules_for(div.code)
+        if r.max_practices_per_week is not None and int(r.max_practices_per_week) == 0
+    ]
     slots: List[Dict[str, Any]] = []
     for d in _daterange(start_d, end_d):
         if d.weekday() not in allowed_set:
             continue
         if config.date_blocks_event(d, "Practice", div.code):
+            continue
+        if any(r.matches_date(d) for r in zero_prac_dwrs):
             continue
         phase = "pre" if d <= po_end else "in"
         times = _division_times_for_date(div, d, "Practice")
@@ -323,7 +335,11 @@ def _add_hint_from_solver(
 ) -> None:
     if prev_solver is None or prev_ctx is None:
         return
+    prev_fixed_games = prev_ctx.get("fixed_games")
     for key, new_var in new_ctx.get("game_vars", {}).items():
+        if prev_fixed_games is not None:
+            model.AddHint(new_var, 1 if key in prev_fixed_games else 0)
+            continue
         old_var = prev_ctx.get("game_vars", {}).get(key)
         if old_var is not None:
             try:
@@ -337,6 +353,33 @@ def _add_hint_from_solver(
                 model.AddHint(new_var, int(prev_solver.Value(old_var)))
             except Exception:
                 pass
+    # Hint pair_date_meet & compute an exact alternating H/A orientation hint for Stage 4
+    meet_vals: Dict[Tuple[str, int, date], int] = {}
+    for key, new_var in new_ctx.get("pair_date_meet", {}).items():
+        old_var = prev_ctx.get("pair_date_meet", {}).get(key)
+        if old_var is not None:
+            try:
+                mv = int(prev_solver.Value(old_var))
+                model.AddHint(new_var, mv)
+                meet_vals[key] = mv
+            except Exception:
+                pass
+    hi_map = new_ctx.get("pair_date_home_i", {})
+    if hi_map and meet_vals:
+        by_pair: Dict[Tuple[str, int], List[date]] = defaultdict(list)
+        for (code, pidx, dt), mv in meet_vals.items():
+            if mv == 1:
+                by_pair[(code, pidx)].append(dt)
+        hi_assigned: Dict[Tuple[str, int, date], int] = {}
+        team_ha_bal: Dict[Tuple[str, int], int] = defaultdict(int)
+        for (code, pidx), dts in by_pair.items():
+            dts.sort()
+            # Alternate chronologically: start with 1 or 0 to balance simple parity
+            first_hi = 1 if (pidx % 2 == 0) else 0
+            for idx_d, dt in enumerate(dts):
+                hi_assigned[(code, pidx, dt)] = first_hi if (idx_d % 2 == 0) else (1 - first_hi)
+        for key, new_hi in hi_map.items():
+            model.AddHint(new_hi, hi_assigned.get(key, 0))
 
 
 def _schedule_rice_day_rows(config: SeasonConfig) -> List[Dict[str, Any]]:
@@ -412,7 +455,9 @@ def _schedule_non_standing_games(
                 "start": sr.window_start,
                 "end": sr.window_end,
                 "target": int(sr.count),
-                "restrict_weekdays": True,
+                # Scrimmages are soft, non-standing events: use any open slot in the configured window,
+                # regardless of the league's regular weekdays or official games start date.
+                "restrict_weekdays": False,
             })
         for se_idx, se in enumerate(config.active_special_events_for(d.code)):
             if se.event_type == "Exhibition" or (se.event_type == "Game" and not se.counts_toward_standings):
@@ -430,18 +475,28 @@ def _schedule_non_standing_games(
     if not tasks:
         return [], []
 
-    # Index existing events for conflict & spacing checks
+    # Index existing events for conflict, spacing & Fri-late -> Sat-early rest checks
     existing_team_dates: Set[Tuple[str, date]] = set()
+    existing_team_fri_late: Set[Tuple[str, date]] = set()
+    existing_team_sat_early: Set[Tuple[str, date]] = set()
     existing_field_intervals: Dict[Tuple[date, str], List[Tuple[int, int, str, str]]] = defaultdict(list)
     for r in existing_rows:
         dt = r["Date"]
+        t_norm = format_time_str(r["Time"])
         st = time_to_minutes(r["Time"])
         dur = int(r.get("_duration_min") or 90)
+        r_div = div_map.get(r["League"])
+        r_late = {format_time_str(x) for x in r_div.late_times} if r_div else set()
+        r_early = {format_time_str(x) for x in r_div.early_times} if r_div else set()
         existing_field_intervals[(dt, r["Field"])].append((st, st + dur, r["League"], r["Type"]))
-        if r.get("Home"):
-            existing_team_dates.add((r["Home"], dt))
-        if r.get("Away"):
-            existing_team_dates.add((r["Away"], dt))
+        for tm_key in ("Home", "Away"):
+            tm = r.get(tm_key)
+            if tm:
+                existing_team_dates.add((tm, dt))
+                if dt.weekday() == 4 and t_norm in r_late:
+                    existing_team_fri_late.add((tm, dt))
+                if dt.weekday() == 5 and t_norm in r_early:
+                    existing_team_sat_early.add((tm, dt))
 
     spacing_matrix = config.game_spacing_minutes or default_game_spacing_minutes()
 
@@ -526,11 +581,19 @@ def _schedule_non_standing_games(
         team_vars: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
         pair_vars: Dict[int, List[cp_model.IntVar]] = defaultdict(list)
 
+        div_early = {format_time_str(x) for x in div.early_times}
+        div_late = {format_time_str(x) for x in div.late_times}
         for sidx, sl in enumerate(slots):
             dt = sl["date"]
+            is_sat_early = (dt.weekday() == 5 and format_time_str(sl["time"]) in div_early)
+            is_fri_late = (dt.weekday() == 4 and format_time_str(sl["time"]) in div_late)
             for pidx, (i, j) in enumerate(pairs):
                 ti, tj = teams[i], teams[j]
                 if (ti, dt) in existing_team_dates or (tj, dt) in existing_team_dates:
+                    continue
+                if is_sat_early and ((ti, dt - timedelta(days=1)) in existing_team_fri_late or (tj, dt - timedelta(days=1)) in existing_team_fri_late):
+                    continue
+                if is_fri_late and ((ti, dt + timedelta(days=1)) in existing_team_sat_early or (tj, dt + timedelta(days=1)) in existing_team_sat_early):
                     continue
                 v = model.NewBoolVar(f"ns_{_safe_name(tid)}_{pidx}_{sidx}")
                 tvars[(pidx, sidx)] = v
@@ -570,6 +633,32 @@ def _schedule_non_standing_games(
             team_task_counts[(tid, t)] = cv
             obj_terms.append(100 * cv)
         obj_terms.append(50 * min_cnt)
+
+    # Softly prefer regular league days without restricting scrimmages to them.
+    scrim_rest: Dict[Tuple[str, str, date, str], List[Any]] = defaultdict(list)
+    for task in tasks:
+        tid = task["task_id"]
+        code = task["code"]
+        div = div_map[code]
+        early = {format_time_str(x) for x in div.early_times}
+        late = {format_time_str(x) for x in div.late_times}
+        for (pidx, sidx), v in task_vars.get(tid, {}).items():
+            sl = task_slots[tid][sidx]
+            dt = sl["date"]
+            tm = format_time_str(sl["time"])
+            if task["type"] == "Scrimmage" and dt.weekday() not in set(div.allowed_weekdays):
+                obj_terms.append(-1 * v)
+            i, j = task_pairs[tid][pidx]
+            for team in (div.teams[i], div.teams[j]):
+                if dt.weekday() == 4 and tm in late:
+                    scrim_rest[(code, team, dt, "fri")].append(v)
+                elif dt.weekday() == 5 and tm in early:
+                    scrim_rest[(code, team, dt, "sat")].append(v)
+    for (code, team, dt, kind), fri_vars in scrim_rest.items():
+        if kind == "fri":
+            sat_vars = scrim_rest.get((code, team, dt + timedelta(days=1), "sat"), [])
+            if sat_vars:
+                model.Add(sum(fri_vars) + sum(sat_vars) <= 1)
 
     # At most 1 new event per team per day across all tasks
     for vs in team_date_new_vars.values():
@@ -846,6 +935,7 @@ def generate_schedule(
         fixed_pre_practices: Optional[Dict[str, int]] = None,
         fixed_in_practices: Optional[Dict[str, int]] = None,
         fixed_overflow_game_cap: Optional[Dict[str, int]] = None,
+        fixed_games: Optional[Set[Tuple[str, int, int]]] = None,
     ) -> Tuple[cp_model.CpModel, Dict[str, Any]]:
         model = cp_model.CpModel()
         ctx: Dict[str, Any] = {
@@ -877,7 +967,34 @@ def generate_schedule(
             "game_slot_occs": [],
             "home_count_vars": {},
             "away_count_vars": {},
+            "fixed_games": fixed_games,
         }
+        fixed_field_intervals: Dict[Tuple[date, str], List[Tuple[int, int]]] = defaultdict(list)
+        fixed_team_game_dates: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        fixed_team_late_fri: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        fixed_team_early_sat: Dict[Tuple[str, str], Set[date]] = defaultdict(set)
+        fixed_pair_dates: Dict[Tuple[str, int], List[date]] = defaultdict(list)
+        if fixed_games is not None:
+            for fg_code, fg_pidx, fg_sidx in fixed_games:
+                fg_div = div_map[fg_code]
+                fg_i, fg_j = pairs_by_div[fg_code][fg_pidx]
+                fg_ti, fg_tj = fg_div.teams[fg_i], fg_div.teams[fg_j]
+                fg_s = game_slots[fg_code][fg_sidx]
+                fg_dt = fg_s["date"]
+                fixed_field_intervals[(fg_dt, fg_s["field"])].append(
+                    (int(fg_s["start"]), int(fg_s["start"]) + int(fg_s["duration"]))
+                )
+                fixed_pair_dates[(fg_code, fg_pidx)].append(fg_dt)
+                fg_early = {format_time_str(t) for t in fg_div.early_times}
+                fg_late = {format_time_str(t) for t in fg_div.late_times}
+                for fg_t in (fg_ti, fg_tj):
+                    fixed_team_game_dates[(fg_code, fg_t)].add(fg_dt)
+                    if fg_dt.weekday() == 4 and fg_s["time"] in fg_late:
+                        fixed_team_late_fri[(fg_code, fg_t)].add(fg_dt)
+                    if fg_dt.weekday() == 5 and fg_s["time"] in fg_early:
+                        fixed_team_early_sat[(fg_code, fg_t)].add(fg_dt)
+            for k_fp in fixed_pair_dates:
+                fixed_pair_dates[k_fp].sort()
 
         for code in div_codes:
             d = div_map[code]
@@ -891,252 +1008,391 @@ def generate_schedule(
             late_set = {format_time_str(t) for t in d.late_times}
             target_cap = max(1, g_eq)
 
-            strict_flag = model.NewBoolVar(f"strict_3rd_{_safe_name(code)}")
-            ctx["strict_flags"][code] = strict_flag
-            if strict_fixed is not None and code in strict_fixed:
-                model.Add(strict_flag == (1 if strict_fixed[code] else 0))
-
-            slot_game_vars: List[List[cp_model.IntVar]] = [[] for _ in range(len(slots))]
-            for pidx, (i, j) in enumerate(pairs):
-                ti, tj = teams[i], teams[j]
-                pair_all = []
-                for sidx, s in enumerate(slots):
-                    v = model.NewBoolVar(f"g_{_safe_name(code)}_{pidx}_{sidx}")
-                    ctx["game_vars"][(code, pidx, sidx)] = v
-                    pair_all.append(v)
-                    dt = s["date"]
-                    ctx["pair_date_vars"][(code, pidx, dt)].append(v)
-                    for t in (ti, tj):
-                        ctx["team_date_game_vars"][(code, t, dt)].append(v)
-                        ctx["team_game_vars"][(code, t)].append(v)
-                        if s["time"] in early_set:
-                            ctx["early_game_vars"][(code, t)].append(v)
-                        if s["time"] in late_set:
-                            ctx["late_game_vars"][(code, t)].append(v)
-                        ctx["field_game_vars"][(code, t, s["field"])].append(v)
-                    slot_game_vars[sidx].append(v)
-
-                cnt = model.NewIntVar(0, target_cap, f"pcnt_{_safe_name(code)}_{pidx}")
-                model.Add(cnt == sum(pair_all))
-                ctx["pair_count_vars"][(code, pidx)] = cnt
-                used = model.NewBoolVar(f"pused_{_safe_name(code)}_{pidx}")
-                ctx["pair_used_vars"][(code, pidx)] = used
-                model.Add(cnt >= used)
-                model.Add(cnt <= target_cap * used)
-                ex3 = model.NewIntVar(0, target_cap, f"ex3_{_safe_name(code)}_{pidx}")
-                model.Add(ex3 >= cnt - 2)
-                ctx["third_meeting_excess"].append(ex3)
-
-            if pairs:
-                model.Add(2 * sum(ctx["pair_used_vars"][(code, p)] for p in range(len(pairs))) <= n_teams * g_eq)
-
-            # Physical game intervals (1 optional interval per legal slot)
-            for sidx, s in enumerate(slots):
-                sv = slot_game_vars[sidx]
-                if not sv:
-                    continue
-                occ = model.NewBoolVar(f"gocc_{_safe_name(code)}_{sidx}")
-                model.Add(sum(sv) == occ)
-                ctx["game_slot_occs"].append((code, s, occ))
-                if s.get("is_overflow"):
-                    ctx["overflow_game_occ_by_div"][code].append(occ)
-                iv = model.NewOptionalIntervalVar(
-                    s["start"], s["duration"], s["start"] + s["duration"],
-                    occ, f"giv_{_safe_name(code)}_{sidx}",
-                )
-                ctx["physical_intervals"][(s["date"], s["field"])].append(iv)
-
-            if fixed_overflow_game_cap is not None and code in fixed_overflow_game_cap:
-                ov_list = ctx["overflow_game_occ_by_div"][code]
-                if ov_list:
-                    model.Add(sum(ov_list) <= fixed_overflow_game_cap[code])
-
-            # Equal games & at most 1 game/team/date
-            for t in teams:
-                model.Add(sum(ctx["team_game_vars"][(code, t)]) == g_eq)
-                for dt in gdates:
-                    model.Add(sum(ctx["team_date_game_vars"][(code, t, dt)]) <= 1)
-
-            # Optional Date-Window Rules: per-team max games per ISO week within window
-            for dwr in config.date_window_rules_for(code):
-                if dwr.max_games_per_week is None:
-                    continue
-                for t in teams:
-                    by_wk_g: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
-                    for dt in gdates:
-                        if dwr.matches_date(dt):
-                            iso = dt.isocalendar()
-                            by_wk_g[(iso[0], iso[1])].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
-                    for wvars in by_wk_g.values():
-                        if wvars:
-                            model.Add(sum(wvars) <= int(dwr.max_games_per_week))
-
-            # Fri-late -> Sat-early rest for games
-            gdate_set = set(gdates)
-            for dt in gdates:
-                if dt.weekday() == 4:
-                    sat = dt + timedelta(days=1)
-                    if sat in gdate_set:
-                        for t in teams:
-                            fri_l = [
-                                ctx["game_vars"][(code, pidx, sidx)]
-                                for pidx, (i, j) in enumerate(pairs)
-                                if teams[i] == t or teams[j] == t
-                                for sidx, s in enumerate(slots)
-                                if s["date"] == dt and s["time"] in late_set
-                            ]
-                            sat_e = [
-                                ctx["game_vars"][(code, pidx, sidx)]
-                                for pidx, (i, j) in enumerate(pairs)
-                                if teams[i] == t or teams[j] == t
-                                for sidx, s in enumerate(slots)
-                                if s["date"] == sat and s["time"] in early_set
-                            ]
-                            if fri_l and sat_e:
-                                model.Add(sum(fri_l) + sum(sat_e) <= 1)
-
-            # Per-pair, per-date meeting indicators (shared by 3rd-meeting & H/A alternation)
-            pair_lookup = {frozenset((i, j)): pidx for pidx, (i, j) in enumerate(pairs)}
-            for pidx in range(len(pairs)):
-                for dt in gdates:
-                    dvars = ctx["pair_date_vars"][(code, pidx, dt)]
-                    if not dvars:
-                        continue
-                    m = model.NewBoolVar(f"meet_{_safe_name(code)}_{pidx}_{dt.isoformat()}")
-                    model.Add(sum(dvars) == m)
-                    ctx["pair_date_meet"][(code, pidx, dt)] = m
-
-            # Exact O(N^2 * D) Third-Meeting Sequencing
-            if include_third_meeting and g_eq >= 3 and n_teams >= 3 and gdates:
-                # 1. Cumulative meeting count >= 1 (met_before) and >= 2 (met_twice_before)
-                met_before: Dict[Tuple[int, int], cp_model.IntVar] = {}
-                met_twice_before: Dict[Tuple[int, int], cp_model.IntVar] = {}
-                for pidx in range(len(pairs)):
-                    prev_m1 = None
-                    prev_m2 = None
-                    for di, dt in enumerate(gdates):
-                        met_before[(pidx, di)] = prev_m1
-                        met_twice_before[(pidx, di)] = prev_m2
-                        m_now = ctx["pair_date_meet"].get((code, pidx, dt))
-                        if m_now is None:
+            if fixed_games is not None:
+                if include_orientation:
+                    team_home_terms_fg: Dict[str, List[Any]] = defaultdict(list)
+                    team_away_terms_fg: Dict[str, List[Any]] = defaultdict(list)
+                    for pidx, (i, j) in enumerate(pairs):
+                        dts = fixed_pair_dates.get((code, pidx))
+                        if not dts:
                             continue
-                        if prev_m1 is None:
-                            prev_m1 = m_now
-                        else:
-                            new_m1 = model.NewBoolVar(f"m1_{_safe_name(code)}_{pidx}_{di}")
-                            model.Add(new_m1 >= prev_m1)
-                            model.Add(new_m1 >= m_now)
-                            model.Add(new_m1 <= prev_m1 + m_now)
-                            if prev_m2 is None:
-                                new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
-                                # new_m2 = prev_m1 AND m_now
-                                model.Add(new_m2 <= prev_m1)
-                                model.Add(new_m2 <= m_now)
-                                model.Add(new_m2 >= prev_m1 + m_now - 1)
-                            else:
-                                both = model.NewBoolVar(f"mb_{_safe_name(code)}_{pidx}_{di}")
-                                model.Add(both <= prev_m1)
-                                model.Add(both <= m_now)
-                                model.Add(both >= prev_m1 + m_now - 1)
-                                new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
-                                model.Add(new_m2 >= prev_m2)
-                                model.Add(new_m2 >= both)
-                                model.Add(new_m2 <= prev_m2 + both)
-                            prev_m1 = new_m1
-                            prev_m2 = new_m2
+                        ti, tj = teams[i], teams[j]
+                        prev_hi = None
+                        for idx_d, dt in enumerate(dts):
+                            hi = model.NewBoolVar(f"hi_{_safe_name(code)}_{pidx}_{idx_d}")
+                            ctx["pair_date_home_i"][(code, pidx, dt)] = hi
+                            team_home_terms_fg[ti].append(hi)
+                            team_away_terms_fg[tj].append(hi)
+                            team_home_terms_fg[tj].append(1 - hi)
+                            team_away_terms_fg[ti].append(1 - hi)
+                            if prev_hi is not None:
+                                if ha_alternation_strict:
+                                    model.Add(hi + prev_hi == 1)
+                                else:
+                                    viol = model.NewBoolVar(f"haviol_{_safe_name(code)}_{pidx}_{idx_d}")
+                                    model.Add(hi + prev_hi + viol >= 1)
+                                    model.Add(hi + prev_hi - viol <= 1)
+                                    ctx["ha_alt_violation_vars"].append(viol)
+                            prev_hi = hi
+                    for t in teams:
+                        hc = model.NewIntVar(0, g_eq, f"hc_{_safe_name(code)}_{_safe_name(t)}")
+                        ac = model.NewIntVar(0, g_eq, f"ac_{_safe_name(code)}_{_safe_name(t)}")
+                        model.Add(hc == sum(team_home_terms_fg[t]))
+                        model.Add(ac == sum(team_away_terms_fg[t]))
+                        ctx["home_count_vars"][(code, t)] = hc
+                        ctx["away_count_vars"][(code, t)] = ac
+            else:
+                strict_flag = model.NewBoolVar(f"strict_3rd_{_safe_name(code)}")
+                ctx["strict_flags"][code] = strict_flag
+                if strict_fixed is not None and code in strict_fixed:
+                    model.Add(strict_flag == (1 if strict_fixed[code] else 0))
 
-                # 2. Per-team full coverage before date di
-                team_covered: Dict[Tuple[int, int], Any] = {}
-                for ti_idx in range(n_teams):
-                    opp_pidxs = [pair_lookup[frozenset((ti_idx, oi))] for oi in range(n_teams) if oi != ti_idx]
-                    for di in range(len(gdates)):
-                        reqs = [met_before[(p, di)] for p in opp_pidxs]
-                        if any(r is None for r in reqs):
-                            team_covered[(ti_idx, di)] = 0
-                        else:
-                            cov = model.NewBoolVar(f"cov_{_safe_name(code)}_{ti_idx}_{di}")
-                            for r in reqs:
-                                model.Add(cov <= r)
-                            model.Add(cov >= sum(reqs) - (len(reqs) - 1))
-                            team_covered[(ti_idx, di)] = cov
-
-                # 3. Third+ meeting on date di requires both teams covered (when strict_flag == 1)
-                for pidx, (i, j) in enumerate(pairs):
-                    for di, dt in enumerate(gdates):
-                        m_now = ctx["pair_date_meet"].get((code, pidx, dt))
-                        m2_prev = met_twice_before.get((pidx, di))
-                        if m_now is None or m2_prev is None:
-                            continue
-                        cov_i = team_covered[(i, di)]
-                        cov_j = team_covered[(j, di)]
-                        is_3rd = model.NewBoolVar(f"is3_{_safe_name(code)}_{pidx}_{di}")
-                        model.Add(is_3rd <= m_now)
-                        model.Add(is_3rd <= m2_prev)
-                        model.Add(is_3rd >= m_now + m2_prev - 1)
-                        if (isinstance(cov_i, int) and cov_i == 0) or (isinstance(cov_j, int) and cov_j == 0):
-                            # Impossible to be covered yet on this date
-                            model.Add(is_3rd == 0).OnlyEnforceIf(strict_flag)
-                            ctx["premature_third_vars"].append(is_3rd)
-                        else:
-                            prem = model.NewBoolVar(f"prem_{_safe_name(code)}_{pidx}_{di}")
-                            model.Add(prem >= is_3rd - cov_i)
-                            model.Add(prem >= is_3rd - cov_j)
-                            model.Add(prem == 0).OnlyEnforceIf(strict_flag)
-                            ctx["premature_third_vars"].append(prem)
-
-            # Home/Away orientation & chronological alternation (Stage 4)
-            if include_orientation:
-                team_home_terms: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
-                team_away_terms: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
-
+                slot_game_vars: List[List[cp_model.IntVar]] = [[] for _ in range(len(slots))]
                 for pidx, (i, j) in enumerate(pairs):
                     ti, tj = teams[i], teams[j]
-                    last_home_i = None
-                    has_met_yet = None
-                    for di, dt in enumerate(gdates):
-                        m_now = ctx["pair_date_meet"].get((code, pidx, dt))
-                        if m_now is None:
-                            continue
-                        hi = model.NewBoolVar(f"hi_{_safe_name(code)}_{pidx}_{di}")
-                        hj = model.NewBoolVar(f"hj_{_safe_name(code)}_{pidx}_{di}")
-                        model.Add(hi + hj == m_now)
-                        ctx["pair_date_home_i"][(code, pidx, dt)] = hi
-                        team_home_terms[ti].append(hi)
-                        team_away_terms[tj].append(hi)
-                        team_home_terms[tj].append(hj)
-                        team_away_terms[ti].append(hj)
+                    pair_all = []
+                    for sidx, s in enumerate(slots):
+                        v = model.NewBoolVar(f"g_{_safe_name(code)}_{pidx}_{sidx}")
+                        ctx["game_vars"][(code, pidx, sidx)] = v
+                        pair_all.append(v)
+                        dt = s["date"]
+                        ctx["pair_date_vars"][(code, pidx, dt)].append(v)
+                        for t in (ti, tj):
+                            ctx["team_date_game_vars"][(code, t, dt)].append(v)
+                            ctx["team_game_vars"][(code, t)].append(v)
+                            if s["time"] in early_set:
+                                ctx["early_game_vars"][(code, t)].append(v)
+                            if s["time"] in late_set:
+                                ctx["late_game_vars"][(code, t)].append(v)
+                            ctx["field_game_vars"][(code, t, s["field"])].append(v)
+                        slot_game_vars[sidx].append(v)
 
-                        if last_home_i is not None and has_met_yet is not None:
-                            # If has_met_yet == 1 and m_now == 1, then hi must != last_home_i
-                            if ha_alternation_strict:
-                                model.Add(hi + last_home_i == 1).OnlyEnforceIf([has_met_yet, m_now])
-                            else:
-                                viol = model.NewBoolVar(f"haviol_{_safe_name(code)}_{pidx}_{di}")
-                                # viol == 1 if has_met_yet & m_now & (hi == last_home_i)
-                                model.Add(hi + last_home_i + viol >= 1).OnlyEnforceIf([has_met_yet, m_now])
-                                model.Add(hi + last_home_i - viol <= 1).OnlyEnforceIf([has_met_yet, m_now])
-                                ctx["ha_alt_violation_vars"].append(viol)
+                    cnt = model.NewIntVar(0, target_cap, f"pcnt_{_safe_name(code)}_{pidx}")
+                    model.Add(cnt == sum(pair_all))
+                    ctx["pair_count_vars"][(code, pidx)] = cnt
+                    used = model.NewBoolVar(f"pused_{_safe_name(code)}_{pidx}")
+                    ctx["pair_used_vars"][(code, pidx)] = used
+                    model.Add(cnt >= used)
+                    model.Add(cnt <= target_cap * used)
+                    ex3 = model.NewIntVar(0, target_cap, f"ex3_{_safe_name(code)}_{pidx}")
+                    model.Add(ex3 >= cnt - 2)
+                    ctx["third_meeting_excess"].append(ex3)
 
-                            new_last = model.NewBoolVar(f"lhi_{_safe_name(code)}_{pidx}_{di}")
-                            model.Add(new_last == hi).OnlyEnforceIf(m_now)
-                            model.Add(new_last == last_home_i).OnlyEnforceIf(m_now.Not())
-                            new_met = model.NewBoolVar(f"hmy_{_safe_name(code)}_{pidx}_{di}")
-                            model.Add(new_met >= has_met_yet)
-                            model.Add(new_met >= m_now)
-                            model.Add(new_met <= has_met_yet + m_now)
-                            last_home_i = new_last
-                            has_met_yet = new_met
-                        else:
-                            last_home_i = hi
-                            has_met_yet = m_now
+                if pairs:
+                    model.Add(2 * sum(ctx["pair_used_vars"][(code, p)] for p in range(len(pairs))) <= n_teams * g_eq)
 
+                # Physical game intervals (1 optional interval per legal slot)
+                for sidx, s in enumerate(slots):
+                    sv = slot_game_vars[sidx]
+                    if not sv:
+                        continue
+                    occ = model.NewBoolVar(f"gocc_{_safe_name(code)}_{sidx}")
+                    model.Add(sum(sv) == occ)
+                    ctx["game_slot_occs"].append((code, s, occ))
+                    if s.get("is_overflow"):
+                        ctx["overflow_game_occ_by_div"][code].append(occ)
+                    iv = model.NewOptionalIntervalVar(
+                        s["start"], s["duration"], s["start"] + s["duration"],
+                        occ, f"giv_{_safe_name(code)}_{sidx}",
+                    )
+                    ctx["physical_intervals"][(s["date"], s["field"])].append(iv)
+
+                if fixed_overflow_game_cap is not None and code in fixed_overflow_game_cap:
+                    ov_list = ctx["overflow_game_occ_by_div"][code]
+                    if ov_list:
+                        model.Add(sum(ov_list) <= fixed_overflow_game_cap[code])
+
+                # Equal games & at most 1 game/team/date
                 for t in teams:
-                    hc = model.NewIntVar(0, g_eq, f"hc_{_safe_name(code)}_{_safe_name(t)}")
-                    ac = model.NewIntVar(0, g_eq, f"ac_{_safe_name(code)}_{_safe_name(t)}")
-                    model.Add(hc == sum(team_home_terms[t]))
-                    model.Add(ac == sum(team_away_terms[t]))
-                    ctx["home_count_vars"][(code, t)] = hc
-                    ctx["away_count_vars"][(code, t)] = ac
+                    model.Add(sum(ctx["team_game_vars"][(code, t)]) == g_eq)
+                    for dt in gdates:
+                        model.Add(sum(ctx["team_date_game_vars"][(code, t, dt)]) <= 1)
+
+                # Optional Date-Window Rules: per-team max games per ISO week within window
+                for dwr in config.date_window_rules_for(code):
+                    if dwr.max_games_per_week is None:
+                        continue
+                    for t in teams:
+                        by_wk_g: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
+                        for dt in gdates:
+                            if dwr.matches_date(dt):
+                                iso = dt.isocalendar()
+                                by_wk_g[(iso[0], iso[1])].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
+                        for wvars in by_wk_g.values():
+                            if wvars:
+                                model.Add(sum(wvars) <= int(dwr.max_games_per_week))
+
+                # Fri-late -> Sat-early rest for games
+                gdate_set = set(gdates)
+                for dt in gdates:
+                    if dt.weekday() == 4:
+                        sat = dt + timedelta(days=1)
+                        if sat in gdate_set:
+                            for t in teams:
+                                fri_l = [
+                                    ctx["game_vars"][(code, pidx, sidx)]
+                                    for pidx, (i, j) in enumerate(pairs)
+                                    if teams[i] == t or teams[j] == t
+                                    for sidx, s in enumerate(slots)
+                                    if s["date"] == dt and s["time"] in late_set
+                                ]
+                                sat_e = [
+                                    ctx["game_vars"][(code, pidx, sidx)]
+                                    for pidx, (i, j) in enumerate(pairs)
+                                    if teams[i] == t or teams[j] == t
+                                    for sidx, s in enumerate(slots)
+                                    if s["date"] == sat and s["time"] in early_set
+                                ]
+                                if fri_l and sat_e:
+                                    model.Add(sum(fri_l) + sum(sat_e) <= 1)
+
+                # Per-pair, per-date meeting indicators (shared by 3rd-meeting & H/A alternation)
+                pair_lookup = {frozenset((i, j)): pidx for pidx, (i, j) in enumerate(pairs)}
+                for pidx in range(len(pairs)):
+                    for dt in gdates:
+                        dvars = ctx["pair_date_vars"][(code, pidx, dt)]
+                        if not dvars:
+                            continue
+                        m = model.NewBoolVar(f"meet_{_safe_name(code)}_{pidx}_{dt.isoformat()}")
+                        model.Add(sum(dvars) == m)
+                        ctx["pair_date_meet"][(code, pidx, dt)] = m
+
+                # Exact O(N^2 * D) Third-Meeting Sequencing (pruned via exact pigeonhole bounds)
+                # Theorem: A non-premature 3rd meeting between (i, j) requires team i to have met all
+                # (n_teams - 1) opponents at least once AND met j twice beforehand => >= n_teams prior games
+                # (and >= n_teams prior game dates) => g_eq >= n_teams + 1 and date index di >= n_teams.
+                pair_max_two_enforced = False
+                if include_third_meeting and g_eq >= 3 and n_teams >= 3 and gdates:
+                    is_strict_true = (strict_fixed is not None and strict_fixed.get(code) is True)
+                    if g_eq <= n_teams:
+                        # Every 3rd+ meeting is mathematically guaranteed premature!
+                        for pidx in range(len(pairs)):
+                            cnt = ctx["pair_count_vars"][(code, pidx)]
+                            if is_strict_true:
+                                model.Add(cnt <= 2)
+                            else:
+                                model.Add(cnt <= 2).OnlyEnforceIf(strict_flag)
+                                # ex3 is already >= cnt - 2; add to premature_third_vars
+                                ex3_v = model.NewIntVar(0, target_cap, f"prem3_{_safe_name(code)}_{pidx}")
+                                model.Add(ex3_v >= cnt - 2)
+                                ctx["premature_third_vars"].append(ex3_v)
+                        if is_strict_true:
+                            pair_max_two_enforced = True
+                    elif is_strict_true and len(gdates) > n_teams:
+                        # Strict mode with g_eq >= n_teams + 1:
+                        # 1. For di < n_teams, no 3rd meeting is legal => sum(m[0..n_teams-1]) <= 2
+                        met_before: Dict[Tuple[int, int], Any] = {}
+                        met_twice_before: Dict[Tuple[int, int], Any] = {}
+                        for pidx in range(len(pairs)):
+                            early_ms = [
+                                ctx["pair_date_meet"][(code, pidx, dt)]
+                                for dt in gdates[:n_teams]
+                                if (code, pidx, dt) in ctx["pair_date_meet"]
+                            ]
+                            if len(early_ms) >= 3:
+                                model.Add(sum(early_ms) <= 2)
+                            # Initialize m1_before[n_teams] = OR(early_ms) and m2_before[n_teams] = (sum(early_ms) == 2)
+                            if early_ms:
+                                prev_m1 = model.NewBoolVar(f"m1i_{_safe_name(code)}_{pidx}")
+                                model.AddMaxEquality(prev_m1, early_ms)
+                                if len(early_ms) >= 2:
+                                    prev_m2 = model.NewBoolVar(f"m2i_{_safe_name(code)}_{pidx}")
+                                    s_early = sum(early_ms)
+                                    model.Add(s_early >= 2 * prev_m2)
+                                    model.Add(s_early <= 1 + prev_m2)
+                                else:
+                                    prev_m2 = None
+                            else:
+                                prev_m1 = None
+                                prev_m2 = None
+
+                            for di in range(n_teams, len(gdates)):
+                                dt = gdates[di]
+                                met_before[(pidx, di)] = prev_m1
+                                met_twice_before[(pidx, di)] = prev_m2
+                                m_now = ctx["pair_date_meet"].get((code, pidx, dt))
+                                if m_now is None or di == len(gdates) - 1:
+                                    continue
+                                if prev_m1 is None:
+                                    prev_m1 = m_now
+                                else:
+                                    new_m1 = model.NewBoolVar(f"m1_{_safe_name(code)}_{pidx}_{di}")
+                                    model.AddMaxEquality(new_m1, [prev_m1, m_now])
+                                    if prev_m2 is None:
+                                        new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(new_m2 <= prev_m1)
+                                        model.Add(new_m2 <= m_now)
+                                        model.Add(new_m2 >= prev_m1 + m_now - 1)
+                                    else:
+                                        both = model.NewBoolVar(f"mb_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(both <= prev_m1)
+                                        model.Add(both <= m_now)
+                                        model.Add(both >= prev_m1 + m_now - 1)
+                                        new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
+                                        model.AddMaxEquality(new_m2, [prev_m2, both])
+                                    prev_m1 = new_m1
+                                    prev_m2 = new_m2
+
+                        # 2. Per-team full coverage only needed for di >= n_teams
+                        team_covered: Dict[Tuple[int, int], Any] = {}
+                        for ti_idx in range(n_teams):
+                            opp_pidxs = [pair_lookup[frozenset((ti_idx, oi))] for oi in range(n_teams) if oi != ti_idx]
+                            for di in range(n_teams, len(gdates)):
+                                reqs = [met_before[(p, di)] for p in opp_pidxs]
+                                if any(r is None for r in reqs):
+                                    team_covered[(ti_idx, di)] = 0
+                                else:
+                                    cov = model.NewBoolVar(f"cov_{_safe_name(code)}_{ti_idx}_{di}")
+                                    model.AddMinEquality(cov, reqs)
+                                    team_covered[(ti_idx, di)] = cov
+
+                        # 3. Third+ meeting on date di >= n_teams requires both teams covered
+                        for pidx, (i, j) in enumerate(pairs):
+                            for di in range(n_teams, len(gdates)):
+                                dt = gdates[di]
+                                m_now = ctx["pair_date_meet"].get((code, pidx, dt))
+                                m2_prev = met_twice_before.get((pidx, di))
+                                if m_now is None or m2_prev is None:
+                                    continue
+                                cov_i = team_covered[(i, di)]
+                                cov_j = team_covered[(j, di)]
+                                # Under strict_true: if m_now == 1 and m2_prev == 1, then cov_i == 1 and cov_j == 1
+                                if (isinstance(cov_i, int) and cov_i == 0) or (isinstance(cov_j, int) and cov_j == 0):
+                                    model.Add(m_now + m2_prev <= 1)
+                                else:
+                                    model.Add(m_now + m2_prev - 1 <= cov_i)
+                                    model.Add(m_now + m2_prev - 1 <= cov_j)
+                    else:
+                        # General fallback (when strict_flag is free in Stage 2 or len(gdates) <= n_teams)
+                        met_before = {}
+                        met_twice_before = {}
+                        for pidx in range(len(pairs)):
+                            prev_m1 = None
+                            prev_m2 = None
+                            for di, dt in enumerate(gdates):
+                                met_before[(pidx, di)] = prev_m1
+                                met_twice_before[(pidx, di)] = prev_m2
+                                m_now = ctx["pair_date_meet"].get((code, pidx, dt))
+                                if m_now is None:
+                                    continue
+                                if prev_m1 is None:
+                                    prev_m1 = m_now
+                                else:
+                                    new_m1 = model.NewBoolVar(f"m1_{_safe_name(code)}_{pidx}_{di}")
+                                    model.AddMaxEquality(new_m1, [prev_m1, m_now])
+                                    if prev_m2 is None:
+                                        new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(new_m2 <= prev_m1)
+                                        model.Add(new_m2 <= m_now)
+                                        model.Add(new_m2 >= prev_m1 + m_now - 1)
+                                    else:
+                                        both = model.NewBoolVar(f"mb_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(both <= prev_m1)
+                                        model.Add(both <= m_now)
+                                        model.Add(both >= prev_m1 + m_now - 1)
+                                        new_m2 = model.NewBoolVar(f"m2_{_safe_name(code)}_{pidx}_{di}")
+                                        model.AddMaxEquality(new_m2, [prev_m2, both])
+                                    prev_m1 = new_m1
+                                    prev_m2 = new_m2
+
+                        team_covered = {}
+                        for ti_idx in range(n_teams):
+                            opp_pidxs = [pair_lookup[frozenset((ti_idx, oi))] for oi in range(n_teams) if oi != ti_idx]
+                            for di in range(len(gdates)):
+                                if di < n_teams - 1:
+                                    team_covered[(ti_idx, di)] = 0
+                                    continue
+                                reqs = [met_before[(p, di)] for p in opp_pidxs]
+                                if any(r is None for r in reqs):
+                                    team_covered[(ti_idx, di)] = 0
+                                else:
+                                    cov = model.NewBoolVar(f"cov_{_safe_name(code)}_{ti_idx}_{di}")
+                                    model.AddMinEquality(cov, reqs)
+                                    team_covered[(ti_idx, di)] = cov
+
+                        for pidx, (i, j) in enumerate(pairs):
+                            for di, dt in enumerate(gdates):
+                                m_now = ctx["pair_date_meet"].get((code, pidx, dt))
+                                m2_prev = met_twice_before.get((pidx, di))
+                                if m_now is None or m2_prev is None:
+                                    continue
+                                cov_i = team_covered[(i, di)]
+                                cov_j = team_covered[(j, di)]
+                                is_3rd = model.NewBoolVar(f"is3_{_safe_name(code)}_{pidx}_{di}")
+                                model.Add(is_3rd <= m_now)
+                                model.Add(is_3rd <= m2_prev)
+                                model.Add(is_3rd >= m_now + m2_prev - 1)
+                                if (isinstance(cov_i, int) and cov_i == 0) or (isinstance(cov_j, int) and cov_j == 0):
+                                    model.Add(is_3rd == 0).OnlyEnforceIf(strict_flag)
+                                    ctx["premature_third_vars"].append(is_3rd)
+                                else:
+                                    prem = model.NewBoolVar(f"prem_{_safe_name(code)}_{pidx}_{di}")
+                                    model.Add(prem >= is_3rd - cov_i)
+                                    model.Add(prem >= is_3rd - cov_j)
+                                    model.Add(prem == 0).OnlyEnforceIf(strict_flag)
+                                    ctx["premature_third_vars"].append(prem)
+
+                # Home/Away orientation & chronological alternation (Stage 4)
+                # Compact exact encoding: eliminate redundant hj (hj = m_now - hi), and when pair_count <= 2
+                # under strict alternation, -1 <= 2*sum(hi) - cnt <= 1 is 100% exact with zero OnlyEnforceIf!
+                if include_orientation:
+                    team_home_terms: Dict[str, List[Any]] = defaultdict(list)
+                    team_away_terms: Dict[str, List[Any]] = defaultdict(list)
+
+                    for pidx, (i, j) in enumerate(pairs):
+                        ti, tj = teams[i], teams[j]
+                        pair_hi_list: List[cp_model.IntVar] = []
+                        last_home_i = None
+                        has_met_yet = None
+                        use_compact_max2 = pair_max_two_enforced and ha_alternation_strict
+                        for di, dt in enumerate(gdates):
+                            m_now = ctx["pair_date_meet"].get((code, pidx, dt))
+                            if m_now is None:
+                                continue
+                            hi = model.NewBoolVar(f"hi_{_safe_name(code)}_{pidx}_{di}")
+                            model.Add(hi <= m_now)
+                            ctx["pair_date_home_i"][(code, pidx, dt)] = hi
+                            pair_hi_list.append(hi)
+                            team_home_terms[ti].append(hi)
+                            team_away_terms[tj].append(hi)
+                            team_home_terms[tj].append(m_now - hi)
+                            team_away_terms[ti].append(m_now - hi)
+
+                            if not use_compact_max2:
+                                if last_home_i is not None and has_met_yet is not None:
+                                    if ha_alternation_strict:
+                                        model.Add(hi + last_home_i == 1).OnlyEnforceIf([has_met_yet, m_now])
+                                    else:
+                                        viol = model.NewBoolVar(f"haviol_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(hi + last_home_i + viol >= 1).OnlyEnforceIf([has_met_yet, m_now])
+                                        model.Add(hi + last_home_i - viol <= 1).OnlyEnforceIf([has_met_yet, m_now])
+                                        ctx["ha_alt_violation_vars"].append(viol)
+
+                                    if di < len(gdates) - 1:
+                                        new_last = model.NewBoolVar(f"lhi_{_safe_name(code)}_{pidx}_{di}")
+                                        model.Add(new_last == hi).OnlyEnforceIf(m_now)
+                                        model.Add(new_last == last_home_i).OnlyEnforceIf(m_now.Not())
+                                        new_met = model.NewBoolVar(f"hmy_{_safe_name(code)}_{pidx}_{di}")
+                                        model.AddMaxEquality(new_met, [has_met_yet, m_now])
+                                        last_home_i = new_last
+                                        has_met_yet = new_met
+                                else:
+                                    last_home_i = hi
+                                    has_met_yet = m_now
+
+                        if use_compact_max2 and pair_hi_list:
+                            cnt = ctx["pair_count_vars"][(code, pidx)]
+                            s_hi = sum(pair_hi_list)
+                            model.Add(2 * s_hi - cnt <= 1)
+                            model.Add(2 * s_hi - cnt >= -1)
+
+                    for t in teams:
+                        hc = model.NewIntVar(0, g_eq, f"hc_{_safe_name(code)}_{_safe_name(t)}")
+                        ac = model.NewIntVar(0, g_eq, f"ac_{_safe_name(code)}_{_safe_name(t)}")
+                        model.Add(hc == sum(team_home_terms[t]))
+                        model.Add(ac == sum(team_away_terms[t]))
+                        ctx["home_count_vars"][(code, t)] = hc
+                        ctx["away_count_vars"][(code, t)] = ac
 
             # Practices (Stages 3a, 3c, 3d, 4) — symmetry-free team-slot model
             if include_practices:
@@ -1159,20 +1415,37 @@ def generate_schedule(
                 team_date_prac_vars: Dict[Tuple[str, date], List[cp_model.IntVar]] = defaultdict(list)
 
                 for pidx, ps in enumerate(pslots):
-                    occ = model.NewBoolVar(f"pocc_{_safe_name(code)}_{pidx}")
-                    ctx["prac_slot_occ"][(code, pidx)] = occ
-                    if ps.get("is_overflow"):
-                        ctx["overflow_prac_occ_by_div"][code].append(occ)
+                    if fixed_games is not None:
+                        ps_st = int(ps["start"])
+                        ps_en = ps_st + int(ps["duration"])
+                        if any(ps_st < ge and gs < ps_en for gs, ge in fixed_field_intervals.get((ps["date"], ps["field"]), ())):
+                            continue
                     slot_tvs = []
+                    ps_dt = ps["date"]
+                    ps_is_fri_late = (ps_dt.weekday() == 4 and ps["time"] in late_set)
+                    ps_is_sat_early = (ps_dt.weekday() == 5 and ps["time"] in early_set)
                     for t in teams:
+                        if fixed_games is not None:
+                            if ps_dt in fixed_team_game_dates.get((code, t), ()):
+                                continue
+                            if ps_is_sat_early and (ps_dt - timedelta(days=1)) in fixed_team_late_fri.get((code, t), ()):
+                                continue
+                            if ps_is_fri_late and (ps_dt + timedelta(days=1)) in fixed_team_early_sat.get((code, t), ()):
+                                continue
                         tv = model.NewBoolVar(f"tp_{_safe_name(code)}_{_safe_name(t)}_{pidx}")
                         ctx["team_prac_vars"][(code, t, pidx)] = tv
                         slot_tvs.append(tv)
-                        team_date_prac_vars[(t, ps["date"])].append(tv)
+                        team_date_prac_vars[(t, ps_dt)].append(tv)
                         if ps["phase"] == "pre":
                             team_pre_vars[t].append(tv)
                         else:
                             team_in_vars[t].append(tv)
+                    if not slot_tvs:
+                        continue
+                    occ = model.NewBoolVar(f"pocc_{_safe_name(code)}_{pidx}")
+                    ctx["prac_slot_occ"][(code, pidx)] = occ
+                    if ps.get("is_overflow"):
+                        ctx["overflow_prac_occ_by_div"][code].append(occ)
 
                     # Fields flagged Prefer Solo Practices may host a 1-team practice even when
                     # the division otherwise requires paired practices (permission only, never forced).
@@ -1210,16 +1483,18 @@ def generate_schedule(
                             model.Add(sum(g_on_d) + sum(p_on_d) <= 1)
 
                     # Allowed-date-only streak automaton (max_consecutive_practices in-season)
+                    fg_tdates = fixed_team_game_dates.get((code, t), set()) if fixed_games is not None else set()
                     active_in_dates = [
                         dt for dt in in_season_dates
-                        if ctx["team_date_game_vars"].get((code, t, dt)) or team_date_prac_vars.get((t, dt))
+                        if (dt in fg_tdates) or ctx["team_date_game_vars"].get((code, t, dt)) or team_date_prac_vars.get((t, dt))
                     ]
                     gocc_by_idx: List[Optional[cp_model.IntVar]] = []
                     pocc_by_idx: List[Optional[cp_model.IntVar]] = []
                     prev_streak: Optional[cp_model.IntVar] = None
 
                     for di, dt in enumerate(active_in_dates):
-                        gv = ctx["team_date_game_vars"].get((code, t, dt), [])
+                        is_fixed_g = (dt in fg_tdates)
+                        gv = [] if is_fixed_g else ctx["team_date_game_vars"].get((code, t, dt), [])
                         pv = team_date_prac_vars.get((t, dt), [])
                         gocc = None
                         pocc = None
@@ -1232,7 +1507,9 @@ def generate_schedule(
                         gocc_by_idx.append(gocc)
                         pocc_by_idx.append(pocc)
 
-                        if pocc is not None:
+                        if is_fixed_g:
+                            prev_streak = None
+                        elif pocc is not None:
                             st_var = model.NewIntVar(0, max_streak, f"pstr_{_safe_name(code)}_{_safe_name(t)}_{di}")
                             if prev_streak is None:
                                 model.Add(st_var == pocc)
@@ -1253,32 +1530,37 @@ def generate_schedule(
 
                     # Soft/flex "last event must be a game" indicator
                     if include_last_event_game and active_in_dates:
-                        n_act = len(active_in_dates)
-                        has_game_after: List[Optional[cp_model.IntVar]] = [None] * n_act
-                        for k in range(n_act - 2, -1, -1):
-                            ng = gocc_by_idx[k + 1]
-                            nh = has_game_after[k + 1]
-                            if ng is None:
-                                has_game_after[k] = nh
-                            elif nh is None:
-                                has_game_after[k] = ng
-                            else:
-                                hga = model.NewBoolVar(f"hga_{_safe_name(code)}_{_safe_name(t)}_{k}")
-                                model.Add(hga >= ng)
-                                model.Add(hga >= nh)
-                                model.Add(hga <= ng + nh)
-                                has_game_after[k] = hga
                         ends_on_prac = model.NewBoolVar(f"eop_{_safe_name(code)}_{_safe_name(t)}")
                         ctx["last_event_practice_vars"][(code, t)] = ends_on_prac
-                        for k in range(n_act):
-                            pk = pocc_by_idx[k]
-                            if pk is None:
-                                continue
-                            hga = has_game_after[k]
-                            if hga is None:
-                                model.Add(ends_on_prac >= pk)
-                            else:
-                                model.Add(ends_on_prac >= pk - hga)
+                        if fixed_games is not None:
+                            last_fg = max(fg_tdates) if fg_tdates else None
+                            for k, dt in enumerate(active_in_dates):
+                                pk = pocc_by_idx[k]
+                                if pk is not None and (last_fg is None or dt > last_fg):
+                                    model.Add(ends_on_prac >= pk)
+                        else:
+                            n_act = len(active_in_dates)
+                            has_game_after: List[Optional[cp_model.IntVar]] = [None] * n_act
+                            for k in range(n_act - 2, -1, -1):
+                                ng = gocc_by_idx[k + 1]
+                                nh = has_game_after[k + 1]
+                                if ng is None:
+                                    has_game_after[k] = nh
+                                elif nh is None:
+                                    has_game_after[k] = ng
+                                else:
+                                    hga = model.NewBoolVar(f"hga_{_safe_name(code)}_{_safe_name(t)}_{k}")
+                                    model.AddMaxEquality(hga, [ng, nh])
+                                    has_game_after[k] = hga
+                            for k in range(n_act):
+                                pk = pocc_by_idx[k]
+                                if pk is None:
+                                    continue
+                                hga = has_game_after[k]
+                                if hga is None:
+                                    model.Add(ends_on_prac >= pk)
+                                else:
+                                    model.Add(ends_on_prac >= pk - hga)
 
                     # Optional Date-Window Rules: per-team max practices per ISO week within window
                     for dwr in config.date_window_rules_for(code):
@@ -1306,14 +1588,18 @@ def generate_schedule(
                     # Optional max events per team per ISO week
                     if config.max_events_per_team_per_week is not None:
                         by_week: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
+                        fg_by_week: Dict[Tuple[int, int], int] = defaultdict(int)
                         for dt in all_event_dates:
                             iso = dt.isocalendar()
                             wk = (iso[0], iso[1])
-                            by_week[wk].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
+                            if dt in fg_tdates:
+                                fg_by_week[wk] += 1
+                            else:
+                                by_week[wk].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
                             by_week[wk].extend(team_date_prac_vars.get((t, dt), []))
-                        for wvars in by_week.values():
+                        for wk, wvars in by_week.items():
                             if wvars:
-                                model.Add(sum(wvars) <= int(config.max_events_per_team_per_week))
+                                model.Add(sum(wvars) <= max(0, int(config.max_events_per_team_per_week) - fg_by_week[wk]))
 
                 # Fri-late -> Sat-early rest including practices
                 for dt in all_event_dates:
@@ -1324,21 +1610,21 @@ def generate_schedule(
                                 fri_p = [
                                     ctx["team_prac_vars"][(code, t, pidx)]
                                     for pidx, ps in enumerate(pslots)
-                                    if ps["date"] == dt and ps["time"] in late_set
+                                    if ps["date"] == dt and ps["time"] in late_set and (code, t, pidx) in ctx["team_prac_vars"]
                                 ]
                                 sat_p = [
                                     ctx["team_prac_vars"][(code, t, pidx)]
                                     for pidx, ps in enumerate(pslots)
-                                    if ps["date"] == sat and ps["time"] in early_set
+                                    if ps["date"] == sat and ps["time"] in early_set and (code, t, pidx) in ctx["team_prac_vars"]
                                 ]
-                                fri_g = [
+                                fri_g = [] if fixed_games is not None else [
                                     ctx["game_vars"][(code, pidx, sidx)]
                                     for pidx, (i, j) in enumerate(pairs)
                                     if teams[i] == t or teams[j] == t
                                     for sidx, s in enumerate(slots)
                                     if s["date"] == dt and s["time"] in late_set
                                 ]
-                                sat_g = [
+                                sat_g = [] if fixed_games is not None else [
                                     ctx["game_vars"][(code, pidx, sidx)]
                                     for pidx, (i, j) in enumerate(pairs)
                                     if teams[i] == t or teams[j] == t
@@ -1349,6 +1635,28 @@ def generate_schedule(
                                     model.Add(sum(fri_p) + sum(fri_g) + sum(sat_p) + sum(sat_g) <= 1)
 
         # Global physical field NoOverlap across all divisions
+        # Track (start, end, occ) per (date, field) for LP-tightening time-point cliques
+        slot_occs_by_df: Dict[Tuple[date, str], List[Tuple[int, int, Any]]] = defaultdict(list)
+        for _code, _s, _occ in ctx["game_slot_occs"]:
+            slot_occs_by_df[(_s["date"], _s["field"])].append((_s["start"], _s["start"] + _s["duration"], _occ))
+        if include_practices:
+            for (_code, _pidx), _occ in ctx["prac_slot_occ"].items():
+                _ps = prac_slots[_code][_pidx]
+                slot_occs_by_df[(_ps["date"], _ps["field"])].append((_ps["start"], _ps["start"] + _ps["duration"], _occ))
+        for _df_items in slot_occs_by_df.values():
+            if len(_df_items) < 2:
+                continue
+            # Check maximal cliques at each unique start time
+            _starts = sorted({st for st, _, _ in _df_items})
+            _seen_cliques: Set[Tuple[int, ...]] = set()
+            for _t in _starts:
+                _active = [occ for st, en, occ in _df_items if st <= _t < en]
+                if len(_active) >= 2:
+                    _key = tuple(id(v) for v in _active)
+                    if _key not in _seen_cliques:
+                        _seen_cliques.add(_key)
+                        model.AddAtMostOne(_active)
+
         for ivs in ctx["physical_intervals"].values():
             if len(ivs) > 1:
                 model.AddNoOverlap(ivs)
@@ -1390,6 +1698,13 @@ def generate_schedule(
 
     stage_timings["stage2_third_meeting"] = round(time.perf_counter() - t2, 3)
 
+    def _extract_fixed_games(slv: cp_model.CpSolver, c: Dict[str, Any]) -> Set[Tuple[str, int, int]]:
+        if c.get("fixed_games") is not None:
+            return set(c["fixed_games"])
+        return {k for k, v in c.get("game_vars", {}).items() if slv.Value(v) == 1}
+
+    active_fixed_games: Set[Tuple[str, int, int]] = _extract_fixed_games(s2_solver, s2_ctx)
+
     # -----------------------------------------------------------------------
     # Stage 3a: Maximize equal preseason & in-season practices + ordered flex
     # -----------------------------------------------------------------------
@@ -1398,16 +1713,20 @@ def generate_schedule(
     def _solve_stage3a(
         prev_solver: Optional[cp_model.CpSolver] = None,
         prev_ctx: Optional[Dict[str, Any]] = None,
+        use_fixed_games: bool = True,
+        time_cap: Optional[float] = None,
     ):
         m, c = _build_model(
             include_practices=True,
-            include_third_meeting=True,
+            include_third_meeting=not use_fixed_games,
             strict_fixed=strict_fixed,
+            fixed_games=active_fixed_games if use_fixed_games else None,
         )
         _add_hint_from_solver(m, prev_solver, prev_ctx, c)
         p_expr = sum(c["pre_prac_count"].values()) + sum(c["in_prac_count"].values())
         m.Maximize(p_expr)
-        slv = _make_solver(min(60.0, stage_time_limit_sec))
+        lim = time_cap if time_cap is not None else min(15.0 if use_fixed_games else 60.0, stage_time_limit_sec)
+        slv = _make_solver(lim)
         st = slv.Solve(m)
         if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             raise RuntimeError(f"Stage 3a failed with status {slv.StatusName(st)}.")
@@ -1485,6 +1804,17 @@ def generate_schedule(
                     "flexed_practices": (s3_pre[c], s3_in[c]),
                 })
 
+    if _short_practice_divs(s3_pre, s3_in):
+        try:
+            jm, jc, jslv, jst, jpre, jin = _solve_stage3a(
+                s3_solver, s3_ctx, use_fixed_games=False, time_cap=min(30.0, stage_time_limit_sec)
+            )
+            if (sum(jpre.values()) + sum(jin.values())) > (sum(s3_pre.values()) + sum(s3_in.values())):
+                s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = jm, jc, jslv, jst, jpre, jin
+                active_fixed_games = _extract_fixed_games(jslv, jc)
+        except RuntimeError:
+            pass
+
     stage_timings["stage3a_practices"] = round(time.perf_counter() - t3a, 3)
 
     # -----------------------------------------------------------------------
@@ -1496,21 +1826,47 @@ def generate_schedule(
     if config.flex.soft_last_event_is_game:
         s3d_model, s3d_ctx = _build_model(
             include_practices=True,
-            include_third_meeting=True,
+            include_third_meeting=False,
             strict_fixed=strict_fixed,
             include_last_event_game=True,
             fixed_pre_practices=s3_pre,
             fixed_in_practices=s3_in,
+            fixed_games=active_fixed_games,
         )
         _add_hint_from_solver(s3d_model, s3_solver, s3_ctx, s3d_ctx)
         if s3d_ctx["last_event_practice_vars"]:
             s3d_model.Minimize(sum(s3d_ctx["last_event_practice_vars"].values()))
-            s3d_solver = _make_solver(stage_time_limit_sec)
+            s3d_solver = _make_solver(min(15.0, stage_time_limit_sec))
             s3d_status = s3d_solver.Solve(s3d_model)
             if s3d_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                 best_last_prac_count = sum(
                     int(s3d_solver.Value(v)) for v in s3d_ctx["last_event_practice_vars"].values()
                 )
+                # If fixed-games left teams ending on a practice, run one bounded joint check
+                # so games on the final week can shift to eliminate last-event practices.
+                if best_last_prac_count > 0:
+                    j3d_model, j3d_ctx = _build_model(
+                        include_practices=True,
+                        include_third_meeting=True,
+                        strict_fixed=strict_fixed,
+                        include_last_event_game=True,
+                        fixed_pre_practices=s3_pre,
+                        fixed_in_practices=s3_in,
+                        fixed_games=None,
+                    )
+                    _add_hint_from_solver(j3d_model, s3d_solver, s3d_ctx, j3d_ctx)
+                    j3d_model.Minimize(sum(j3d_ctx["last_event_practice_vars"].values()))
+                    j3d_solver = _make_solver(min(20.0, stage_time_limit_sec))
+                    j3d_model.Add(sum(j3d_ctx["last_event_practice_vars"].values()) <= best_last_prac_count)
+                    j3d_status = j3d_solver.Solve(j3d_model)
+                    if j3d_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                        j_cnt = sum(
+                            int(j3d_solver.Value(v)) for v in j3d_ctx["last_event_practice_vars"].values()
+                        )
+                        if j_cnt < best_last_prac_count:
+                            best_last_prac_count = j_cnt
+                            s3d_model, s3d_ctx, s3d_solver, s3d_status = j3d_model, j3d_ctx, j3d_solver, j3d_status
+                            active_fixed_games = _extract_fixed_games(j3d_solver, j3d_ctx)
             else:
                 s3d_solver, s3d_ctx, s3d_status = s3_solver, s3_ctx, s3_status
     best_ov_game_cap: Dict[str, int] = {}
@@ -1522,10 +1878,10 @@ def generate_schedule(
     t4 = time.perf_counter()
     ha_relaxed = False
 
-    def _run_stage4(strict_ha: bool):
+    def _run_stage4(strict_ha: bool, use_fixed_games: bool = True):
         m, c = _build_model(
             include_practices=True,
-            include_third_meeting=True,
+            include_third_meeting=not use_fixed_games,
             strict_fixed=strict_fixed,
             include_orientation=True,
             ha_alternation_strict=strict_ha,
@@ -1533,6 +1889,7 @@ def generate_schedule(
             fixed_pre_practices=s3_pre,
             fixed_in_practices=s3_in,
             fixed_overflow_game_cap=best_ov_game_cap or None,
+            fixed_games=active_fixed_games if use_fixed_games else None,
         )
         _add_hint_from_solver(m, s3d_solver, s3d_ctx, c)
         if config.flex.soft_last_event_is_game and c["last_event_practice_vars"] and best_last_prac_count is not None:
@@ -1575,15 +1932,27 @@ def generate_schedule(
                 teams_list = div_map[code].teams
                 pairs = pairs_by_div[code]
                 slots = game_slots[code]
-                for pidx, (i, j) in enumerate(pairs):
-                    if teams_list[i] == t or teams_list[j] == t:
-                        for sidx, s in enumerate(slots):
-                            v = c["game_vars"].get((code, pidx, sidx))
-                            if v is not None:
-                                st_m = int(s["start"]) if "start" in s else time_to_minutes(s["time"])
-                                team_day_events[(t, s["date"])].append(
-                                    (v, st_m, st_m + int(s["duration"]), ("G", code, pidx, sidx))
-                                )
+                if c.get("fixed_games") is not None:
+                    for fg_code, pidx, sidx in c["fixed_games"]:
+                        if fg_code != code:
+                            continue
+                        i, j = pairs[pidx]
+                        if teams_list[i] == t or teams_list[j] == t:
+                            s = slots[sidx]
+                            st_m = int(s["start"]) if "start" in s else time_to_minutes(s["time"])
+                            team_day_events[(t, s["date"])].append(
+                                (1, st_m, st_m + int(s["duration"]), ("G", code, pidx, sidx))
+                            )
+                else:
+                    for pidx, (i, j) in enumerate(pairs):
+                        if teams_list[i] == t or teams_list[j] == t:
+                            for sidx, s in enumerate(slots):
+                                v = c["game_vars"].get((code, pidx, sidx))
+                                if v is not None:
+                                    st_m = int(s["start"]) if "start" in s else time_to_minutes(s["time"])
+                                    team_day_events[(t, s["date"])].append(
+                                        (v, st_m, st_m + int(s["duration"]), ("G", code, pidx, sidx))
+                                    )
                 pslots = prac_slots[code]
                 for psidx, ps in enumerate(pslots):
                     v = c["team_prac_vars"].get((code, t, psidx))
@@ -1628,6 +1997,7 @@ def generate_schedule(
                                 for vars1, ov_vars2 in pair_constraints:
                                     m.Add(sum(vars1) + sum(ov_vars2) <= 1 + ov)
                                 coach_conflict_vars.append(ov)
+        c["coach_conflict_vars"] = coach_conflict_vars
 
         obj = (
             100 * sum(c["pair_used_vars"].values())
@@ -1650,7 +2020,16 @@ def generate_schedule(
         st = slv.Solve(m)
         return m, c, slv, st
 
-    s4_model, s4_ctx, s4_solver, s4_status = _run_stage4(strict_ha=True)
+    s4_model, s4_ctx, s4_solver, s4_status = _run_stage4(strict_ha=True, use_fixed_games=True)
+    _fg_coach_rem = (
+        sum(int(s4_solver.Value(v)) for v in s4_ctx.get("coach_conflict_vars", []))
+        if s4_status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+        else 0
+    )
+    if s4_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE) or _fg_coach_rem > 0:
+        jm4, jc4, jslv4, jst4 = _run_stage4(strict_ha=True, use_fixed_games=False)
+        if jst4 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            s4_model, s4_ctx, s4_solver, s4_status = jm4, jc4, jslv4, jst4
     if s4_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE) and config.flex.active_ha_alternation_flex():
         ha_relaxed = True
         s4_model, s4_ctx, s4_solver, s4_status = _run_stage4(strict_ha=False)
@@ -1674,10 +2053,12 @@ def generate_schedule(
         teams = d.teams
         pairs = pairs_by_div[code]
         slots = game_slots[code]
+        fg_set = s4_ctx.get("fixed_games")
         for pidx, (i, j) in enumerate(pairs):
             ti, tj = teams[i], teams[j]
             for sidx, s in enumerate(slots):
-                if s4_solver.Value(s4_ctx["game_vars"][(code, pidx, sidx)]) == 1:
+                is_g = ((code, pidx, sidx) in fg_set) if fg_set is not None else (s4_solver.Value(s4_ctx["game_vars"][(code, pidx, sidx)]) == 1)
+                if is_g:
                     hi_var = s4_ctx["pair_date_home_i"].get((code, pidx, s["date"]))
                     is_i_home = (s4_solver.Value(hi_var) == 1) if hi_var is not None else True
                     se_matches = [
@@ -1701,7 +2082,7 @@ def generate_schedule(
 
         pslots = prac_slots[code]
         for pidx, ps in enumerate(pslots):
-            assigned = [t for t in teams if s4_solver.Value(s4_ctx["team_prac_vars"][(code, t, pidx)]) == 1]
+            assigned = [t for t in teams if (code, t, pidx) in s4_ctx["team_prac_vars"] and s4_solver.Value(s4_ctx["team_prac_vars"][(code, t, pidx)]) == 1]
             if not assigned:
                 continue
             rows.append({
