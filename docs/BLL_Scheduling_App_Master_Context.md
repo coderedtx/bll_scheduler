@@ -141,3 +141,17 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 # RESEND_API_KEY=...            # Alternative free-tier email provider
 # XAI_API_KEY=...               # Optional: enables live Grok LLM in Ask the Scheduler (About the Scheduler tab)
 ```
+
+## 8. Pre-Solve Capacity Check (Dec 29, 2026)
+
+`bll_scheduler/capacity.py` adds `check_capacity(cfg) -> CapacityReport`, a counting-only pre-check (no CP-SAT, well under a second) that is the **first thing the model checks and reports**. It reuses the solver's slot builders and the config's date-blocking rules, so its counts match what the solver sees.
+
+- **Team-days:** per league, each team's open event days (allowed days, blackouts, Spring Break, practice-only nights, No Other Events, Date-Window allowed game days, plus scrimmage and non-standing special-event dates) versus required events (official games, non-standing special games, scrimmages, in-season practice target), with one event per team per day. A weekly DP also applies Date-Window max games/practices per week and reports the most in-season practices a team can fit after its games.
+- **Game slots:** per shared game-field group, compatible slots (physical overlap plus the same-field spacing matrix) versus games needed, including scrimmages and non-standing special games. Overflow game fields are noted when they would cover a shortfall.
+- **Window crunches:** scrimmage and non-standing special-event windows, grouped when leagues share a field on overlapping dates, versus slots inside the window.
+- **Practice slots:** per shared practice-field group, in-season non-overlapping practice slots × 2 teams, minus slots displaced by games on those fields. Prefer Solo Practices is noted as lowering throughput but is never treated as a hard limit.
+- **Severity:** Impossible (needs > available), Tight (needs ≥ 85% of available), OK. Each finding is one plain-English sentence with the numbers and a suggested fix.
+- **Future hooks:** `extra_game_fields_by_league` counts a league's secondary game fields in its field group, and `field_minimums` (`FieldMinimum`) checks a "minimum games per team at field X" requirement. Neither is used by default.
+- **Where it shows:** `generate_schedule()` runs it first and stores it on `SolveResult.capacity_report` (and `schedule_df.attrs["capacity_report"]`) without blocking the solve. The sidebar **Solve Schedule** section shows the Capacity Check panel before **Generate Schedule**. **Dashboard** and **Season Inputs** have a **Run Capacity Check** button. The Rules Compliance Report (Dashboard and Excel export) starts with the Capacity Check rows. **About the Scheduler** describes it.
+- The check compares targets with raw capacity. It does not model the order in which the solver places games, practices, and scrimmages, so a window that is OK on raw slots can still end short when earlier stages fill it first.
+

@@ -59,6 +59,8 @@ class SolveResult:
     stage_timings: Dict[str, float]
     flex_log: List[Dict[str, Any]]
     attrs: Dict[str, Any]
+    # Pre-solve capacity check (runs before any CP-SAT stage; never blocks solving).
+    capacity_report: Optional[Any] = None
 
 
 def _safe_name(s: str) -> str:
@@ -747,7 +749,10 @@ def generate_schedule(
     """
     config.validate_or_raise()
     t_total_start = time.perf_counter()
-    stage_timings: Dict[str, float] = {}
+    # First thing the model checks: quick counting-only capacity pre-check.
+    from .capacity import check_capacity
+    capacity_report = check_capacity(config)
+    stage_timings: Dict[str, float] = {"capacity_check": capacity_report.runtime_seconds}
     flex_log: List[Dict[str, Any]] = []
 
     divs: List[DivisionConfig] = list(config.divisions)
@@ -2171,6 +2176,7 @@ def generate_schedule(
         "scrimmages_scheduled": sum(1 for r in non_standing_rows if r.get("Type") == "Scrimmage"),
         "exhibitions_scheduled": len(rice_rows) + sum(1 for r in non_standing_rows if r.get("Type") == "Exhibition"),
         "total_solve_seconds": total_sec,
+        "capacity_report": capacity_report.to_dict(),
     }
     sched_df.attrs.update(attrs)
     return SolveResult(
@@ -2179,4 +2185,5 @@ def generate_schedule(
         stage_timings=stage_timings,
         flex_log=flex_log,
         attrs=attrs,
+        capacity_report=capacity_report,
     )

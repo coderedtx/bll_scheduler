@@ -123,6 +123,47 @@ def _inject_brand_css(primary_color: str) -> None:
     )
 
 
+
+def _render_capacity_panel(report, show_ok: bool = False) -> None:
+    """Color-coded Capacity Check lines (Impossible / Tight / OK)."""
+    if report is None:
+        return
+    st.markdown("#### Capacity Check")
+    overall = report.overall
+    if overall == "Impossible":
+        st.error(report.summary_line())
+    elif overall == "Tight":
+        st.warning(report.summary_line())
+    else:
+        st.success(report.summary_line())
+    shown = 0
+    for f in sorted(report.findings, key=lambda f: {"Impossible": 0, "Tight": 1, "OK": 2}.get(f.severity, 3)):
+        if f.severity == "OK" and not show_ok:
+            continue
+        text = f.line()
+        if f.severity == "Impossible":
+            st.error(text)
+        elif f.severity == "Tight":
+            st.warning(text)
+        else:
+            st.success(text)
+        shown += 1
+    if not show_ok:
+        ok_lines = [f.line() for f in report.findings if f.severity == "OK"]
+        if ok_lines:
+            with st.expander(f"Show {len(ok_lines)} OK item(s)"):
+                for line in ok_lines:
+                    st.success(line)
+    st.caption(f"Counting-only pre-check, finished in {report.runtime_seconds:.2f}s. It does not block solving.")
+
+
+def _capacity_for(cfg):
+    from bll_scheduler.capacity import check_capacity
+    try:
+        return check_capacity(cfg)
+    except Exception:
+        return None
+
 def _render_sidebar() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     with st.sidebar:
@@ -191,6 +232,8 @@ def _render_sidebar() -> None:
 
         st.divider()
         st.subheader("2. Solve Schedule")
+        # Capacity Check is the first thing shown before the solver runs.
+        _render_capacity_panel(_capacity_for(st.session_state["season_config"]))
         polish_sec = st.slider(
             "Fairness Polish Time (sec)",
             min_value=5,
@@ -235,6 +278,12 @@ def _render_sidebar() -> None:
 def _render_dashboard_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+
+    if st.button("Run Capacity Check", key="dash_capacity_btn"):
+        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
+    _manual_cap = st.session_state.get("capacity_report_manual")
+    if _manual_cap is not None:
+        _render_capacity_panel(_manual_cap, show_ok=True)
 
     if sched_df is None or sched_df.empty:
         st.info(
@@ -303,6 +352,10 @@ def _render_dashboard_tab() -> None:
             st.bar_chart(fu)
 
     cur_gl = guidelines.get_current_guidelines()
+    _solved_cap = getattr(st.session_state.get("solve_result"), "capacity_report", None)
+    if _solved_cap is not None and _manual_cap is None:
+        _render_capacity_panel(_solved_cap)
+
     st.subheader("Full Rules Compliance Report")
     st.caption(f"Evaluated against Master Guidelines **{cur_gl['version_label']}** — [Open in Google Drive]({cur_gl['drive_doc_url']})")
     st.dataframe(rules_df, width="stretch", hide_index=True)
@@ -311,6 +364,10 @@ def _render_dashboard_tab() -> None:
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     st.subheader("Season Inputs — Direct Configuration Editor")
+    if st.button("Run Capacity Check", key="inputs_capacity_btn"):
+        st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
+    if st.session_state.get("capacity_report_inputs") is not None:
+        _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
     st.caption(
         "Edit any season parameter directly here, apply it to the live solver, "
         "and optionally download the updated configuration as a reusable Excel workbook (.xlsx)."

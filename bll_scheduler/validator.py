@@ -561,7 +561,34 @@ def build_rules_report(schedule_df: pd.DataFrame, config: SeasonConfig) -> pd.Da
     attrs = getattr(schedule_df, "attrs", {}) or {}
     flex_activated = attrs.get("flex_rules_activated") or []
 
-    rows = [
+    rows = []
+    # Pre-solve Capacity Check first (use the report attached by generate_schedule when present).
+    try:
+        from .capacity import check_capacity
+        cap = attrs.get("capacity_report")
+        if not isinstance(cap, dict):
+            cap = check_capacity(config).to_dict()
+        rows.append({
+            "Rule": "Pre-Solve Capacity Check",
+            "Category": "Pre-check",
+            "Status": {"Impossible": "Fail", "Tight": "Warn"}.get(cap.get("overall"), "Pass"),
+            "Details": cap.get("summary", ""),
+        })
+        for f in cap.get("findings", []):
+            if f.get("severity") == "OK":
+                continue
+            detail = f.get("message", "")
+            if f.get("suggestion"):
+                detail += " Suggested fix: " + f["suggestion"]
+            rows.append({
+                "Rule": f"Capacity Check — {f.get('scope', '')}",
+                "Category": "Pre-check",
+                "Status": "Fail" if f.get("severity") == "Impossible" else "Warn",
+                "Details": detail,
+            })
+    except Exception:
+        pass
+    rows += [
         {
             "Rule": "Equal Regular-Season Games",
             "Category": "Hard",
