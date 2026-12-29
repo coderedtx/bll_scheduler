@@ -613,6 +613,28 @@ ABOUT_FLEX_RULES: List[tuple] = [
 ]
 
 
+ABOUT_SOFT_FLEX_TAB: List[tuple] = [
+    ("Soft and Flex Rules tab:", "An optional workbook tab, also editable in Season Inputs, listing general soft and flex rules one per row with Yes/No toggles, min/target/max ranges, a Priority (Must / Strongly prefer / Nice to have), and a Bend Order; a missing or blank tab keeps the previous behavior."),
+    ("Games and in-season practices per team:", "Min / Target / Max per league; the Target is what the solver aims for, and the capacity check treats falling short of the Min as Impossible and falling short of the Target as Tight."),
+    ("Scrimmages per team:", "Min / Target / Max scrimmages per league, plus 'Place scrimmages before practices' (read but not yet enforced)."),
+    ("Max activities per team per week:", "Caps games plus practices per team in one week for a league (enforced)."),
+    ("Weeknight assignment:", "Fixed one weeknight per team all season (read but not yet enforced) or Rotate N of listed nights per team per week (enforced), with an option that the league uses all listed nights every week."),
+    ("Minimum games per team at a named field:", "Checked by the capacity check, with the fallback order stored in Notes; placement and fallback are read but not yet enforced."),
+    ("Saturday field/time arrangement:", "Free-text arrangement per league, read but not yet enforced."),
+    ("Weekday start times:", "Replaces a league's weekday start times, for example Tee Ball at 5:15 and 6:30 (enforced)."),
+    ("Last event of season must be a game:", "Soft rule; Yes/No turns the existing soft preference on or off."),
+    ("Bye-team practice after last Saturday game:", "Default No; read but not yet enforced."),
+    ("Multi-team coach overlap avoidance:", "Soft rule; No turns the avoidance off."),
+    ("Overflow practice fields allowed:", "Per league; No stops that league from using its overflow practice fields."),
+    ("Practice-only nights still allow other leagues' games:", "Yes matches current behavior; No is read but not yet enforced."),
+    ("Opening Day blocks practices too:", "Per league; No lets that league practice during its 'No Other Events' dates such as Opening Day."),
+    ("Rainouts move practices before games:", "Yes keeps the practice-first rainout preference; No weighs moved games and practices equally."),
+    ("Prefer solo practices:", "Reference only; the per-field toggle stays on Fields & Rules. Nice to have, first in the bend order."),
+    ("Strict opponent rotation / balance:", "Nice to have, second in the bend order; read but not yet enforced as a setting."),
+    ("Bend order:", "Lists the order in which soft rules and flex levers are given up; the existing flex levers keep their current order unless a row moves one."),
+]
+
+
 def _about_bullets(items: List[tuple]) -> str:
     return "\n".join(f"- **{label}** {text}" for label, text in items)
 
@@ -632,6 +654,8 @@ def render_about_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> Non
     st.markdown(_about_bullets(ABOUT_SOFT_PREFERENCES))
     st.markdown("**Ordered Flex Rules (Fallback Only)**")
     st.markdown(_about_bullets(ABOUT_FLEX_RULES))
+    st.markdown("**Soft and Flex Rules Tab (Optional)**")
+    st.markdown(_about_bullets(ABOUT_SOFT_FLEX_TAB))
 
     st.subheader("Quick Links")
     q1, q2, q3 = st.columns(3)

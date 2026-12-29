@@ -155,6 +155,17 @@ class CapacityReport:
         }
 
 
+def _severity_with_min(target: float, minimum: Optional[float], available: float) -> str:
+    """Soft and Flex ranges: Impossible only when even the Min cannot fit; below Target is Tight."""
+    if minimum is None or minimum >= target:
+        return _severity(target, available)
+    if minimum > available:
+        return IMPOSSIBLE
+    if available < target:
+        return TIGHT
+    return _severity(target, available)
+
+
 def _severity(needed: float, available: float) -> str:
     if needed > available:
         return IMPOSSIBLE
@@ -433,6 +444,41 @@ def _run_checks(
     extra_game_fields_by_league: Mapping[str, Sequence[str]],
     field_minimums: List[FieldMinimum],
 ) -> None:
+    from .soft_flex import FIELD_MIN, GAMES, PRACTICES, find_rule
+
+    sf_active = bool(getattr(config, "soft_flex_rules", None))
+    field_minimums = list(field_minimums)
+    def _fallback_note(notes: str) -> str:
+        txt = str(notes or "")
+        i = txt.lower().find("fallback order:")
+        if i < 0:
+            return ""
+        rest = txt[i:]
+        j = rest.find(". ")
+        return rest[:j] if j > 0 else rest.rstrip(".")
+
+    _sf_field_mins = False
+    if sf_active and not field_minimums:
+        _sf_field_mins = True
+        for r in getattr(config, "soft_flex_rules", []) or []:
+            if r.rule == FIELD_MIN and r.field_name and (r.min_value or 0) > 0:
+                league_all = str(r.league or "All").strip().lower() in {"all", "all leagues", "any", ""}
+                for d0 in config.divisions:
+                    if league_all or r.applies_to(d0.code):
+                        field_minimums.append(FieldMinimum(
+                            league=d0.code, field=r.field_name,
+                            min_games_per_team=int(r.min_value or 1),
+                            notes=_fallback_note(r.notes),
+                        ))
+
+    def _min_for(key: str, code: str) -> Optional[int]:
+        if not sf_active:
+            return None
+        r = find_rule(config, key, code)
+        if r is None or r.min_value is None:
+            return None
+        return int(r.min_value)
+
     divs = list(config.divisions)
     div_map = config.division_map()
 
@@ -479,6 +525,13 @@ def _run_checks(
 
         # (a) all events vs all open days
         sev = _severity(required, open_days)
+        gmin = _min_for(GAMES, code)
+        pmin = _min_for(PRACTICES, code)
+        if (gmin is not None and gmin < games) or (pmin is not None and pmin < pracs):
+            required_min = (gmin if gmin is not None else games) + specials + scrims + (pmin if pmin is not None else pracs)
+            sev_rng = _severity_with_min(required, required_min, open_days)
+            if sev == IMPOSSIBLE and sev_rng != IMPOSSIBLE:
+                sev = sev_rng
         if sev == IMPOSSIBLE:
             msg = (f"{code}: each team needs {required} events ({parts_txt}) but has only "
                    f"{_plural(open_days, 'open day')} — impossible as entered.")
@@ -495,6 +548,8 @@ def _run_checks(
 
         # (b) official games vs game days
         sev_g = _severity(games, game_days)
+        if gmin is not None and gmin < games and sev_g == IMPOSSIBLE:
+            sev_g = _severity_with_min(games, gmin, game_days)
         if sev_g != OK:
             if sev_g == IMPOSSIBLE:
                 msg = (f"{code}: each team needs {games} official games but has only "
@@ -532,6 +587,8 @@ def _run_checks(
                 ))
         else:
             sev_p = _severity(pracs, max_prac)
+            if pmin is not None and pmin < pracs and sev_p == IMPOSSIBLE:
+                sev_p = _severity_with_min(pracs, pmin, max_prac)
             if sev_p != OK or has_caps:
                 if sev_p == IMPOSSIBLE:
                     msg = (f"{code}: after placing {games} games{extras}, each team can fit at most {max_prac} "
@@ -569,8 +626,11 @@ def _run_checks(
     for code, fs in (extra_game_fields_by_league or {}).items():
         for f in fs or []:
             secondary[code].add(_fk(f))
-    for fm in field_minimums:
-        secondary[fm.league].add(_fk(fm.field))
+    # Field minimums from the Soft and Flex Rules tab are checked on their own (below) and do not
+    # merge field groups; minimums passed explicitly by a caller keep the original grouping.
+    if not _sf_field_mins:
+        for fm in field_minimums:
+            secondary[fm.league].add(_fk(fm.field))
     for div in divs:
         allf = sorted(league_fields[div.code] | secondary.get(div.code, set()))
         for f in allf:
@@ -666,7 +726,7 @@ def _run_checks(
             "severity": sev,
         })
 
-        for fm in field_minimums:
+        for fm in ([] if _sf_field_mins else field_minimums):
             if fm.league not in leagues or fm.league not in div_map:
                 continue
             div = div_map[fm.league]
@@ -679,7 +739,42 @@ def _run_checks(
                 fsev, "field_minimum", f"{fm.league}@{fm.field}",
                 f"{fm.league}: at least {fm.min_games_per_team} game(s) per team at {fm.field} needs {fneed} games, "
                 f"and {fm.field} offers {favail} slot(s) on {fm.league}'s playable dates — "
-                f"{'OK' if fsev == OK else fsev.lower()}.",
+                f"{'OK' if fsev == OK else fsev.lower()}." + (f" {fm.notes} (stored; placement not yet enforced)." if fm.notes else ""),
+                "Allow more dates/times at that field or lower the minimum." if fsev != OK else "",
+                fneed, favail,
+            ))
+
+    if _sf_field_mins:
+        for fm in field_minimums:
+            div = div_map.get(fm.league)
+            if div is None:
+                continue
+            fkey = _fk(fm.field)
+            base = build_division_game_slots(config, div)
+            fslots = [s for s in base if _fk(s["field"]) == fkey]
+            if not fslots:
+                # Named field is not one of the league's own game fields: use the league's own
+                # game dates/times placed on that field as the available slots.
+                seen = set()
+                for s in base:
+                    if (s["date"], s["time"]) in seen:
+                        continue
+                    seen.add((s["date"], s["time"]))
+                    fslots.append(dict(s, field=fm.field, league=div.code))
+            favail = _max_compatible_games(config, fslots)
+            fneed = _games_needed(len(div.teams), int(fm.min_games_per_team))
+            fsev = _severity(fneed, favail)
+            others = sorted({
+                d2.code for d2 in divs if d2.code != fm.league
+                and fkey in {_fk(f) for f in list(d2.game_fields) + list(d2.practice_fields)}
+            })
+            share = f" {fm.field} is also used by {', '.join(others)}, so not every slot there is free for {fm.league}." if others else ""
+            report.findings.append(CapacityFinding(
+                fsev, "field_minimum", f"{fm.league}@{fm.field}",
+                f"{fm.league}: at least {fm.min_games_per_team} game(s) per team at {fm.field} needs {fneed} games, "
+                f"and {fm.field} offers up to {favail} slot(s) on {fm.league}'s playable dates — "
+                f"{'OK' if fsev == OK else fsev.lower()}.{share}"
+                + (f" {fm.notes} (stored; placement not yet enforced)." if fm.notes else ""),
                 "Allow more dates/times at that field or lower the minimum." if fsev != OK else "",
                 fneed, favail,
             ))

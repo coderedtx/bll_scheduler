@@ -854,11 +854,17 @@ def reoptimize_minimal_disruption(
 
         # Primary: avoid disrupting bystander teams' GAMES, then their practices;
         # Secondary: minimize moved games, then moved practices (practices absorb rainouts first).
+        # Soft and Flex Rules tab: 'Rainouts: move practices before games' = No weighs them equally.
+        _w_bystander_prac, _w_moved_prac = 5000, 600
+        if getattr(config, "soft_flex_rules", None):
+            from .soft_flex import rainouts_prefer_practices
+            if not rainouts_prefer_practices(config):
+                _w_bystander_prac, _w_moved_prac = 25000, 4000
         model.Minimize(
             25000 * sum(bystander_game_affected_vars.values())
-            + 5000 * sum(bystander_practice_affected_vars.values())
+            + _w_bystander_prac * sum(bystander_practice_affected_vars.values())
             + 4000 * sum(moved_game_vars)
-            + 600 * sum(moved_practice_vars)
+            + _w_moved_prac * sum(moved_practice_vars)
             + 100 * sum(overflow_occ_vars)
             + 20 * sum(last_prac_vars)
             + 5 * sum(ha_imb_vars)

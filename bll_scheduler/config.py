@@ -1069,6 +1069,8 @@ class SeasonConfig:
     rice_day: RiceDayConfig = field(default_factory=RiceDayConfig)
     # Optional mid-season date-window cadence overrides (allowed game days + weekly caps).
     date_window_rules: List[DateWindowRule] = field(default_factory=list)
+    # Optional 'Soft and Flex Rules' tab rows (empty = previous behavior).
+    soft_flex_rules: List[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         normalized: List[CoachAssignment] = []
@@ -1083,6 +1085,8 @@ class SeasonConfig:
         self.special_events = [SpecialEventRule.from_dict(e) for e in (self.special_events or [])]
         self.rice_day = RiceDayConfig.from_dict(self.rice_day)
         self.date_window_rules = [DateWindowRule.from_dict(r) for r in (self.date_window_rules or [])]
+        from .soft_flex import SoftFlexRule
+        self.soft_flex_rules = [SoftFlexRule.from_dict(r) for r in (self.soft_flex_rules or [])]
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -1146,6 +1150,14 @@ class SeasonConfig:
         if include_special_blocks:
             for se in self.active_special_events_for(division_code, d):
                 if se.event_type in ("No Other Events", "Exhibition"):
+                    if (
+                        se.event_type == "No Other Events"
+                        and str(event_type).strip().lower() == "practice"
+                        and self.soft_flex_rules
+                    ):
+                        from .soft_flex import opening_day_allows_practices
+                        if opening_day_allows_practices(self, division_code):
+                            continue
                     return True
                 if se.event_type == "Game" and not se.counts_toward_standings:
                     return True
@@ -1253,6 +1265,10 @@ class SeasonConfig:
             if dwr.max_practices_per_week is not None and dwr.max_practices_per_week < 0:
                 errors.append(f"Date-Window Rule for {dwr.league!r}: max_practices_per_week cannot be negative.")
 
+        if self.soft_flex_rules:
+            from .soft_flex import validate_soft_flex_rules
+            errors.extend(validate_soft_flex_rules(self))
+
         return errors
 
     def validate_or_raise(self) -> None:
@@ -1284,6 +1300,7 @@ class SeasonConfig:
             "special_events": [SpecialEventRule.from_dict(e).to_dict() for e in (self.special_events or [])],
             "rice_day": RiceDayConfig.from_dict(self.rice_day).to_dict(),
             "date_window_rules": [DateWindowRule.from_dict(r).to_dict() for r in (self.date_window_rules or [])],
+            "soft_flex_rules": [r.to_dict() for r in (self.soft_flex_rules or [])],
         }
 
     def to_json(self, indent: int = 2) -> str:
@@ -1318,6 +1335,7 @@ class SeasonConfig:
             special_events=[SpecialEventRule.from_dict(e) for e in (data.get("special_events") or [])],
             rice_day=RiceDayConfig.from_dict(data.get("rice_day")),
             date_window_rules=[DateWindowRule.from_dict(r) for r in (data.get("date_window_rules") or [])],
+            soft_flex_rules=list(data.get("soft_flex_rules") or []),
         )
 
     @classmethod
@@ -1524,6 +1542,11 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
             ])
         _style_headers(ws_dw)
         _autofit(ws_dw)
+
+    # 10. Soft and Flex Rules (optional general soft/flex rules)
+    if config.soft_flex_rules:
+        from .soft_flex import write_soft_flex_sheet
+        write_soft_flex_sheet(wb, config.soft_flex_rules)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -1944,7 +1967,9 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         special_events=parse_scrimmage_special_sheet(xl)[1],
         rice_day=parse_scrimmage_special_sheet(xl)[2],
         date_window_rules=parse_date_window_rules_table(xl),
+        soft_flex_rules=parse_soft_flex_sheet(xl),
     )
+    apply_soft_flex_rules(cfg)
     cfg.validate_or_raise()
     return cfg
 
@@ -2368,7 +2393,9 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         special_events=parse_scrimmage_special_sheet(xl)[1],
         rice_day=parse_scrimmage_special_sheet(xl)[2],
         date_window_rules=parse_date_window_rules_table(xl),
+        soft_flex_rules=parse_soft_flex_sheet(xl),
     )
+    apply_soft_flex_rules(cfg)
     cfg.validate_or_raise()
     return cfg
 
@@ -2589,3 +2616,7 @@ def load_generic_spring_sample() -> SeasonConfig:
     )
     cfg.validate_or_raise()
     return cfg
+
+
+# Soft and Flex Rules tab (optional). Imported at the bottom so soft_flex can import config helpers.
+from .soft_flex import apply_soft_flex_rules, parse_soft_flex_sheet  # noqa: E402,F401

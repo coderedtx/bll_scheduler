@@ -666,6 +666,46 @@ def _render_season_inputs_tab() -> None:
     else:
         st.caption("No multi-team coaches configured yet.")
 
+    with st.expander("9. Soft and Flex Rules", expanded=False):
+        st.caption(
+            "General soft and flex rules, one per row, matching the **Soft and Flex Rules** tab of the configuration workbook. "
+            "Leave a row's input cells blank to keep the scheduler's current behavior. Priority: Must / Strongly prefer / Nice to have. "
+            "Bend Order 1 = the first thing to bend. The Notes column says whether each rule is enforced or only stored for now."
+        )
+        from bll_scheduler.soft_flex import (
+            SOFT_FLEX_HEADERS,
+            SoftFlexRule,
+            classify_rule,
+            parse_soft_flex_rows,
+            rule_to_row,
+        )
+        _sf_cols = list(SOFT_FLEX_HEADERS)
+        _sf_rows = []
+        _sf_bend_added = False
+        for _r in (cfg.soft_flex_rules or []):
+            if _r.rule == "bend_order" and not _sf_bend_added:
+                _sf_bend_added = True
+                _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
+            _sf_rows.append(dict(zip(_sf_cols, rule_to_row(_r))))
+        _sf_df = pd.DataFrame(_sf_rows, columns=_sf_cols) if _sf_rows else pd.DataFrame(columns=_sf_cols)
+        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule"):
+            _sf_df[_c] = _sf_df[_c].map(lambda v: "" if v is None else str(v))
+        for _c in ("Target", "Max", "Nights per Week (N)", "Bend Order"):
+            _sf_df[_c] = pd.to_numeric(_sf_df[_c], errors="coerce")
+        edited_sf_df = st.data_editor(
+            _sf_df,
+            num_rows="dynamic",
+            width="stretch",
+            column_config={
+                "Priority": st.column_config.SelectboxColumn("Priority", options=["", "Must", "Strongly prefer", "Nice to have"]),
+                "Mode / Toggle": st.column_config.SelectboxColumn(
+                    "Mode / Toggle",
+                    options=["", "Yes", "No", "Fixed one weeknight per team all season", "Rotate N of listed nights per team per week"],
+                ),
+            },
+            key="season_inputs_soft_flex_editor",
+        )
+
     with st.expander("Add / Update Multi-Team Coach", expanded=False):
         nc1, nc2 = st.columns([1.5, 2.5])
         new_coach_name = nc1.text_input("Coach Name", placeholder="e.g. Coach Smith", key="new_coach_name_input")
@@ -831,7 +871,7 @@ def _render_season_inputs_tab() -> None:
                 notes=notes,
             ))
 
-        return SeasonConfig(
+        edited_cfg = SeasonConfig(
             league_name=league_name.strip(),
             season_label=season_label.strip(),
             practice_start=practice_start,
@@ -862,7 +902,9 @@ def _render_season_inputs_tab() -> None:
             special_events=new_special_events,
             rice_day=new_rice_day,
             date_window_rules=new_dwrs,
+            soft_flex_rules=_soft_flex_from_editor(edited_sf_df, cfg),
         )
+        return _apply_edited_soft_flex(cfg, edited_cfg)
 
     b1, b2 = st.columns([1, 1])
     if b1.button("Apply Season Inputs", type="primary", width="stretch"):
@@ -892,6 +934,51 @@ def _render_season_inputs_tab() -> None:
         )
     except Exception as exc:
         b2.warning(f"Fix validation errors to export config: {exc}")
+
+
+def _apply_edited_soft_flex(prev, edited):
+    """Apply Soft and Flex settings that map onto config fields when the user changed them here."""
+    import copy
+    from bll_scheduler.soft_flex import GAMES, PRACTICES, WEEKDAY_TIMES, LAST_EVENT, apply_soft_flex_rules
+
+    def sig(r):
+        return (r.rule, r.league, r.setting_min, r.min_value, r.target, r.max_value, r.mode_toggle)
+
+    keys = {GAMES, PRACTICES, WEEKDAY_TIMES, LAST_EVENT}
+    before = [sig(r) for r in (prev.soft_flex_rules or []) if r.rule in keys]
+    changed = []
+    for r in edited.soft_flex_rules or []:
+        if r.rule in keys and sig(r) in before:
+            before.remove(sig(r))
+        elif r.rule in keys:
+            changed.append(r)
+    if changed:
+        tmp = copy.copy(edited)
+        tmp.soft_flex_rules = changed
+        apply_soft_flex_rules(tmp)
+    return edited
+
+
+def _soft_flex_from_editor(df, cfg):
+    """Rebuild Soft and Flex Rules rows from the Season Inputs editor."""
+    from bll_scheduler.soft_flex import SOFT_FLEX_HEADERS, parse_soft_flex_rows
+    if df is None:
+        return list(cfg.soft_flex_rules or [])
+    cols = list(SOFT_FLEX_HEADERS)
+    rows = [cols]
+    bend_seen = False
+    for _, r in df.iterrows():
+        vals = [("" if (v is None or (isinstance(v, float) and pd.isna(v))) else v) for v in (r.get(c) for c in cols)]
+        label = str(vals[0]).strip()
+        if not label:
+            continue
+        rows.append(vals)
+    if len(rows) == 1:
+        return []
+    # The "BEND ORDER" title row (kept in the editor) tells the parser which rows are bend-order rows.
+    out_rows = rows
+    return parse_soft_flex_rows(out_rows)
+
 
 
 def _render_schedule_explorer_tab() -> None:

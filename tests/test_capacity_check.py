@@ -69,13 +69,17 @@ def test_spring_2027_runtime_under_5s_and_flags_known_tight_spots():
     assert time.perf_counter() - t0 < 5.0
     text = report.to_text()
     assert "RL" in text
-    # Rookie practice target exactly fills its calendar after games and weekly caps.
+    # Dec 29, 2026 decisions: Rookie is 10 games / 10 practices, and the AL scrimmage is Mon 2/8 only,
+    # which needs 5 games but has only 4 slots (expected Impossible until Cody decides how to handle it).
     rl = report.division_details["RL"]
-    assert rl["max_inseason_practices_given_games"] == 14
-    assert rl["inseason_practice_target"] == 14
-    assert any(f.scope == "RL" and f.severity == "Tight" for f in report.findings)
-    # Kindle/Fox/Gee practice group is tight.
-    assert any(f.category == "practice_slots" and f.severity == "Tight" and "Kindle" in f.scope for f in report.findings)
+    assert rl["inseason_practice_target"] == 10
+    assert rl["official_games"] == 10
+    assert any(
+        f.severity == "Impossible" and "Scrimmage window Mon 2/8 for AL" in f.message
+        for f in report.findings
+    )
+    # Tiras/Weston game group shared by AL/NL stays tight.
+    assert any(f.category == "game_slots" and f.severity == "Tight" and "Weston" in f.scope for f in report.findings)
 
 
 def test_generate_schedule_attaches_capacity_report_first():

@@ -49,6 +49,8 @@ from .config import (
 
 # Soft penalty per shared (2-team) practice slot on a field with Prefer Solo Practices = Yes.
 PREFER_SOLO_PRACTICE_WEIGHT = 8
+# Soft penalty per weeknight-rotation miss from the Soft and Flex Rules tab (Priority below Must).
+SOFT_FLEX_WEEKNIGHT_WEIGHT = 60
 
 
 @dataclass
@@ -1419,6 +1421,7 @@ def generate_schedule(
                 team_in_vars: Dict[str, List[cp_model.IntVar]] = defaultdict(list)
                 team_date_prac_vars: Dict[Tuple[str, date], List[cp_model.IntVar]] = defaultdict(list)
 
+                ctx.setdefault("team_date_prac_vars_by_div", {})[code] = team_date_prac_vars
                 for pidx, ps in enumerate(pslots):
                     if fixed_games is not None:
                         ps_st = int(ps["start"])
@@ -1639,6 +1642,12 @@ def generate_schedule(
                                 if (fri_p or fri_g) and (sat_p or sat_g):
                                     model.Add(sum(fri_p) + sum(fri_g) + sum(sat_p) + sum(sat_g) <= 1)
 
+        # Soft and Flex Rules tab (optional): per-league weekly activity caps and weeknight rotation.
+        if getattr(config, "soft_flex_rules", None):
+            _add_soft_flex_constraints(
+                model, ctx, config, div_map, include_practices, fixed_games, fixed_team_game_dates,
+            )
+
         # Global physical field NoOverlap across all divisions
         # Track (start, end, occ) per (date, field) for LP-tightening time-point cliques
         slot_occs_by_df: Dict[Tuple[date, str], List[Tuple[int, int, Any]]] = defaultdict(list)
@@ -1794,6 +1803,9 @@ def generate_schedule(
     if config.flex.active_overflow_practice_fields():
         short = _short_practice_divs(s3_pre, s3_in)
         ov_p_short = [c for c in short if div_map[c].overflow_practice_fields]
+        if getattr(config, "soft_flex_rules", None):
+            from .soft_flex import overflow_practice_allowed
+            ov_p_short = [c for c in ov_p_short if overflow_practice_allowed(config, c)]
         if ov_p_short:
             prev_pre, prev_in = dict(s3_pre), dict(s3_in)
             for c in ov_p_short:
@@ -1925,6 +1937,10 @@ def generate_schedule(
         # Soft, relaxable multi-team coach conflict minimization (never hard/infeasible)
         coach_conflict_vars = []
         valid_coaches = getattr(config, "coach_assignments", None) or []
+        if valid_coaches and getattr(config, "soft_flex_rules", None):
+            from .soft_flex import coach_avoidance_enabled
+            if not coach_avoidance_enabled(config):
+                valid_coaches = []
         if valid_coaches:
             team_to_div = {t: code for code in div_codes for t in div_map[code].teams}
             # Build per-team per-date event entries: (var, start_min, end_min, event_uid)
@@ -2019,6 +2035,8 @@ def generate_schedule(
             # practices there; weight stays below overflow-practice (10) so it never pushes
             # practices onto overflow fields, and it can never cause infeasibility.
             - (PREFER_SOLO_PRACTICE_WEIGHT * sum(c["prefer_solo_shared_vars"]) if c.get("prefer_solo_shared_vars") else 0)
+            # Soft and Flex Rules: weeknight-rotation misses when Priority is not Must
+            - (SOFT_FLEX_WEEKNIGHT_WEIGHT * sum(c["soft_flex_penalty_vars"]) if c.get("soft_flex_penalty_vars") else 0)
         )
         m.Maximize(obj)
         slv = _make_solver(polish_time_limit_sec)
@@ -2187,3 +2205,142 @@ def generate_schedule(
         attrs=attrs,
         capacity_report=capacity_report,
     )
+
+
+def _add_soft_flex_constraints(
+    model: cp_model.CpModel,
+    ctx: Dict[str, Any],
+    config: SeasonConfig,
+    div_map: Dict[str, DivisionConfig],
+    include_practices: bool,
+    fixed_games: Optional[Set[Tuple[str, int, int]]],
+    fixed_team_game_dates: Dict[Tuple[str, str], Set[date]],
+) -> None:
+    """
+    Apply enforceable rows of the optional 'Soft and Flex Rules' tab:
+      * Max activities (games + practices) per team per week, per league.
+      * Weeknight assignment, Rotate mode: each team uses at most N of the listed
+        weeknights per ISO week (hard when Priority is Must, otherwise a soft penalty).
+      * Weeknight assignment, 'League uses all listed nights every week': in each ISO week
+        where every listed night is an open date for the league, each listed night gets at
+        least one league event.
+    No-op when the tab is missing or those rows are blank.
+    """
+    from .soft_flex import max_activities_for, normalize_weeknight_mode, weeknight_rule_for
+
+    prac_by_div = ctx.get("team_date_prac_vars_by_div", {}) if include_practices else {}
+    penalties: List[Any] = ctx.setdefault("soft_flex_penalty_vars", [])
+
+    def game_terms(code: str, t: str, dt: date) -> Tuple[List[Any], bool]:
+        if fixed_games is not None:
+            return [], dt in fixed_team_game_dates.get((code, t), set())
+        return list(ctx["team_date_game_vars"].get((code, t, dt), [])), False
+
+    def prac_terms(code: str, t: str, dt: date) -> List[Any]:
+        tdp = prac_by_div.get(code)
+        if not tdp:
+            return []
+        return list(tdp.get((t, dt), []))
+
+    for code, d in div_map.items():
+        teams = d.teams
+        # Dates on which the league has any game or practice slot
+        dates: Set[date] = set()
+        for t in teams:
+            for (c2, t2, dt) in ctx["team_date_game_vars"].keys():
+                if c2 == code:
+                    dates.add(dt)
+            if fixed_games is not None:
+                dates |= set(fixed_team_game_dates.get((code, t), set()))
+        tdp = prac_by_div.get(code)
+        if tdp:
+            for (t, dt) in tdp.keys():
+                dates.add(dt)
+        if not dates:
+            continue
+
+        # --- Max activities per team per week ---
+        cap = max_activities_for(config, code)
+        if cap is not None:
+            for t in teams:
+                by_week: Dict[Tuple[int, int], List[Any]] = defaultdict(list)
+                fixed_by_week: Dict[Tuple[int, int], int] = defaultdict(int)
+                for dt in dates:
+                    iso = dt.isocalendar()
+                    wk = (iso[0], iso[1])
+                    gv, gfix = game_terms(code, t, dt)
+                    if gfix:
+                        fixed_by_week[wk] += 1
+                    by_week[wk].extend(gv)
+                    by_week[wk].extend(prac_terms(code, t, dt))
+                for wk in set(by_week) | set(fixed_by_week):
+                    terms = by_week.get(wk, [])
+                    limit = max(0, int(cap) - fixed_by_week.get(wk, 0))
+                    if terms:
+                        model.Add(sum(terms) <= limit)
+
+        # --- Weeknight assignment (rotate mode) ---
+        wr = weeknight_rule_for(config, code)
+        if wr is None or normalize_weeknight_mode(wr.mode_toggle) != "rotate":
+            continue
+        nights = [n for n in wr.allowed_nights if n <= 4]
+        n_per = wr.nights_per_week
+        if not nights or not n_per:
+            continue
+        hard = wr.priority in ("", "Must", "Strongly prefer")
+        weeks: Dict[Tuple[int, int], Dict[int, List[date]]] = defaultdict(lambda: defaultdict(list))
+        for dt in dates:
+            if dt.weekday() in nights:
+                iso = dt.isocalendar()
+                weeks[(iso[0], iso[1])][dt.weekday()].append(dt)
+        safe = _safe_name(code)
+        for t in teams:
+            for wk, by_night in weeks.items():
+                used_vars = []
+                for wd, dts in by_night.items():
+                    terms: List[Any] = []
+                    const = False
+                    for dt in dts:
+                        gv, gfix = game_terms(code, t, dt)
+                        const = const or gfix
+                        terms.extend(gv)
+                        terms.extend(prac_terms(code, t, dt))
+                    if const:
+                        used_vars.append(1)
+                    elif terms:
+                        u = model.NewBoolVar(f"wn_{safe}_{_safe_name(t)}_{wk[1]}_{wd}")
+                        model.AddMaxEquality(u, terms)
+                        used_vars.append(u)
+                if len(used_vars) <= int(n_per):
+                    continue
+                if hard:
+                    model.Add(sum(used_vars) <= int(n_per))
+                else:
+                    viol = model.NewIntVar(0, len(nights), f"wnviol_{safe}_{_safe_name(t)}_{wk[1]}")
+                    model.Add(viol >= sum(used_vars) - int(n_per))
+                    penalties.append(viol)
+        if _yes(wr.setting_min):
+            for wk, by_night in weeks.items():
+                if any(wd not in by_night for wd in nights):
+                    continue  # a listed night is not open this week
+                for wd in nights:
+                    terms = []
+                    const = False
+                    for t in teams:
+                        for dt in by_night[wd]:
+                            gv, gfix = game_terms(code, t, dt)
+                            const = const or gfix
+                            terms.extend(gv)
+                            terms.extend(prac_terms(code, t, dt))
+                    if const or not terms:
+                        continue
+                    if hard:
+                        model.Add(sum(terms) >= 1)
+                    else:
+                        miss = model.NewBoolVar(f"wnmiss_{safe}_{wk[1]}_{wd}")
+                        model.Add(sum(terms) + miss >= 1)
+                        penalties.append(miss)
+
+
+def _yes(raw: Any) -> bool:
+    return str(raw or "").strip().lower() in {"yes", "y", "true", "1"}

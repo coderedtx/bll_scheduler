@@ -1,0 +1,703 @@
+"""
+Soft and Flex Rules tab (Dec 29, 2026).
+
+A generic, optional workbook tab named "Soft and Flex Rules" that holds general
+soft/flex rules as one rule per row, with Yes/No toggles, number boxes, min/target/max
+ranges, a Priority (Must / Strongly prefer / Nice to have) and a Bend Order.
+
+Backward compatibility: a missing or blank tab means exactly the previous behavior.
+Rows whose Setting / Min, Target, Max, Mode / Toggle, Allowed Nights and Nights per
+Week cells are all blank are treated as "not set" and change nothing.
+
+Nothing here is league- or season-specific.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+SOFT_FLEX_SHEET = "Soft and Flex Rules"
+SOFT_FLEX_HEADERS: Tuple[str, ...] = (
+    "Rule",
+    "League (or All)",
+    "Field (if any)",
+    "Setting / Min",
+    "Target",
+    "Max",
+    "Mode / Toggle",
+    "Allowed Nights",
+    "Nights per Week (N)",
+    "Priority",
+    "Bend Order",
+    "Notes / Plain-English description",
+)
+PRIORITIES = ("Must", "Strongly prefer", "Nice to have")
+WEEKNIGHT_MODES = (
+    "Fixed one weeknight per team all season",
+    "Rotate N of listed nights per team per week",
+)
+
+# Rule keys
+GAMES = "games_per_team"
+PRACTICES = "practices_per_team"
+SCRIMMAGES = "scrimmages_per_team"
+SCRIM_BEFORE_PRACTICE = "place_scrimmages_before_practices"
+MAX_ACTIVITIES = "max_activities_per_week"
+WEEKNIGHT = "weeknight_assignment"
+FIELD_MIN = "min_games_at_field"
+SATURDAY = "saturday_arrangement"
+LAST_EVENT = "last_event_is_game"
+BYE_PRACTICE = "bye_team_practice"
+COACH = "multi_team_coach"
+OVERFLOW_PRAC = "overflow_practice_fields"
+PRACTICE_ONLY_NIGHTS = "practice_only_nights_allow_other_games"
+OPENING_DAY = "opening_day_blocks_practices"
+RAINOUTS = "rainouts_move_practices_first"
+SOLO = "prefer_solo_practices"
+OPP_ROTATION = "strict_opponent_rotation"
+WEEKDAY_TIMES = "weekday_times"
+BEND = "bend_order"
+
+# Canonical rule labels written to the sheet.
+RULE_LABELS: Dict[str, str] = {
+    GAMES: "Games per team",
+    PRACTICES: "In-season practices per team",
+    SCRIMMAGES: "Scrimmages per team",
+    SCRIM_BEFORE_PRACTICE: "Place scrimmages before practices",
+    MAX_ACTIVITIES: "Max activities (games + practices) per team per week",
+    WEEKNIGHT: "Weeknight assignment",
+    FIELD_MIN: "Minimum games per team at a named field",
+    SATURDAY: "Saturday field/time arrangement",
+    LAST_EVENT: "Last event of season must be a game",
+    BYE_PRACTICE: "Bye-team practice after last Saturday game",
+    COACH: "Multi-team coach overlap avoidance",
+    OVERFLOW_PRAC: "Overflow practice fields allowed",
+    PRACTICE_ONLY_NIGHTS: "Practice-only nights still allow other leagues' games",
+    OPENING_DAY: "Opening Day / special event blocks practices too",
+    RAINOUTS: "Rainouts: move practices before games",
+    SOLO: "Prefer solo practices (reference only)",
+    OPP_ROTATION: "Strict opponent rotation / balance",
+    WEEKDAY_TIMES: "Weekday start times",
+    BEND: "Bend order",
+}
+
+# Order matters: longer / more specific phrases first.
+_RULE_PATTERNS: List[Tuple[str, Tuple[str, ...]]] = [
+    (MAX_ACTIVITIES, ("max activities",)),
+    (MAX_ACTIVITIES, ("activities", "week")),
+    (SCRIM_BEFORE_PRACTICE, ("scrimmage", "before")),
+    (SCRIMMAGES, ("scrimmage",)),
+    (PRACTICES, ("practice", "per team")),
+    (WEEKNIGHT, ("weeknight",)),
+    (FIELD_MIN, ("minimum games",)),
+    (GAMES, ("games per team",)),
+    (FIELD_MIN, ("games per team at",)),
+    (BYE_PRACTICE, ("bye",)),
+    (SATURDAY, ("saturday",)),
+    (LAST_EVENT, ("last event",)),
+    (COACH, ("coach",)),
+    (OVERFLOW_PRAC, ("overflow practice",)),
+    (PRACTICE_ONLY_NIGHTS, ("practice-only",)),
+    (PRACTICE_ONLY_NIGHTS, ("practice only night",)),
+    (OPENING_DAY, ("opening day",)),
+    (OPENING_DAY, ("blocks practices",)),
+    (RAINOUTS, ("rainout",)),
+    (SOLO, ("solo",)),
+    (OPP_ROTATION, ("opponent",)),
+    (WEEKDAY_TIMES, ("weekday", "time")),
+    (BEND, ("bend",)),
+]
+
+# Bend-order lever names -> internal lever ids used by the solver.
+LEVER_IDS: Dict[str, str] = {
+    "odd-team": "solo_practices_odd_leagues",
+    "prefer solo practices": "prefer_solo_practices",
+    "solo practices": "prefer_solo_practices",
+    "strict opponent rotation": "strict_opponent_rotation",
+    "opponent rotation": "strict_opponent_rotation",
+    "overflow game fields": "overflow_game_fields",
+    "practice window alignment": "practice_window_alignment",
+    "overflow practice fields": "overflow_practice_fields",
+    "home/away": "ha_alternation_flex",
+    "home / away": "ha_alternation_flex",
+}
+FLEX_LEVERS = (
+    "overflow_game_fields",
+    "practice_window_alignment",
+    "solo_practices_odd_leagues",
+    "overflow_practice_fields",
+    "ha_alternation_flex",
+)
+DEFAULT_FLEX_LEVER_ORDER = list(FLEX_LEVERS)
+
+# Which rules the solver / capacity check actually act on (for Notes and About).
+ENFORCEMENT: Dict[str, str] = {
+    GAMES: "Target enforced (solver aims for Target, as on Season Overview); Min/Max used by the capacity check (Min decides Impossible, Target decides Tight). Going below Target down to Min is read but not yet enforced.",
+    PRACTICES: "Target enforced (solver aims for Target, as on Season Overview); Min/Max used by the capacity check (Min decides Impossible, Target decides Tight). Going below Target down to Min is read but not yet enforced.",
+    SCRIMMAGES: "Counts come from the Scrimmage & Special Games tab; Min/Target/Max here are read but not yet enforced.",
+    SCRIM_BEFORE_PRACTICE: "Read but not yet enforced (needs the held solver-ordering changes).",
+    MAX_ACTIVITIES: "Enforced: caps games + practices per team per ISO week for that league.",
+    WEEKNIGHT: "Rotate mode enforced (hard when Priority is Must, otherwise a soft penalty). Fixed mode is read but not yet enforced.",
+    FIELD_MIN: "Used by the capacity check (field minimum); placement and fallback order are read but not yet enforced.",
+    SATURDAY: "Read but not yet enforced (stored for reference).",
+    LAST_EVENT: "Enforced as a soft rule (same switch as 'Soft Rule: Last Event Must Be a Game').",
+    BYE_PRACTICE: "Read but not yet enforced (no bye-team practice rule exists yet).",
+    COACH: "Enforced as a soft rule; No turns off multi-team coach overlap avoidance.",
+    OVERFLOW_PRAC: "Enforced: No stops that league from using its overflow practice fields.",
+    PRACTICE_ONLY_NIGHTS: "Yes matches current behavior (practice-only blackouts apply only to the listed leagues). No is read but not yet enforced.",
+    OPENING_DAY: "Enforced: No lets that league practice (but not play games) during its 'No Other Events' special-event dates; Yes keeps the full block.",
+    RAINOUTS: "Enforced: Yes keeps the practice-first rainout preference; No weighs moved games and practices equally.",
+    SOLO: "Reference only: the per-field toggle stays on Fields & Rules. Priority and Bend Order feed the bend order.",
+    OPP_ROTATION: "Read but not yet enforced as a setting; Priority and Bend Order feed the bend order.",
+    WEEKDAY_TIMES: "Enforced: replaces that league's weekday start times.",
+    BEND: "Stored. The existing flex levers keep their fixed order unless a bend-order row moves one; reordering the soft penalties themselves is read but not yet enforced.",
+}
+
+
+def classify_rule(label: Any) -> Optional[str]:
+    s = str(label or "").strip().lower()
+    if not s or s == "nan":
+        return None
+    for key, pats in _RULE_PATTERNS:
+        if all(p in s for p in pats):
+            return key
+    return None
+
+
+def _blank(v: Any) -> bool:
+    if v is None:
+        return True
+    try:
+        import math
+        if isinstance(v, float) and math.isnan(v):
+            return True
+    except Exception:
+        pass
+    return str(v).strip().lower() in {"", "nan", "none"}
+
+
+def _text(v: Any) -> str:
+    return "" if _blank(v) else str(v).strip()
+
+
+def _int(v: Any) -> Optional[int]:
+    if _blank(v):
+        return None
+    try:
+        return int(round(float(str(v).strip())))
+    except (TypeError, ValueError):
+        return None
+
+
+def _yes_no(v: Any) -> Optional[bool]:
+    if _blank(v):
+        return None
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in {"yes", "y", "true", "1", "on"}:
+        return True
+    if s in {"no", "n", "false", "0", "off"}:
+        return False
+    return None
+
+
+def normalize_priority(v: Any) -> str:
+    s = _text(v).lower()
+    if not s:
+        return ""
+    if s.startswith("must") or s in {"hard", "required"}:
+        return "Must"
+    if s.startswith("strong"):
+        return "Strongly prefer"
+    if s.startswith("nice") or s.startswith("prefer"):
+        return "Nice to have"
+    return _text(v)
+
+
+def normalize_weeknight_mode(v: Any) -> str:
+    s = _text(v).lower()
+    if not s:
+        return ""
+    if s.startswith("fixed"):
+        return "fixed"
+    if s.startswith("rotat"):
+        return "rotate"
+    return s
+
+
+@dataclass
+class SoftFlexRule:
+    rule: str                      # canonical key
+    label: str = ""                # label as written
+    league: str = "All"            # division code or "All"
+    field_name: str = ""
+    setting_min: str = ""          # raw Setting / Min cell
+    min_value: Optional[int] = None
+    target: Optional[int] = None
+    max_value: Optional[int] = None
+    mode_toggle: str = ""          # raw Mode / Toggle cell
+    allowed_nights: List[int] = field(default_factory=list)
+    nights_per_week: Optional[int] = None
+    priority: str = ""
+    bend_order: Optional[int] = None
+    notes: str = ""
+    row_number: int = 0
+
+    @property
+    def is_set(self) -> bool:
+        """A row counts as set when any input cell (not Priority/Bend Order/Notes) is filled."""
+        return bool(
+            self.setting_min or self.target is not None or self.max_value is not None
+            or self.mode_toggle or self.allowed_nights or self.nights_per_week is not None
+            or (self.rule == FIELD_MIN and self.field_name)
+        )
+
+    @property
+    def toggle(self) -> Optional[bool]:
+        return _yes_no(self.mode_toggle)
+
+    def applies_to(self, div_code: str) -> bool:
+        lg = str(self.league or "All").strip()
+        if not lg or lg.lower() in {"all", "all leagues", "any"}:
+            return True
+        from .config import _league_matches
+        if _league_matches(lg, div_code):
+            return True
+        return lg.upper() == str(div_code).upper()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "rule": self.rule,
+            "label": self.label,
+            "league": self.league,
+            "field_name": self.field_name,
+            "setting_min": self.setting_min,
+            "min_value": self.min_value,
+            "target": self.target,
+            "max_value": self.max_value,
+            "mode_toggle": self.mode_toggle,
+            "allowed_nights": list(self.allowed_nights),
+            "nights_per_week": self.nights_per_week,
+            "priority": self.priority,
+            "bend_order": self.bend_order,
+            "notes": self.notes,
+            "row_number": self.row_number,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "SoftFlexRule":
+        if isinstance(data, SoftFlexRule):
+            return data
+        d = dict(data or {})
+        return cls(
+            rule=str(d.get("rule") or ""),
+            label=str(d.get("label") or ""),
+            league=str(d.get("league") or "All"),
+            field_name=str(d.get("field_name") or ""),
+            setting_min=str(d.get("setting_min") or ""),
+            min_value=d.get("min_value"),
+            target=d.get("target"),
+            max_value=d.get("max_value"),
+            mode_toggle=str(d.get("mode_toggle") or ""),
+            allowed_nights=[int(x) for x in (d.get("allowed_nights") or [])],
+            nights_per_week=d.get("nights_per_week"),
+            priority=str(d.get("priority") or ""),
+            bend_order=d.get("bend_order"),
+            notes=str(d.get("notes") or ""),
+            row_number=int(d.get("row_number") or 0),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Parsing
+# ---------------------------------------------------------------------------
+
+def _league_code(raw: Any) -> str:
+    s = _text(raw)
+    if not s or s.lower() in {"all", "all leagues", "any"}:
+        return "All"
+    from .config import _extract_league_code
+    return _extract_league_code(s) or s
+
+
+def parse_soft_flex_rows(rows: Sequence[Sequence[Any]]) -> List[SoftFlexRule]:
+    """Parse a grid (list of rows) that contains the Soft and Flex Rules header."""
+    from .config import parse_weekdays_list
+
+    header_idx = None
+    cols: Dict[str, int] = {}
+    for i, row in enumerate(rows):
+        low = [_text(c).lower() for c in row]
+        if "rule" in low and any(v.startswith("priority") for v in low):
+            header_idx = i
+            for j, v in enumerate(low):
+                if v == "rule":
+                    cols["rule"] = j
+                elif v.startswith("league"):
+                    cols["league"] = j
+                elif v.startswith("field"):
+                    cols["field"] = j
+                elif v.startswith("setting"):
+                    cols["setting"] = j
+                elif v == "target":
+                    cols["target"] = j
+                elif v == "max":
+                    cols["max"] = j
+                elif v.startswith("mode") or v.startswith("toggle"):
+                    cols["mode"] = j
+                elif v.startswith("allowed nights"):
+                    cols["nights"] = j
+                elif v.startswith("nights per week") or v in {"n"}:
+                    cols["n"] = j
+                elif v.startswith("priority"):
+                    cols["priority"] = j
+                elif v.startswith("bend"):
+                    cols["bend"] = j
+                elif v.startswith("notes"):
+                    cols["notes"] = j
+            break
+    if header_idx is None:
+        return []
+
+    def cell(row: Sequence[Any], key: str) -> Any:
+        j = cols.get(key)
+        if j is None or j >= len(row):
+            return None
+        return row[j]
+
+    out: List[SoftFlexRule] = []
+    bend_section = False
+    for i in range(header_idx + 1, len(rows)):
+        row = list(rows[i])
+        label = _text(cell(row, "rule"))
+        if not label:
+            # a section title in column A ends nothing; just skip blank rule cells
+            continue
+        if label.startswith("*"):
+            continue
+        key = classify_rule(label)
+        if label.lower().startswith("bend order") and _int(cell(row, "bend")) is None:
+            bend_section = True
+            continue
+        if key is None and not bend_section:
+            continue
+        if key == BEND and not _text(cell(row, "league")) and _int(cell(row, "bend")) is None \
+                and not _text(cell(row, "setting")):
+            bend_section = True
+            continue
+        if bend_section and key != BEND:
+            key = BEND
+        setting_raw = cell(row, "setting")
+        if key == BEND:
+            # Bend rows: Setting / Min holds the lever name when the Rule cell is the section label.
+            lever_label = label if classify_rule(label) != BEND else _text(setting_raw)
+            r = SoftFlexRule(
+                rule=BEND,
+                label=lever_label or label,
+                league=_league_code(cell(row, "league")),
+                setting_min=_text(setting_raw) if lever_label != _text(setting_raw) else "",
+                priority=normalize_priority(cell(row, "priority")),
+                bend_order=_int(cell(row, "bend")),
+                notes=_text(cell(row, "notes")),
+                row_number=i + 1,
+            )
+            out.append(r)
+            continue
+        min_val = _int(setting_raw) if key in {GAMES, PRACTICES, SCRIMMAGES, FIELD_MIN} else None
+        r = SoftFlexRule(
+            rule=key,
+            label=label,
+            league=_league_code(cell(row, "league")),
+            field_name=_text(cell(row, "field")),
+            setting_min=_text(setting_raw),
+            min_value=min_val,
+            target=_int(cell(row, "target")),
+            max_value=_int(cell(row, "max")),
+            mode_toggle=_text(cell(row, "mode")),
+            allowed_nights=parse_weekdays_list(_text(cell(row, "nights"))) if not _blank(cell(row, "nights")) else [],
+            nights_per_week=_int(cell(row, "n")),
+            priority=normalize_priority(cell(row, "priority")),
+            bend_order=_int(cell(row, "bend")),
+            notes=_text(cell(row, "notes")),
+            row_number=i + 1,
+        )
+        if key == MAX_ACTIVITIES and r.max_value is None:
+            r.max_value = _int(setting_raw)
+        out.append(r)
+    return out
+
+
+def parse_soft_flex_sheet(xl: Any) -> List[SoftFlexRule]:
+    """Read the optional 'Soft and Flex Rules' sheet from an open pandas ExcelFile."""
+    import pandas as pd
+    name = next((s for s in xl.sheet_names if s.strip().lower() == SOFT_FLEX_SHEET.lower()), None)
+    if name is None:
+        return []
+    df = xl.parse(name, header=None)
+    rows = [list(r) for r in df.itertuples(index=False, name=None)]
+    return parse_soft_flex_rows(rows)
+
+
+# ---------------------------------------------------------------------------
+# Lookups
+# ---------------------------------------------------------------------------
+
+def _rules(config: Any) -> List[SoftFlexRule]:
+    return list(getattr(config, "soft_flex_rules", None) or [])
+
+
+def find_rule(config: Any, key: str, div_code: Optional[str] = None, set_only: bool = True) -> Optional[SoftFlexRule]:
+    """Most specific row for key: a league-specific row beats an All row."""
+    best = None
+    for r in _rules(config):
+        if r.rule != key:
+            continue
+        if set_only and not r.is_set and key not in {BEND}:
+            continue
+        if div_code is None:
+            if best is None:
+                best = r
+            continue
+        if not r.applies_to(div_code):
+            continue
+        specific = str(r.league or "All").strip().lower() not in {"", "all", "all leagues", "any"}
+        if best is None or (specific and str(best.league).strip().lower() in {"", "all", "all leagues", "any"}):
+            best = r
+    return best
+
+
+def target_range(config: Any, key: str, div_code: str) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    r = find_rule(config, key, div_code)
+    if r is None:
+        return None, None, None
+    return r.min_value, r.target, r.max_value
+
+
+def max_activities_for(config: Any, div_code: str) -> Optional[int]:
+    r = find_rule(config, MAX_ACTIVITIES, div_code)
+    if r is None:
+        return None
+    return r.max_value
+
+
+def weeknight_rule_for(config: Any, div_code: str) -> Optional[SoftFlexRule]:
+    r = find_rule(config, WEEKNIGHT, div_code)
+    if r is None or not r.mode_toggle:
+        return None
+    return r
+
+
+def field_minimum_rules(config: Any) -> List[SoftFlexRule]:
+    return [r for r in _rules(config) if r.rule == FIELD_MIN and r.field_name and (r.min_value or 0) > 0]
+
+
+def overflow_practice_allowed(config: Any, div_code: str) -> bool:
+    r = find_rule(config, OVERFLOW_PRAC, div_code)
+    if r is None or r.toggle is None:
+        return True
+    return bool(r.toggle)
+
+
+def opening_day_allows_practices(config: Any, div_code: str) -> bool:
+    r = find_rule(config, OPENING_DAY, div_code)
+    return r is not None and r.toggle is False
+
+
+def coach_avoidance_enabled(config: Any) -> bool:
+    r = find_rule(config, COACH)
+    return not (r is not None and r.toggle is False)
+
+
+def rainouts_prefer_practices(config: Any) -> bool:
+    r = find_rule(config, RAINOUTS)
+    return not (r is not None and r.toggle is False)
+
+
+def bend_order(config: Any) -> List[Tuple[int, str, str]]:
+    """Return (order, lever id or label, priority) sorted by bend order."""
+    out = []
+    for r in _rules(config):
+        if r.rule != BEND or r.bend_order is None:
+            continue
+        lab = r.label.lower()
+        lever = next((lid for phrase, lid in LEVER_IDS.items() if phrase in lab), r.label)
+        out.append((int(r.bend_order), lever, r.priority))
+    return sorted(out, key=lambda x: x[0])
+
+
+def flex_lever_order(config: Any) -> List[str]:
+    """Order of the existing solver flex levers. Default order unless bend rows reorder them."""
+    bo = bend_order(config)
+    if not bo:
+        return list(DEFAULT_FLEX_LEVER_ORDER)
+    ranked = [lid for _, lid, _ in bo if lid in FLEX_LEVERS]
+    seen: List[str] = []
+    for lid in ranked:
+        if lid not in seen:
+            seen.append(lid)
+    # Levers not listed keep their default relative order after the listed ones.
+    for lid in DEFAULT_FLEX_LEVER_ORDER:
+        if lid not in seen:
+            seen.append(lid)
+    return seen
+
+
+# ---------------------------------------------------------------------------
+# Apply to a loaded SeasonConfig
+# ---------------------------------------------------------------------------
+
+def _parse_times(raw: str) -> List[str]:
+    from .config import format_time_str
+    out = []
+    for tok in str(raw or "").replace(";", ",").split(","):
+        tok = tok.strip()
+        if tok:
+            try:
+                out.append(format_time_str(tok))
+            except Exception:
+                out.append(tok)
+    return out
+
+
+def apply_soft_flex_rules(config: Any) -> Any:
+    """Apply the settings that map onto existing config fields. No-op when no rows are set."""
+    rules = _rules(config)
+    if not rules:
+        return config
+    for div in config.divisions:
+        g = find_rule(config, GAMES, div.code)
+        if g is not None and g.target is not None:
+            div.target_games = int(g.target)
+        p = find_rule(config, PRACTICES, div.code)
+        if p is not None and p.target is not None:
+            div.target_inseason_practices = int(p.target)
+        wt = find_rule(config, WEEKDAY_TIMES, div.code)
+        if wt is not None and wt.setting_min:
+            times = _parse_times(wt.setting_min)
+            if times:
+                old = set(div.weekday_game_times)
+                div.weekday_game_times = times
+                # Keep early/late balance labels in step with the replaced weekday times.
+                div.early_times = [t for t in div.early_times if t not in old] + [times[0]]
+                div.late_times = [t for t in div.late_times if t not in old] + ([times[-1]] if len(times) > 1 else [])
+    le = find_rule(config, LAST_EVENT)
+    if le is not None and le.toggle is not None:
+        config.flex.soft_last_event_is_game = bool(le.toggle)
+    return config
+
+
+def validate_soft_flex_rules(config: Any) -> List[str]:
+    errors: List[str] = []
+    codes = {d.code.upper() for d in getattr(config, "divisions", []) or []}
+    for r in _rules(config):
+        where = f"Soft and Flex Rules row {r.row_number} ({r.label or r.rule})"
+        lg = str(r.league or "All").strip()
+        if lg.lower() not in {"", "all", "all leagues", "any", "tb"} and codes and lg.upper() not in codes:
+            errors.append(f"{where}: unknown league {lg!r}.")
+        if r.priority and r.priority not in PRIORITIES:
+            errors.append(f"{where}: Priority must be one of {', '.join(PRIORITIES)} (got {r.priority!r}).")
+        if r.rule in {GAMES, PRACTICES, SCRIMMAGES}:
+            vals = [v for v in (r.min_value, r.target, r.max_value) if v is not None]
+            if any(v < 0 for v in vals):
+                errors.append(f"{where}: counts cannot be negative.")
+            if r.min_value is not None and r.target is not None and r.min_value > r.target:
+                errors.append(f"{where}: Min ({r.min_value}) is above Target ({r.target}).")
+            if r.target is not None and r.max_value is not None and r.target > r.max_value:
+                errors.append(f"{where}: Target ({r.target}) is above Max ({r.max_value}).")
+        if r.rule == MAX_ACTIVITIES and r.max_value is not None and r.max_value < 1:
+            errors.append(f"{where}: Max activities per week must be at least 1.")
+        if r.rule == WEEKNIGHT and r.mode_toggle:
+            mode = normalize_weeknight_mode(r.mode_toggle)
+            if mode not in {"fixed", "rotate"}:
+                errors.append(
+                    f"{where}: Mode must be '{WEEKNIGHT_MODES[0]}' or '{WEEKNIGHT_MODES[1]}' (got {r.mode_toggle!r})."
+                )
+            if mode == "rotate":
+                if not r.allowed_nights:
+                    errors.append(f"{where}: Rotate mode needs an Allowed Nights list.")
+                if r.nights_per_week is None or r.nights_per_week < 1:
+                    errors.append(f"{where}: Rotate mode needs Nights per Week (N) of at least 1.")
+                elif r.allowed_nights and r.nights_per_week > len(r.allowed_nights):
+                    errors.append(f"{where}: N ({r.nights_per_week}) is more than the number of allowed nights.")
+        if r.rule == FIELD_MIN and r.is_set and not r.field_name:
+            errors.append(f"{where}: a Field is required.")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Workbook writing (used for structured exports and the template builder)
+# ---------------------------------------------------------------------------
+
+def rule_to_row(r: SoftFlexRule) -> List[Any]:
+    from .config import format_weekdays_list
+    setting: Any = r.setting_min
+    if r.min_value is not None and r.rule in {GAMES, PRACTICES, SCRIMMAGES, FIELD_MIN}:
+        setting = r.min_value
+    return [
+        r.label or RULE_LABELS.get(r.rule, r.rule),
+        r.league or "All",
+        r.field_name,
+        setting,
+        r.target if r.target is not None else "",
+        r.max_value if r.max_value is not None else "",
+        r.mode_toggle,
+        format_weekdays_list(r.allowed_nights) if r.allowed_nights else "",
+        r.nights_per_week if r.nights_per_week is not None else "",
+        r.priority,
+        r.bend_order if r.bend_order is not None else "",
+        r.notes,
+    ]
+
+
+def write_soft_flex_sheet(wb: Any, rules: Sequence[SoftFlexRule], title_note: str = "") -> Any:
+    """Create (or replace) the Soft and Flex Rules sheet in an openpyxl workbook."""
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    if SOFT_FLEX_SHEET in wb.sheetnames:
+        del wb[SOFT_FLEX_SHEET]
+    ws = wb.create_sheet(SOFT_FLEX_SHEET)
+    ws.append(["SOFT AND FLEX RULES"])
+    ws["A1"].font = Font(bold=True, size=14, color="ED2D3A")
+    ws.append([title_note or (
+        "One rule per row. Yellow cells are inputs. Leave a row's input cells blank to keep the scheduler's current behavior. "
+        "Priority: Must / Strongly prefer / Nice to have. Bend Order: 1 = first thing the solver gives up."
+    )])
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.append([])
+    ws.append(list(SOFT_FLEX_HEADERS))
+    header_fill = PatternFill(start_color="ED2D3A", end_color="ED2D3A", fill_type="solid")
+    for c in ws[4]:
+        c.fill = header_fill
+        c.font = Font(bold=True, color="FFFFFF")
+        c.alignment = Alignment(wrap_text=True, vertical="center")
+    input_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+    bend_started = False
+    for r in rules:
+        if r.rule == BEND and not bend_started:
+            bend_started = True
+            ws.append(["BEND ORDER (1 = first to bend)"])
+            ws.cell(ws.max_row, 1).font = Font(bold=True, color="ED2D3A")
+        ws.append(rule_to_row(r))
+        for col in range(2, 12):
+            ws.cell(ws.max_row, col).fill = input_fill
+        ws.cell(ws.max_row, 12).alignment = Alignment(wrap_text=True, vertical="top")
+    last = max(ws.max_row + 20, 80)
+    dv_yn = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True)
+    dv_mode = DataValidation(
+        type="list",
+        formula1='"Yes,No,Fixed one weeknight per team all season,Rotate N of listed nights per team per week"',
+        allow_blank=True,
+    )
+    dv_pri = DataValidation(type="list", formula1='"Must,Strongly prefer,Nice to have"', allow_blank=True)
+    ws.add_data_validation(dv_mode)
+    ws.add_data_validation(dv_pri)
+    dv_mode.add(f"G5:G{last}")
+    dv_pri.add(f"J5:J{last}")
+    widths = [46, 14, 14, 16, 9, 9, 30, 18, 12, 16, 11, 90]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+    ws.freeze_panes = "B5"
+    return ws

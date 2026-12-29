@@ -369,8 +369,9 @@ def test_scrimmages_use_nonregular_days_and_dates_after_official_start():
     assert ver["field_overlaps"] == 0
 
 
-def test_spring_2027_al_scrimmages_use_full_week():
+def test_spring_2027_al_scrimmage_on_monday_feb_8_only():
+    # Cody, Dec 29, 2026: AL has one preseason scrimmage on Mon 2/8 only; regular games start 2/10.
     cfg = load_from_workbook(Path(__file__).resolve().parents[1] / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx")
     sr = cfg.get_scrimmage_rule("AL")
     assert sr.count == 1
-    assert (sr.window_start, sr.window_end) == (date(2027, 2, 8), date(2027, 2, 13))
+    assert (sr.window_start, sr.window_end) == (date(2027, 2, 8), date(2027, 2, 8))
