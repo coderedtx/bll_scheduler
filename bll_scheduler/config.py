@@ -2061,9 +2061,9 @@ def _normalize_legacy_league_code(raw: Any) -> Optional[str]:
         return "AL"
     if low in {"rl", "rookie", "rookie league", "rookie ball"} or "rookie" in low:
         return "RL"
-    if "tb-mw" in low or ("tee" in low and "mw" in low):
+    if "tb-mw" in low or (("tee" in low or "t-ball" in low or "tball" in low) and "mw" in low):
         return "TB-MW"
-    if "tb-tth" in low or ("tee" in low and "tth" in low):
+    if "tb-tth" in low or (("tee" in low or "t-ball" in low or "tball" in low) and "tth" in low):
         return "TB-TTh"
     if low in {"tb", "t-ball", "tball", "tee ball"} or "tee ball" in low or "t-ball" in low:
         return "TB"
@@ -2116,7 +2116,12 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             if pd.notna(val):
                 kv.setdefault(key.lower(), val)
 
-    season_label = str(kv.get("season label") or kv.get("season") or "Fall 2026").strip()
+    season_label = str(
+        kv.get("season label")
+        or next((v for k, v in kv.items() if "season label" in k), None)
+        or kv.get("season")
+        or "Fall 2026"
+    ).strip()
     year_match = re.search(r"(20\d{2})", season_label)
     default_year = int(year_match.group(1)) if year_match else None
 
@@ -2206,7 +2211,8 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         has_league = any("league" in v or "division" in v for v in row_low)
         has_games = any("game" in v for v in row_low)
         has_teams = any("team" in v for v in row_low)
-        if has_league and (has_games or has_teams):
+        is_date_window_hdr = any("window start" in v for v in row_low)
+        if has_league and (has_games or has_teams) and not is_date_window_hdr:
             code_col = next((i for i, v in enumerate(row_low) if v == "code"), None)
             lg_col = code_col if code_col is not None else next((i for i, v in enumerate(row_low) if "league" in v or "division" in v), 0)
             tm_col = next((i for i, v in enumerate(row_low) if "team" in v), None)
@@ -2299,6 +2305,18 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             if cnt >= 2:
                 teams_by_div[code] = [f"{code} Team {i + 1}" for i in range(cnt)]
 
+    # Check 'Fields & Rules' Primary Fields table for Bayland 1 / Bayland 2 practice-field overrides
+    bayland_split_leagues: set = set()
+    if FIELDS_RULES_SHEET in xl.sheet_names:
+        fr_df = xl.parse(FIELDS_RULES_SHEET, header=None)
+        for r_idx in range(len(fr_df)):
+            rvals = [str(v).strip() if pd.notna(v) else "" for v in fr_df.iloc[r_idx]]
+            if not rvals or not rvals[0]:
+                continue
+            nc = _normalize_legacy_league_code(rvals[0])
+            if nc and any("bayland 1" in v.lower() or "bayland 2" in v.lower() for v in rvals[1:4]):
+                bayland_split_leagues.add(nc)
+
     divisions: List[DivisionConfig] = []
     for code in sorted(teams_by_div.keys()):
         teams = teams_by_div[code]
@@ -2307,6 +2325,9 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         defaults = _BLL_LEGACY_DIVISION_DEFAULTS.get(code, _BLL_LEGACY_DIVISION_DEFAULTS["TX"])
         tg, tp = targets_map.get(code, (10, 4))
         ad = allowed_days_map.get(code, [0, 1, 2, 3, 4, 5])
+        pfields = list(defaults["practice_fields"])
+        if code in bayland_split_leagues:
+            pfields = [f for f in pfields if f != "Bayland"] + ["Bayland 1", "Bayland 2"]
         divisions.append(DivisionConfig(
             code=code,
             name=defaults["name"],
@@ -2316,7 +2337,7 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             allowed_weekdays=ad,
             game_fields=list(defaults["game_fields"]),
             overflow_game_fields=list(defaults["overflow_game_fields"]),
-            practice_fields=list(defaults["practice_fields"]),
+            practice_fields=pfields,
             overflow_practice_fields=list(defaults["overflow_practice_fields"]),
             weekday_game_times=list(defaults["weekday_game_times"]),
             weekend_game_times=list(defaults["weekend_game_times"]),
