@@ -139,23 +139,66 @@ def _inject_brand_css(primary_color: str) -> None:
             color: #991B1B !important;
             filter: none !important;
         }}
-        /* Replace heavy solid-red multiselect chips with soft ATS light-red fill */
+        /* Replace heavy solid-red multiselect chips with soft ATS light-red fill.
+           Newer Streamlit uses [data-tag]; older versions use [data-baseweb="tag"]. */
         html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-baseweb="tag"],
         html body [data-testid="stAppViewContainer"] [data-baseweb="select"] [data-baseweb="tag"],
         html body [data-testid="stAppViewContainer"] span[data-baseweb="tag"],
-        html body [data-testid="stAppViewContainer"] .stMultiSelect span[data-baseweb="tag"] {{
-            background: #FCEAEA !important;
-            background-color: #FCEAEA !important;
-            color: #991B1B !important;
+        html body [data-testid="stAppViewContainer"] .stMultiSelect span[data-baseweb="tag"],
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-tag],
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelectTagsContainer"] [data-tag] {{
+            background: #FFF5F5 !important;
+            background-color: #FFF5F5 !important;
+            color: #B81D29 !important;
             border: 1px solid #E8B8BC !important;
             border-radius: 6px !important;
             font-weight: 500 !important;
+            box-sizing: border-box !important;
         }}
         html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-baseweb="tag"] *,
-        html body [data-testid="stAppViewContainer"] span[data-baseweb="tag"] * {{
-            color: #991B1B !important;
-            fill: #991B1B !important;
+        html body [data-testid="stAppViewContainer"] span[data-baseweb="tag"] *,
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-tag] *,
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelectTagsContainer"] [data-tag] * {{
+            color: #B81D29 !important;
+            fill: #B81D29 !important;
             background: transparent !important;
+        }}
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-tag]:hover {{
+            border-color: #D4202E !important;
+        }}
+        html body .bll-logo-row {{
+            display: flex;
+            width: 100%;
+            line-height: 0;
+        }}
+        html body .bll-logo-row.bll-logo-right {{
+            justify-content: flex-end;
+        }}
+        html body .bll-logo-row.bll-logo-center {{
+            justify-content: center;
+            padding-top: 8px;
+        }}
+        html body .bll-logo-row img {{
+            display: block;
+            width: 124px;
+            max-width: 100%;
+            height: auto;
+            object-fit: contain;
+        }}
+        html body .bll-logo-row img.bll-app-icon {{
+            aspect-ratio: 1 / 1;
+            border-radius: 22.37%;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+        }}
+        html body .bll-logo-center img {{
+            width: 80px;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+        }}
+        html body [data-testid="stMarkdownContainer"]:has(> .bll-logo-row) {{
+            margin-bottom: 0 !important;
+        }}
+        html body .bll-logo-center {{
+            margin-bottom: 6px;
         }}
         .bll-header {{
             border-left: 5px solid {color};
@@ -1296,13 +1339,17 @@ def _capacity_for(cfg):
         return None
 
 def _display_logo_path(logo_path: Optional[str]) -> Optional[Path]:
-    """Use the crisp, transparent script logo when the configured logo is the default square logo."""
+    """Use the BLL app icon for default league branding, preserving custom league logos."""
     if not logo_path:
         return None
     path = REPO_ROOT / logo_path
-    crisp = REPO_ROOT / "assets" / "bellaire_script_b.png"
-    if path.name == "bellaire_logo.png" and crisp.exists():
-        return crisp
+    if path.name in {"bellaire_logo.png", "bellaire_script_b.png"}:
+        for candidate in (
+            REPO_ROOT / "static" / "bll-app-icon.png",
+            REPO_ROOT / "assets" / "bellaire_script_b.png",
+        ):
+            if candidate.exists():
+                return candidate
     return path if path.exists() else None
 
 
@@ -1503,6 +1550,37 @@ def _render_load_preset_panel() -> None:
         st.rerun()
 
 
+@st.cache_data(show_spinner=False)
+def _logo_data_uri(path_string: str, modified_ns: int) -> str:
+    """Serve a high-density logo without Streamlit's display-size downscaling."""
+    import base64
+    import io
+    from PIL import Image
+
+    path = Path(path_string)
+    data = path.read_bytes()
+    with Image.open(io.BytesIO(data)) as im:
+        if max(im.size) > 512:
+            im = im.convert("RGBA")
+            im.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", optimize=True)
+            data = buf.getvalue()
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _render_brand_image(path: Path, alt: str, position: str) -> None:
+    import html
+
+    src = _logo_data_uri(str(path), path.stat().st_mtime_ns)
+    icon_class = "bll-app-icon" if path == REPO_ROOT / "static" / "bll-app-icon.png" else "bll-seal"
+    st.markdown(
+        f'<div class="bll-logo-row bll-logo-{position}">'
+        f'<img class="{icon_class}" src="{src}" alt="{html.escape(alt, quote=True)}" /></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def _render_sidebar() -> None:
     import html
 
@@ -1510,8 +1588,11 @@ def _render_sidebar() -> None:
     with st.sidebar:
         logo_path = _display_logo_path(cfg.logo_path)
         if logo_path is not None:
-            lc1, lc2, lc3 = st.columns([1.1, 1.0, 1.1])
-            lc2.image(str(logo_path), width="stretch")
+            if logo_path == REPO_ROOT / "static" / "bll-app-icon.png":
+                _render_brand_image(logo_path, "BLL Scheduler app icon", "center")
+            else:
+                lc1, lc2, lc3 = st.columns([1.1, 1.0, 1.1])
+                lc2.image(str(logo_path), width="stretch")
 
         st.markdown(f"### {cfg.league_name}")
         src = html.escape(str(st.session_state.get("config_source", "Custom")))
@@ -3423,11 +3504,12 @@ def _user_label(user: Dict[str, Any]) -> str:
 
 
 def _login_card_header(subtitle: str) -> None:
+    app_icon = REPO_ROOT / "static" / "bll-app-icon.png"
     seal = REPO_ROOT / "assets" / "bellaire_seal_logo.png"
-    left, center, _right = st.columns([1, 1.4, 1], vertical_alignment="top")
+    left, center, right = st.columns([1, 1.4, 1], vertical_alignment="top")
     with left:
-        if seal.exists():
-            st.image(str(seal), width=124)
+        if app_icon.exists():
+            _render_brand_image(app_icon, "BLL Scheduler app icon", "left")
     with center:
         st.markdown(
             f"""
@@ -3440,6 +3522,9 @@ def _login_card_header(subtitle: str) -> None:
             """,
             unsafe_allow_html=True,
         )
+    with right:
+        if seal.exists():
+            _render_brand_image(seal, "Bellaire Little League, Est. 1953", "right")
 
 
 def _render_first_run_setup() -> None:
