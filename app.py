@@ -1383,6 +1383,49 @@ def _render_rainout_tab() -> None:
 BELLAIRE_RED = "#ED2D3A"
 
 
+
+def _cookie_script(token: str, max_age: int) -> str:
+    safe = "".join(ch for ch in token if ch.isalnum() or ch in "-_.")
+    return (
+        "<script>(function(){try{var d=window.parent&&window.parent!==window?window.parent.document:document;"
+        "var secure=(window.parent&&window.parent.location?window.parent.location.protocol:location.protocol)==='https:'?'; Secure':'';"
+        "d.cookie='bll_session=" + safe + "; Path=/; Max-Age=" + str(int(max_age)) + "; SameSite=Lax'+secure;"
+        "}catch(e){}})();</script>"
+    )
+
+
+def _write_session_cookie(token: str, max_age: int) -> None:
+    script = _cookie_script(token, max_age)
+    try:
+        import inspect
+        if "unsafe_allow_javascript" in inspect.signature(st.html).parameters:
+            st.html(script, unsafe_allow_javascript=True)
+        else:
+            import streamlit.components.v1 as components
+            components.html(script, height=0)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not update the login cookie")
+
+
+def _read_session_cookie() -> str:
+    try:
+        cookies = getattr(st.context, "cookies", None)
+        if cookies is None:
+            return ""
+        return str(cookies.get("bll_session") or "")
+    except Exception:
+        return ""
+
+
+def _remember_login(user: Dict[str, Any]) -> None:
+    st.session_state["auth_user"] = user
+    st.session_state.pop("_logged_out", None)
+    try:
+        st.session_state["_pending_session_token"] = auth.create_session_token(user)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not create login cookie")
+
+
 def _current_user() -> Dict[str, Any]:
     return st.session_state.get("auth_user") or {}
 
@@ -1436,7 +1479,7 @@ def _render_first_run_setup() -> None:
                 st.error(str(exc))
                 return
             if user:
-                st.session_state["auth_user"] = user
+                _remember_login(user)
                 st.rerun()
 
 
@@ -1453,7 +1496,7 @@ def _render_login() -> None:
             if user is None:
                 st.error("Invalid email or password, or this account is inactive.")
             else:
-                st.session_state["auth_user"] = user
+                _remember_login(user)
                 st.rerun()
         st.caption("Forgot your password? Ask a BLL scheduler admin to reset it.")
 
@@ -1476,6 +1519,11 @@ def _require_login() -> bool:
     except AuthError as exc:
         st.error(f"Initial admin could not be created from BLL_ADMIN_EMAIL / BLL_ADMIN_PASSWORD: {exc}")
 
+    if "auth_user" not in st.session_state and not st.session_state.get("_logged_out"):
+        restored = auth.verify_session_token(_read_session_cookie())
+        if restored:
+            st.session_state["auth_user"] = restored
+
     user = st.session_state.get("auth_user")
     if user:
         fresh = auth.get_user(user.get("email", ""))
@@ -1484,8 +1532,18 @@ def _require_login() -> bool:
             st.warning("Your session ended because this account was removed or deactivated.")
         else:
             st.session_state["auth_user"] = fresh
+            pending = st.session_state.pop("_pending_session_token", None)
+            if pending:
+                _write_session_cookie(str(pending), auth.SESSION_MAX_AGE_SECONDS)
+            elif not _read_session_cookie():
+                try:
+                    _write_session_cookie(auth.create_session_token(fresh), auth.SESSION_MAX_AGE_SECONDS)
+                except Exception:
+                    pass
             return True
 
+    if st.session_state.pop("_clear_session_cookie", False):
+        _write_session_cookie("", 0)
     if not auth.users_exist():
         _render_first_run_setup()
     else:
@@ -1529,8 +1587,10 @@ def _render_sidebar_account() -> None:
     if user.get("auth_disabled"):
         st.caption("Authentication disabled (BLL_AUTH_DISABLED=1) — local development mode.")
     elif st.button("Sign Out", width="stretch"):
-        for k in ("auth_user", "_shared_autoload_done", "loaded_shared_season"):
+        for k in ("auth_user", "_shared_autoload_done", "loaded_shared_season", "_pending_session_token"):
             st.session_state.pop(k, None)
+        st.session_state["_logged_out"] = True
+        st.session_state["_clear_session_cookie"] = True
         st.rerun()
     st.divider()
 

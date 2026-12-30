@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import itertools
 import os
+from pathlib import Path
 import re
 import time
 from collections import defaultdict
@@ -358,14 +359,74 @@ def build_open_slots(
     return open_rows
 
 
+_LOW_MEMORY_LIMIT_BYTES = 1024 * 1024 * 1024  # 1 GiB, covers Render Starter (512 MB)
+
+
+def _cgroup_memory_limit_bytes() -> Optional[int]:
+    """Return the container memory limit in bytes, or None when unlimited/unknown."""
+    candidates = (
+        Path("/sys/fs/cgroup/memory.max"),
+        Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    )
+    for path in candidates:
+        try:
+            raw = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if not raw or raw == "max":
+            continue
+        try:
+            value = int(raw)
+        except ValueError:
+            continue
+        # cgroup v1 reports a huge sentinel when no limit is set.
+        if value <= 0 or value >= (1 << 60):
+            continue
+        return value
+    return None
+
+
+def _default_num_workers() -> int:
+    """Choose CP-SAT workers, keeping memory low on small containers.
+
+    BLL_SOLVER_WORKERS overrides everything. Otherwise a cgroup memory limit
+    of 1 GiB or less, or a Render host whose limit cannot be read, uses 1 worker
+    because CP-SAT copies the model for each worker. Containers with up to 2 GiB use at most 2 workers.
+    """
+    raw = os.environ.get("BLL_SOLVER_WORKERS", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    limit = _cgroup_memory_limit_bytes()
+    if limit is not None and limit <= _LOW_MEMORY_LIMIT_BYTES:
+        return 1
+    # Render Standard (2 GB) can exhaust memory with the unrestricted worker count.
+    if limit is not None and limit <= 2 * 1024 * 1024 * 1024:
+        return max(1, min(2, os.cpu_count() or 4))
+    if limit is None and os.environ.get("RENDER", "").strip():
+        return 1
+    return max(1, min(8, os.cpu_count() or 4))
+
+
 def _make_solver(max_time_sec: float, num_workers: Optional[int] = None) -> cp_model.CpSolver:
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(max_time_sec)
     solver.parameters.random_seed = 42
+    cap = _default_num_workers()
     if num_workers is None:
-        num_workers = min(8, os.cpu_count() or 4)
-    solver.parameters.num_search_workers = max(1, int(num_workers))
+        chosen = cap
+    else:
+        chosen = min(max(1, int(num_workers)), cap)
+    solver.parameters.num_search_workers = chosen
     return solver
+
+
+def _release_solver_memory() -> None:
+    """Collect cyclic garbage after finished CP-SAT models are dropped."""
+    import gc
+    gc.collect()
 
 
 def _add_hint_from_solver(
@@ -1974,7 +2035,7 @@ def generate_schedule(
         if st == cp_model.UNKNOWN:
             # Retry once cleanly without hint and with more workers if CP-SAT timed out.
             m, c = _build_3a(with_hint=False)
-            slv = _make_solver(min(60.0, stage_time_limit_sec), num_workers=8)
+            slv = _make_solver(min(60.0, stage_time_limit_sec))
             st = slv.Solve(m)
         if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             raise RuntimeError(f"Stage 3a failed with status {slv.StatusName(st)}.")
@@ -1992,6 +2053,11 @@ def generate_schedule(
         return out
 
     s3_model, s3_ctx, s3_solver, s3_status, s3_pre, s3_in = _solve_stage3a(s2_solver, s2_ctx)
+    # Stage 2 model is no longer needed once Stage 3a has copied its hints.
+    s2_model = None
+    s2_solver = None
+    s2_ctx = None
+    _release_solver_memory()
 
     # Ordered Practice Flex Levers (follows Soft and Flex Rules bend order when present)
     prac_lever_order = ["practice_window_alignment", "solo_practices_odd_leagues", "overflow_practice_fields"]
@@ -2126,6 +2192,11 @@ def generate_schedule(
                 s3d_solver, s3d_ctx, s3d_status = s3_solver, s3_ctx, s3_status
     best_ov_game_cap: Dict[str, int] = {}
     stage_timings["stage3d_last_event_game"] = round(time.perf_counter() - t3d, 3)
+    if s3_solver is not s3d_solver:
+        s3_model = None
+        s3_solver = None
+        s3_ctx = None
+    _release_solver_memory()
 
     # -----------------------------------------------------------------------
     # Stage 4: Home/Away orientation, chronological alternation & fairness
@@ -2318,6 +2389,13 @@ def generate_schedule(
         raise RuntimeError(f"Stage 4 failed with status {s4_solver.StatusName(s4_status)}.")
 
     stage_timings["stage4_orientation_fairness"] = round(time.perf_counter() - t4, 3)
+    s3d_model = None
+    s3d_solver = None
+    s3d_ctx = None
+    s3_model = None
+    s3_solver = None
+    s3_ctx = None
+    _release_solver_memory()
 
     # -----------------------------------------------------------------------
     # Extract Schedule DataFrame

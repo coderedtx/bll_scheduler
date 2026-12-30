@@ -135,6 +135,8 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 
 # Optional production environment variables
 # BLL_DATA_DIR=/data
+# BLL_SOLVER_WORKERS=1          # Optional override for solver and rainout worker count
+# BLL_SESSION_SECRET=<random>   # Optional signing secret; otherwise stored in BLL_DATA_DIR/.session_secret
 # BLL_ADMIN_EMAIL=you@bellairell.org
 # BLL_ADMIN_PASSWORD=<strong-password>
 # BLL_SMTP_HOST=smtp.gmail.com  BLL_SMTP_PORT=587  BLL_SMTP_USER=...  BLL_SMTP_PASSWORD=...
@@ -223,3 +225,11 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 - `bll_scheduler/narrative.py` provides `build_run_narrative(...)`, which returns a `RunNarrative` with `headline`, `bullets`, `markdown`, and `plain_text`. It works for any season from the schedule, configuration, capacity report, independent verification, and saved run details.
 - When a schedule is present, the top of the Dashboard shows a highlighted **Schedule Run Summary** above the capacity check, key metrics, and Rules Compliance Report. It reports hard-rule violations, runtime, game and scrimmage targets, tight capacity, practices and minimums, overflow fields, flexible adjustments, named-field minimums, weeknight consistency, Saturday field splits, and teams ending on a practice.
 - The card includes an expander to copy or download the summary as plain text. **About the Scheduler** describes the feature. Tests are in `tests/test_run_narrative.py`.
+
+## 13. Render Memory Limits & Persistent Login (Dec 30, 2026)
+
+- **Solver workers:** The solver and rainout rescheduler use 1 CP-SAT worker when the container memory limit is 1 GiB or less, or when running on Render and the limit cannot be read. Containers with more than 1 GiB and up to 2 GiB use at most 2 workers. Otherwise up to 8 workers are used, depending on CPU count. `BLL_SOLVER_WORKERS` overrides this selection, and explicit stage requests do not exceed the selected cap. Finished solver models are released between stages and garbage-collected.
+- **Spring 2027 measurements:** The original default run peaked at 2,408.6 MB RSS in 189.6 s. After the change, 1 worker peaked at 655.2 MB in 446.9 s, and the successful 2-worker run peaked at 1,111.2 MB in 378.3 s; all three had 0 hard-rule violations. These are standalone solver measurements.
+- **Hosting:** Render Starter (512 MB) is insufficient for Spring 2027. Render Standard (2 GB) has room for a single solve with the cap; the `render.yaml` Blueprint still specifies Starter, so the service must be upgraded separately.
+- **Persistent login:** After a successful sign-in, the browser stores a `bll_session` cookie valid for 14 days. The HMAC-SHA256 signed token contains the user's email, expiration time, and a password fingerprint, never the password. Restoring a session reloads the current active user. Password resets, deactivation, and account removal invalidate saved sessions. **Sign Out** clears the cookie. It uses `Path=/`, `SameSite=Lax`, and `Secure` on HTTPS.
+- **Signing secret:** `BLL_SESSION_SECRET` takes precedence. Otherwise a random secret is generated and saved with mode 0600 in `BLL_DATA_DIR/.session_secret`, which persists across Render restarts on the `/data` disk. Tests are in `tests/test_auth_sessions.py`.

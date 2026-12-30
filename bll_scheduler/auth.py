@@ -12,6 +12,7 @@ text: each user record holds a random 16-byte salt and a PBKDF2-SHA256 hash.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -359,3 +361,99 @@ def delete_user(email: str) -> None:
             raise AuthError("Cannot delete the last active admin.")
         store["users"] = [x for x in store["users"] if x is not u]
         _write_store(store)
+
+SESSION_COOKIE_NAME = "bll_session"
+SESSION_MAX_AGE_SECONDS = 14 * 86400
+SESSION_SECRET_FILENAME = ".session_secret"
+
+
+def _session_secret() -> bytes:
+    """Return the HMAC secret, creating a persistent one in the data directory if needed."""
+    env = os.environ.get("BLL_SESSION_SECRET", "").strip()
+    if env:
+        return env.encode("utf-8")
+    path = get_data_dir() / SESSION_SECRET_FILENAME
+    try:
+        existing = path.read_bytes().strip()
+        if len(existing) >= 32:
+            return existing
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Hex encoding avoids losing leading or trailing bytes when the file is read and stripped.
+    secret = secrets.token_hex(32).encode("ascii")
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, secret)
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return secret
+
+
+def _password_fingerprint(password_hash: str) -> str:
+    return hashlib.sha256(str(password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64d(text: str) -> bytes:
+    pad = "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(text + pad)
+
+
+def _stored_user(email: str) -> Optional[Dict[str, Any]]:
+    return _find(_read_store(), email)
+
+
+def create_session_token(user_record: Dict[str, Any], max_age_seconds: int = SESSION_MAX_AGE_SECONDS) -> str:
+    """Create a signed login token for an authenticated user."""
+    email = normalize_email(user_record.get("email"))
+    stored = _stored_user(email)
+    if stored is None:
+        raise AuthError("Cannot create a session for an unknown user.")
+    payload = {
+        "email": email,
+        "exp": int(time.time()) + int(max_age_seconds),
+        "pw": _password_fingerprint(stored.get("password_hash", "")),
+    }
+    body = _b64e(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    sig = _b64e(hmac.new(_session_secret(), body.encode("ascii"), hashlib.sha256).digest())
+    return body + "." + sig
+
+
+def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
+    """Return the public user record if the token is valid, unexpired, and still matches the password."""
+    if not token or not isinstance(token, str) or token.count(".") != 1:
+        return None
+    body, sig = token.split(".", 1)
+    try:
+        expected = _b64e(hmac.new(_session_secret(), body.encode("ascii"), hashlib.sha256).digest())
+    except Exception:
+        return None
+    if not sig.isascii() or not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        payload = json.loads(_b64d(body).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    try:
+        exp = int(payload.get("exp"))
+    except (TypeError, ValueError):
+        return None
+    if exp < int(time.time()):
+        return None
+    email = normalize_email(payload.get("email"))
+    stored = _stored_user(email)
+    if stored is None or not bool(stored.get("active", True)):
+        return None
+    if not str(payload.get("pw") or "").isascii() or not hmac.compare_digest(str(payload.get("pw") or ""), _password_fingerprint(stored.get("password_hash", ""))):
+        return None
+    return _public(stored)

@@ -877,7 +877,8 @@ def reoptimize_minimal_disruption(
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = float(time_limit_sec)
         solver.parameters.random_seed = 42
-        solver.parameters.num_search_workers = min(8, os.cpu_count() or 4)
+        from .solver import _default_num_workers
+        solver.parameters.num_search_workers = _default_num_workers()
         status = solver.Solve(model)
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             best_solution = (
