@@ -18,6 +18,11 @@ import streamlit as st
 
 from bll_scheduler import (
     BlackoutRule,
+    HOLIDAY_CATEGORIES,
+    HOLIDAY_SCOPES,
+    HolidayBlackout,
+    expand_holidays_to_blackout_rules,
+    suggest_holidays_for_season,
     CoachAssignment,
     DivisionConfig,
     FlexConfig,
@@ -106,6 +111,21 @@ def _inject_brand_css(primary_color: str) -> None:
     st.markdown(
         f"""
         <style>
+        @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&display=swap');
+        .bll-sidebar-brand-title {{
+            font-family: 'Oswald', 'Arial Narrow', sans-serif !important;
+            font-weight: 500 !important;
+            font-size: 1.42rem !important;
+            line-height: 1.18 !important;
+            letter-spacing: 0.02em !important;
+            text-align: center !important;
+            color: #1f1f1f !important;
+            margin: 2px 0 3px 0 !important;
+            padding: 0 !important;
+        }}
+        .bll-sidebar-brand-sub {{
+            text-align: center !important;
+        }}
         /* Global override: NO heavy solid-red filled buttons anywhere — use soft ATS blush fill */
         .stButton > button[kind="primary"],
         .stDownloadButton > button[kind="primary"],
@@ -804,21 +824,21 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
 
         /* ── Cohesive Dashboard-matched cards, compact vertical density & soft-blush fills across all main tabs ── */
-        [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stVerticalBlock"] {{
             gap: 0.42rem !important;
         }}
-        [data-testid="stMainBlockContainer"] hr {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) hr {{
             margin: 0.35rem 0 !important;
         }}
-        [data-testid="stMainBlockContainer"] h2,
-        [data-testid="stMainBlockContainer"] h3 {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) h2,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) h3 {{
             margin-top: 0.1rem !important;
             margin-bottom: 0.15rem !important;
             padding-top: 0 !important;
             padding-bottom: 0 !important;
             line-height: 1.25 !important;
         }}
-        [data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"] {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stCaptionContainer"] {{
             margin-top: 0 !important;
             margin-bottom: 0.1rem !important;
         }}
@@ -976,9 +996,9 @@ def _inject_brand_css(primary_color: str) -> None:
             }}
         }}
         /* Tidy Dashboard-matched buttons in main content */
-        [data-testid="stMainBlockContainer"] .stButton > button,
-        [data-testid="stMainBlockContainer"] .stDownloadButton > button,
-        [data-testid="stMainBlockContainer"] [data-testid="stLinkButton"] > a {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stLinkButton"] > a {{
             background: #ffffff !important;
             border: 1px solid #e5e7eb !important;
             border-left: 4px solid #D4202E !important;
@@ -990,9 +1010,9 @@ def _inject_brand_css(primary_color: str) -> None:
             padding: 4px 10px !important;
             transition: border-color 0.15s ease, background-color 0.15s ease !important;
         }}
-        [data-testid="stMainBlockContainer"] .stButton > button:hover,
-        [data-testid="stMainBlockContainer"] .stDownloadButton > button:hover,
-        [data-testid="stMainBlockContainer"] [data-testid="stLinkButton"] > a:hover {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button:hover,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button:hover,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stLinkButton"] > a:hover {{
             background: #FFF5F5 !important;
             border-color: #D4202E !important;
             border-left: 4px solid #D4202E !important;
@@ -1000,21 +1020,21 @@ def _inject_brand_css(primary_color: str) -> None:
             filter: none !important;
         }}
         /* Primary action buttons: soft ATS blush fill + crisp red left border + bold red text */
-        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"],
-        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"] {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button[kind="primary"],
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button[kind="primary"] {{
             background: #FFF5F5 !important;
             border: 1px solid #E8B8BC !important;
             border-left: 4px solid #D4202E !important;
             color: #B81D29 !important;
             font-weight: 700 !important;
         }}
-        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"] p,
-        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"] p {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button[kind="primary"] p,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button[kind="primary"] p {{
             color: #B81D29 !important;
             font-weight: 700 !important;
         }}
-        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"]:hover,
-        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"]:hover {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button[kind="primary"]:hover,
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button[kind="primary"]:hover {{
             background: #F9DFDF !important;
             border-color: #D4202E !important;
             border-left: 4px solid #D4202E !important;
@@ -1041,7 +1061,7 @@ def _inject_brand_css(primary_color: str) -> None:
             white-space: nowrap !important;
         }}
         /* Cohesive, compact expander cards in main content */
-        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stExpander"] {{
             background: #ffffff;
             border: 1px solid #e5e7eb !important;
             border-left: 4px solid #D4202E !important;
@@ -1050,10 +1070,10 @@ def _inject_brand_css(primary_color: str) -> None:
             overflow: hidden;
             margin-bottom: 0.1rem !important;
         }}
-        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] details {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stExpander"] details {{
             border: 0 !important;
         }}
-        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary {{
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stExpander"] summary {{
             font-weight: 600 !important;
             color: #1f1f1f !important;
             padding: 6px 10px !important;
@@ -1698,11 +1718,14 @@ def _render_sidebar() -> None:
                 lc1, lc2, lc3 = st.columns([1.1, 1.0, 1.1])
                 lc2.image(str(logo_path), width="stretch")
 
-        st.markdown(f"### {cfg.league_name}")
+        st.markdown(
+            f"<div class='bll-sidebar-brand-title'>{html.escape(str(cfg.league_name))}</div>",
+            unsafe_allow_html=True,
+        )
         src = html.escape(str(st.session_state.get("config_source", "Custom")))
         lbl = html.escape(str(cfg.season_label))
         st.markdown(
-            f"<div class='bll-sidebar-note'>Active Config: <b>{lbl}</b> ({src})</div>",
+            f"<div class='bll-sidebar-note bll-sidebar-brand-sub'>Active Config: <b>{lbl}</b> ({src})</div>",
             unsafe_allow_html=True,
         )
         st.divider()
@@ -2446,13 +2469,7 @@ def _render_season_inputs_tab() -> None:
         last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key="si_last_game")
         last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key="si_last_practice")
 
-        sb1, sb2, sb3 = st.columns([1, 1, 1])
-        use_sb = sb1.checkbox("Include Spring Break Blackout (optional)", value=(cfg.spring_break_start is not None), key="si_optional_include_spring_break_blackout")
-        if use_sb:
-            sb_start = sb2.date_input("Spring Break Start (optional)", value=cfg.spring_break_start or games_start, key="si_optional_spring_break_start")
-            sb_end = sb3.date_input("Spring Break End (optional)", value=cfg.spring_break_end or (games_start + timedelta(days=4)), key="si_optional_spring_break_end")
-        else:
-            sb_start, sb_end = None, None
+        sb_start, sb_end = None, None
 
         max_epw_on = st.checkbox(
             "Cap Maximum Events Per Team Per Week (optional)",
@@ -2495,317 +2512,378 @@ def _render_season_inputs_tab() -> None:
             key="season_inputs_divs_editor",
          optional_columns=_SI_DIV_OPTIONAL )
 
-    with st.expander("3. Team Rosters", expanded=False):
-        roster_rows = []
-        for d in cfg.divisions:
-            for t in d.teams:
-                roster_rows.append({"Division": d.code, "Team Name": t})
-        edited_teams_df = _season_input_editor(
-            pd.DataFrame(roster_rows),
-            num_rows="dynamic",
-            width="stretch",
-            key="season_inputs_teams_editor",
-         optional_columns=() )
+    # ── Lower Season Inputs: compact 1/3-width (3-column) side-by-side grid ──
+    row_a_left, row_a_right = st.columns([1, 2], gap="small")
 
-    with st.expander("4. Blackout Dates (optional) (Full / Games-Only / Division-Scoped)", expanded=True):
-        bo_rows = [
-            {
-                "Date": b.date,
-                "Description": b.description,
-                "Kind": b.kind,
-                "Divisions": ", ".join(b.leagues) if b.leagues else "All",
-            }
-            for b in cfg.blackouts
-        ]
-        bo_df = pd.DataFrame(bo_rows) if bo_rows else pd.DataFrame(columns=["Date", "Description", "Kind", "Divisions"])
-        edited_bo_df = _season_input_editor(
-            bo_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Date": st.column_config.DateColumn("Date"),
-                "Kind": st.column_config.SelectboxColumn("Kind", options=["full", "games_blocked", "practices_blocked"]),
-            },
-            key="season_inputs_bo_editor",
-         optional_columns=list(bo_df.columns) )
+    with row_a_left:
+        with st.expander("3. Team Rosters", expanded=True):
+            roster_rows = []
+            for d in cfg.divisions:
+                for t in d.teams:
+                    roster_rows.append({"Division": d.code, "Team Name": t})
+            edited_teams_df = _season_input_editor(
+                pd.DataFrame(roster_rows),
+                num_rows="dynamic",
+                width="stretch",
+                height=265,
+                key="season_inputs_teams_editor",
+                optional_columns=(),
+            )
 
-    with st.expander("5. Ordered Flex Rules (optional) (Strict Primary Always Tried First)", expanded=True):
-        f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key="si_optional_enable_ordered_flex_rules")
-        fc1, fc2 = st.columns(2)
-        f_ov_g = fc1.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=not f_enabled, key="si_optional_1_overflow_game_fields")
-        f_align = fc1.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=not f_enabled, key="si_optional_2_practice_window_alignment")
-        f_solo = fc1.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=not f_enabled, key="si_optional_3_solo_practices_for_odd_team_divisions")
-        f_ov_p = fc2.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=not f_enabled, key="si_optional_4_overflow_practice_fields")
-        f_ha = fc2.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled, key="si_optional_5_home_away_alternation_flex")
-        f_last = fc2.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key="si_optional_soft_rule_last_event_must_be_a_game")
+    with row_a_right:
+        with st.expander("4. Holidays & Blackout Dates (optional)", expanded=True):
+            hol_hdr_l, hol_hdr_r = st.columns([2.2, 1.3], vertical_alignment="center")
+            hol_hdr_l.caption(
+                "Toggle any school break, Jewish holiday, civic holiday, or custom blackout on/off without deleting it."
+            )
+            current_holidays = cfg.effective_holidays()
+            if hol_hdr_r.button(
+                "Suggest Holidays for Season",
+                type="primary",
+                key="suggest_holidays_btn",
+                width="stretch",
+            ):
+                win_start = min(practice_start, games_start)
+                win_end = max(last_game, last_practice)
+                suggested = suggest_holidays_for_season(win_start, win_end, existing=current_holidays)
+                if suggested:
+                    merged_hols = list(current_holidays) + list(suggested)
+                    merged_hols.sort(key=lambda h: (h.start_date, h.end_date or h.start_date, h.name.lower()))
+                    new_cfg = SeasonConfig.from_dict({
+                        **cfg.to_dict(),
+                        "spring_break_start": None,
+                        "spring_break_end": None,
+                        "holidays": [h.to_dict() for h in merged_hols],
+                        "blackouts": [b.to_dict() for b in expand_holidays_to_blackout_rules(merged_hols)],
+                    })
+                    cfg_diff = audit.diff_configs(cfg, new_cfg)
+                    st.session_state["season_config"] = new_cfg
+                    _log_audit(
+                        "config_updated",
+                        f"Added {len(suggested)} suggested seasonal holiday(s) for {cfg.season_label}.",
+                        cfg_diff,
+                    )
+                    st.toast(f"Added {len(suggested)} suggested holiday(s) for this season.")
+                    st.rerun()
+                else:
+                    st.info("All standard seasonal holidays for this date window are already listed.")
 
-    with st.expander("6. Fields & Rules — Prefer Solo Practices", expanded=False):
-        st.caption(
-            "Per-field soft preference. When **Prefer Solo Practices** is on for a field, the solver prefers "
-            "practices with just one team on that field (for example Bayland 1 and Bayland 2) and still allows "
-            "shared two-team practices there when needed to fit the season. Add a row to register a new field."
-        )
-        field_rows = [
-            {
-                "Field": fr.name,
-                "Prefer Solo Practices": bool(fr.prefer_solo_practices),
-                "Notes": fr.notes,
-            }
-            for fr in (cfg.field_rules or [])
-        ]
-        fields_df = (
-            pd.DataFrame(field_rows)
-            if field_rows
-            else pd.DataFrame(columns=["Field", "Prefer Solo Practices", "Notes"])
-        )
-        edited_fields_df = _season_input_editor(
-            fields_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Prefer Solo Practices": st.column_config.CheckboxColumn("Prefer Solo Practices"),
-            },
-            key="season_inputs_fields_editor",
-         optional_columns=_SI_FIELD_OPTIONAL )
+            hol_rows = [
+                {
+                    "Active": bool(h.active),
+                    "Holiday / Event": h.name,
+                    "Category": h.category,
+                    "Start Date": h.start_date,
+                    "End Date": h.end_date or h.start_date,
+                    "Scope": h.scope,
+                    "Divisions": ", ".join(h.leagues) if h.leagues else "All",
+                }
+                for h in current_holidays
+            ]
+            hol_cols = ["Active", "Holiday / Event", "Category", "Start Date", "End Date", "Scope", "Divisions"]
+            hol_df = pd.DataFrame(hol_rows, columns=hol_cols) if hol_rows else pd.DataFrame(columns=hol_cols)
+            edited_hol_df = _season_input_editor(
+                hol_df,
+                num_rows="dynamic",
+                width="stretch",
+                height=225,
+                column_config={
+                    "Active": st.column_config.CheckboxColumn("Active", default=True, width="small"),
+                    "Holiday / Event": st.column_config.TextColumn("Holiday / Event", width="medium"),
+                    "Category": st.column_config.SelectboxColumn("Category", options=list(HOLIDAY_CATEGORIES), default="League / Custom"),
+                    "Start Date": st.column_config.DateColumn("Start Date"),
+                    "End Date": st.column_config.DateColumn("End Date"),
+                    "Scope": st.column_config.SelectboxColumn("Scope", options=list(HOLIDAY_SCOPES), default="All Events"),
+                    "Divisions": st.column_config.TextColumn("Divisions", default="All", width="small"),
+                },
+                key="season_inputs_holidays_editor",
+                optional_columns=hol_cols,
+            )
 
-    with st.expander("7. Scrimmage & Special Games (optional)", expanded=False):
-        st.caption(
-            "Configure pre-season scrimmages (explicit start/end dates per league, excluded from standings), "
-            "per-league Special Events (e.g. Moms Weekend — one row per league with its own standings toggle), "
-            "and Rice Day."
-        )
-        st.markdown("**Pre-Season Scrimmages (optional) (0–3 per team)**")
-        div_codes_list = [d.code for d in cfg.divisions]
-        scrim_by_code = {sr.league.upper(): sr for sr in (cfg.scrimmages or [])}
-        scrim_rows = []
-        for dc in div_codes_list:
-            sr = scrim_by_code.get(dc.upper())
-            scrim_rows.append({
-                "League": dc,
-                "Count (0-3)": int(sr.count) if sr else 0,
-                "Window Start": sr.window_start if sr else None,
-                "Window End": sr.window_end if sr else None,
-            })
-        scrim_df = pd.DataFrame(scrim_rows) if scrim_rows else pd.DataFrame(columns=["League", "Count (0-3)", "Window Start", "Window End"])
-        edited_scrim_df = _season_input_editor(
-            scrim_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Count (0-3)": st.column_config.NumberColumn("Count (0-3)", min_value=0, max_value=3, step=1),
-                "Window Start": st.column_config.DateColumn("Window Start"),
-                "Window End": st.column_config.DateColumn("Window End"),
-            },
-            key="season_inputs_scrimmages_editor",
-         optional_columns=list(scrim_df.columns) )
+    row_b_c1, row_b_c2, row_b_c3 = st.columns(3, gap="small")
 
-        st.markdown("**Special Events (optional) (one row per league per event)**")
-        se_rows = [
-            {
-                "Event Name": se.event_name,
-                "League": se.league,
-                "Start Date": se.start_date,
-                "End Date": se.end_date,
-                "Event Type": se.event_type,
-                "Counts Toward Standings": bool(se.counts_toward_standings),
-            }
-            for se in (cfg.special_events or [])
-        ]
-        se_df = (
-            pd.DataFrame(se_rows)
-            if se_rows
-            else pd.DataFrame(columns=["Event Name", "League", "Start Date", "End Date", "Event Type", "Counts Toward Standings"])
-        )
-        edited_se_df = _season_input_editor(
-            se_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Start Date": st.column_config.DateColumn("Start Date"),
-                "End Date": st.column_config.DateColumn("End Date"),
-                "Event Type": st.column_config.SelectboxColumn("Event Type", options=list(SPECIAL_EVENT_TYPES)),
-                "Counts Toward Standings": st.column_config.CheckboxColumn("Counts Toward Standings"),
-            },
-            key="season_inputs_special_events_editor",
-         optional_columns=list(se_df.columns) )
+    with row_b_c1:
+        with st.expander("5. Ordered Flex Rules (optional)", expanded=True):
+            f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key="si_optional_enable_ordered_flex_rules")
+            f_ov_g = st.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=not f_enabled, key="si_optional_1_overflow_game_fields")
+            f_align = st.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=not f_enabled, key="si_optional_2_practice_window_alignment")
+            f_solo = st.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=not f_enabled, key="si_optional_3_solo_practices_for_odd_team_divisions")
+            f_ov_p = st.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=not f_enabled, key="si_optional_4_overflow_practice_fields")
+            f_ha = st.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled, key="si_optional_5_home_away_alternation_flex")
+            f_last = st.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key="si_optional_soft_rule_last_event_must_be_a_game")
 
-        st.markdown("**Rice Day (optional)**")
-        rd = cfg.rice_day or RiceDayConfig()
-        rc1, rc2, rc3 = st.columns(3)
-        rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled")
-        rice_block_others = rc2.checkbox(
-            "No Games at Other Fields (optional)",
-            value=bool(rd.no_games_at_other_fields),
-            disabled=not rice_enabled,
-            key="rice_day_block_others",
-        )
-        rice_start_time = rc3.text_input(
-            "Start Time of First Game (optional)",
-            value=rd.start_time or "10:00am",
-            disabled=not rice_enabled,
-            key="rice_day_start_time",
-        )
-        rd1, rd2, rd3 = st.columns(3)
-        rice_start_date = rd1.date_input(
-            "Rice Day Start Date (optional)",
-            value=rd.start_date or cfg.games_start,
-            disabled=not rice_enabled,
-            key="rice_day_start_date",
-        )
-        rice_end_date = rd2.date_input(
-            "Rice Day End Date (optional)",
-            value=rd.end_date or rd.start_date or cfg.games_start,
-            disabled=not rice_enabled,
-            key="rice_day_end_date",
-        )
-        rice_min_between = rd3.number_input(
-            "Minutes Between Games (optional)",
-            min_value=0,
-            max_value=240,
-            value=int(rd.minutes_between_games),
-            step=15,
-            disabled=not rice_enabled,
-            key="rice_day_min_between",
-        )
+    with row_b_c2:
+        with st.expander("6. Fields & Rules — Prefer Solo Practices", expanded=False):
+            st.caption(
+                "Per-field soft preference. When **Prefer Solo Practices** is on for a field, the solver prefers "
+                "practices with just one team on that field (for example Bayland 1 and Bayland 2) and still allows "
+                "shared two-team practices there when needed to fit the season. Add a row to register a new field."
+            )
+            field_rows = [
+                {
+                    "Field": fr.name,
+                    "Prefer Solo Practices": bool(fr.prefer_solo_practices),
+                    "Notes": fr.notes,
+                }
+                for fr in (cfg.field_rules or [])
+            ]
+            fields_df = (
+                pd.DataFrame(field_rows)
+                if field_rows
+                else pd.DataFrame(columns=["Field", "Prefer Solo Practices", "Notes"])
+            )
+            edited_fields_df = _season_input_editor(
+                fields_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Prefer Solo Practices": st.column_config.CheckboxColumn("Prefer Solo Practices"),
+                },
+                key="season_inputs_fields_editor",
+             optional_columns=_SI_FIELD_OPTIONAL )
 
-    with st.expander("8. Date-Window Rules (optional) (Cadence Overrides)", expanded=False):
-        st.caption(
-            "Optional mid-season date-range overrides for a league's Allowed Game Days, Max Games / Week, "
-            "and Max Practices / Week. Leave empty to use each league's normal defaults all season."
-        )
-        dwr_rows = [
-            {
-                "League": r.league,
-                "Window Start": r.window_start,
-                "Window End": r.window_end,
-                "Allowed Game Days": format_weekdays_list(r.allowed_game_days) if r.allowed_game_days else "",
-                "Max Games / Week": r.max_games_per_week,
-                "Max Practices / Week": r.max_practices_per_week,
-                "Notes": r.notes,
-            }
-            for r in (cfg.date_window_rules or [])
-        ]
-        dwr_df = (
-            pd.DataFrame(dwr_rows)
-            if dwr_rows
-            else pd.DataFrame(columns=["League", "Window Start", "Window End", "Allowed Game Days", "Max Games / Week", "Max Practices / Week", "Notes"])
-        )
-        edited_dwr_df = _season_input_editor(
-            dwr_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Window Start": st.column_config.DateColumn("Window Start"),
-                "Window End": st.column_config.DateColumn("Window End"),
-                "Max Games / Week": st.column_config.NumberColumn("Max Games / Week", min_value=0, step=1),
-                "Max Practices / Week": st.column_config.NumberColumn("Max Practices / Week", min_value=0, step=1),
-            },
-            key="season_inputs_date_window_rules_editor",
-         optional_columns=list(dwr_df.columns) )
-
-    with st.container(key="season_inputs_coaches"):
-        st.markdown(
-            '<h4 class="bll-si-coaches-heading" style="margin:0;padding:3px 8px;">Multi-Team Coaches (optional) (Soft Constraint)</h4>',
-            unsafe_allow_html=True,
-        )
-    st.caption(
-        "Link any coach who manages 2+ teams (even across different divisions). "
-        "The solver minimizes overlapping times as a strictly soft, relaxable preference — it will never make a season infeasible."
-    )
-    all_roster_teams = sorted({t for d in cfg.divisions for t in d.teams})
-    existing_coaches = list(cfg.coach_assignments or [])
-    if existing_coaches:
-        for idx, ca in enumerate(existing_coaches):
-            c_col1, c_col2, c_col3 = st.columns([2, 4, 1])
-            c_col1.markdown(f"**{ca.coach_name}**")
-            c_col2.markdown(", ".join(ca.teams) if ca.teams else "_No teams_")
-            if c_col3.button("Remove", key=f"rm_coach_{idx}", width="stretch"):
-                updated_coaches = [c for i, c in enumerate(existing_coaches) if i != idx]
-                new_cfg = SeasonConfig.from_dict({
-                    **cfg.to_dict(),
-                    "coach_assignments": [c.to_dict() for c in updated_coaches],
+    with row_b_c3:
+        with st.expander("7. Scrimmage & Special Games (optional)", expanded=False):
+            st.caption(
+                "Configure pre-season scrimmages (explicit start/end dates per league, excluded from standings), "
+                "per-league Special Events (e.g. Moms Weekend — one row per league with its own standings toggle), "
+                "and Rice Day."
+            )
+            st.markdown("**Pre-Season Scrimmages (optional) (0–3 per team)**")
+            div_codes_list = [d.code for d in cfg.divisions]
+            scrim_by_code = {sr.league.upper(): sr for sr in (cfg.scrimmages or [])}
+            scrim_rows = []
+            for dc in div_codes_list:
+                sr = scrim_by_code.get(dc.upper())
+                scrim_rows.append({
+                    "League": dc,
+                    "Count (0-3)": int(sr.count) if sr else 0,
+                    "Window Start": sr.window_start if sr else None,
+                    "Window End": sr.window_end if sr else None,
                 })
-                cfg_diff = audit.diff_configs(cfg, new_cfg)
-                st.session_state["season_config"] = new_cfg
-                _log_audit("config_updated", f"Removed multi-team coach '{ca.coach_name}'.", cfg_diff)
-                st.rerun()
-    else:
-        st.caption("No multi-team coaches configured yet.")
+            scrim_df = pd.DataFrame(scrim_rows) if scrim_rows else pd.DataFrame(columns=["League", "Count (0-3)", "Window Start", "Window End"])
+            edited_scrim_df = _season_input_editor(
+                scrim_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Count (0-3)": st.column_config.NumberColumn("Count (0-3)", min_value=0, max_value=3, step=1),
+                    "Window Start": st.column_config.DateColumn("Window Start"),
+                    "Window End": st.column_config.DateColumn("Window End"),
+                },
+                key="season_inputs_scrimmages_editor",
+             optional_columns=list(scrim_df.columns) )
 
-    with st.expander("9. Soft and Flex Rules (optional)", expanded=False):
-        st.caption(
-            "General soft and flex rules, one per row, matching the **Soft and Flex Rules** tab of the configuration workbook. "
-            "Leave a row's input cells blank to keep the scheduler's current behavior. Priority: Must / Strongly prefer / Nice to have. "
-            "Bend Order 1 = the first thing to bend. The Notes column says whether each rule is enforced or only stored for now."
-        )
-        from bll_scheduler.soft_flex import (
-            SOFT_FLEX_HEADERS,
-            SoftFlexRule,
-            classify_rule,
-            parse_soft_flex_rows,
-            rule_to_row,
-        )
-        _sf_cols = list(SOFT_FLEX_HEADERS)
-        _sf_rows = []
-        _sf_bend_added = False
-        for _r in (cfg.soft_flex_rules or []):
-            if _r.rule == "bend_order" and not _sf_bend_added:
-                _sf_bend_added = True
-                _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
-            _sf_rows.append(dict(zip(_sf_cols, rule_to_row(_r))))
-        _sf_df = pd.DataFrame(_sf_rows, columns=_sf_cols) if _sf_rows else pd.DataFrame(columns=_sf_cols)
-        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "Counts", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule", "Window Start", "Window End"):
-            _sf_df[_c] = _sf_df[_c].map(lambda v: "" if v is None else str(v))
-        for _c in ("Target", "Max", "Nights per Week (N)", "Bend Order"):
-            _sf_df[_c] = pd.to_numeric(_sf_df[_c], errors="coerce")
-        edited_sf_df = _season_input_editor(
-            _sf_df,
-            num_rows="dynamic",
-            width="stretch",
-            column_config={
-                "Counts": st.column_config.SelectboxColumn("Counts", options=["", "Games only", "All activities", "Practices only"]),
-                "Window Start": st.column_config.TextColumn("Window Start", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season start. With a window, the first league uses the first field and the second league uses the second field."),
-                "Window End": st.column_config.TextColumn("Window End", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season end."),
-                "Priority": st.column_config.SelectboxColumn("Priority", options=["", "Must", "Strongly prefer", "Nice to have"]),
-                "Mode / Toggle": st.column_config.SelectboxColumn(
-                    "Mode / Toggle",
-                    options=["", "Yes", "No", "Fixed one weeknight per team all season", "Rotate N of listed nights per team per week"],
-                ),
-            },
-            key="season_inputs_soft_flex_editor",
-         optional_columns=list(_sf_df.columns) )
+            st.markdown("**Special Events (optional) (one row per league per event)**")
+            se_rows = [
+                {
+                    "Event Name": se.event_name,
+                    "League": se.league,
+                    "Start Date": se.start_date,
+                    "End Date": se.end_date,
+                    "Event Type": se.event_type,
+                    "Counts Toward Standings": bool(se.counts_toward_standings),
+                }
+                for se in (cfg.special_events or [])
+            ]
+            se_df = (
+                pd.DataFrame(se_rows)
+                if se_rows
+                else pd.DataFrame(columns=["Event Name", "League", "Start Date", "End Date", "Event Type", "Counts Toward Standings"])
+            )
+            edited_se_df = _season_input_editor(
+                se_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Start Date": st.column_config.DateColumn("Start Date"),
+                    "End Date": st.column_config.DateColumn("End Date"),
+                    "Event Type": st.column_config.SelectboxColumn("Event Type", options=list(SPECIAL_EVENT_TYPES)),
+                    "Counts Toward Standings": st.column_config.CheckboxColumn("Counts Toward Standings"),
+                },
+                key="season_inputs_special_events_editor",
+             optional_columns=list(se_df.columns) )
 
-    with st.expander("Add / Update Multi-Team Coach (optional)", expanded=False):
-        nc1, nc2 = st.columns([1.5, 2.5])
-        new_coach_name = nc1.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input")
-        new_coach_teams = nc2.multiselect(
-            "Assigned Teams (optional) (pick 2+)",
-            all_roster_teams,
-            default=[],
-            key="new_coach_teams_input",
-        )
-        if st.button("Save Coach Assignment", key="save_coach_btn"):
-            cname = new_coach_name.strip()
-            if not cname:
-                st.warning("Enter a coach name.")
-            elif len(new_coach_teams) < 2:
-                st.warning("Select at least 2 teams for a multi-team coach.")
-            else:
-                updated_coaches = [c for c in existing_coaches if c.coach_name.lower() != cname.lower()]
-                updated_coaches.append(CoachAssignment(coach_name=cname, teams=list(new_coach_teams)))
-                new_cfg = SeasonConfig.from_dict({
-                    **cfg.to_dict(),
-                    "coach_assignments": [c.to_dict() for c in updated_coaches],
-                })
-                cfg_diff = audit.diff_configs(cfg, new_cfg)
-                st.session_state["season_config"] = new_cfg
-                _log_audit(
-                    "config_updated",
-                    f"Saved multi-team coach '{cname}' ({', '.join(new_coach_teams)}).",
-                    cfg_diff,
+            st.markdown("**Rice Day (optional)**")
+            rd = cfg.rice_day or RiceDayConfig()
+            rc1, rc2, rc3 = st.columns(3)
+            rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled")
+            rice_block_others = rc2.checkbox(
+                "No Games at Other Fields (optional)",
+                value=bool(rd.no_games_at_other_fields),
+                disabled=not rice_enabled,
+                key="rice_day_block_others",
+            )
+            rice_start_time = rc3.text_input(
+                "Start Time of First Game (optional)",
+                value=rd.start_time or "10:00am",
+                disabled=not rice_enabled,
+                key="rice_day_start_time",
+            )
+            rd1, rd2, rd3 = st.columns(3)
+            rice_start_date = rd1.date_input(
+                "Rice Day Start Date (optional)",
+                value=rd.start_date or cfg.games_start,
+                disabled=not rice_enabled,
+                key="rice_day_start_date",
+            )
+            rice_end_date = rd2.date_input(
+                "Rice Day End Date (optional)",
+                value=rd.end_date or rd.start_date or cfg.games_start,
+                disabled=not rice_enabled,
+                key="rice_day_end_date",
+            )
+            rice_min_between = rd3.number_input(
+                "Minutes Between Games (optional)",
+                min_value=0,
+                max_value=240,
+                value=int(rd.minutes_between_games),
+                step=15,
+                disabled=not rice_enabled,
+                key="rice_day_min_between",
+            )
+
+    row_c_c1, row_c_c2, _row_c_c3 = st.columns(3, gap="small")
+
+    with row_c_c1:
+        with st.expander("8. Date-Window Rules (optional) (Cadence Overrides)", expanded=False):
+            st.caption(
+                "Optional mid-season date-range overrides for a league's Allowed Game Days, Max Games / Week, "
+                "and Max Practices / Week. Leave empty to use each league's normal defaults all season."
+            )
+            dwr_rows = [
+                {
+                    "League": r.league,
+                    "Window Start": r.window_start,
+                    "Window End": r.window_end,
+                    "Allowed Game Days": format_weekdays_list(r.allowed_game_days) if r.allowed_game_days else "",
+                    "Max Games / Week": r.max_games_per_week,
+                    "Max Practices / Week": r.max_practices_per_week,
+                    "Notes": r.notes,
+                }
+                for r in (cfg.date_window_rules or [])
+            ]
+            dwr_df = (
+                pd.DataFrame(dwr_rows)
+                if dwr_rows
+                else pd.DataFrame(columns=["League", "Window Start", "Window End", "Allowed Game Days", "Max Games / Week", "Max Practices / Week", "Notes"])
+            )
+            edited_dwr_df = _season_input_editor(
+                dwr_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Window Start": st.column_config.DateColumn("Window Start"),
+                    "Window End": st.column_config.DateColumn("Window End"),
+                    "Max Games / Week": st.column_config.NumberColumn("Max Games / Week", min_value=0, step=1),
+                    "Max Practices / Week": st.column_config.NumberColumn("Max Practices / Week", min_value=0, step=1),
+                },
+                key="season_inputs_date_window_rules_editor",
+             optional_columns=list(dwr_df.columns) )
+
+    with row_c_c2:
+        with st.expander("9. Soft and Flex Rules (optional)", expanded=False):
+            st.caption(
+                "General soft and flex rules, one per row, matching the **Soft and Flex Rules** tab of the configuration workbook. "
+                "Leave a row's input cells blank to keep the scheduler's current behavior. Priority: Must / Strongly prefer / Nice to have. "
+                "Bend Order 1 = the first thing to bend. The Notes column says whether each rule is enforced or only stored for now."
+            )
+            from bll_scheduler.soft_flex import (
+                SOFT_FLEX_HEADERS,
+                SoftFlexRule,
+                classify_rule,
+                parse_soft_flex_rows,
+                rule_to_row,
+            )
+            _sf_cols = list(SOFT_FLEX_HEADERS)
+            _sf_rows = []
+            _sf_bend_added = False
+            for _r in (cfg.soft_flex_rules or []):
+                if _r.rule == "bend_order" and not _sf_bend_added:
+                    _sf_bend_added = True
+                    _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
+                _sf_rows.append(dict(zip(_sf_cols, rule_to_row(_r))))
+            _sf_df = pd.DataFrame(_sf_rows, columns=_sf_cols) if _sf_rows else pd.DataFrame(columns=_sf_cols)
+            for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "Counts", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule", "Window Start", "Window End"):
+                _sf_df[_c] = _sf_df[_c].map(lambda v: "" if v is None else str(v))
+            for _c in ("Target", "Max", "Nights per Week (N)", "Bend Order"):
+                _sf_df[_c] = pd.to_numeric(_sf_df[_c], errors="coerce")
+            edited_sf_df = _season_input_editor(
+                _sf_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Counts": st.column_config.SelectboxColumn("Counts", options=["", "Games only", "All activities", "Practices only"]),
+                    "Window Start": st.column_config.TextColumn("Window Start", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season start. With a window, the first league uses the first field and the second league uses the second field."),
+                    "Window End": st.column_config.TextColumn("Window End", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season end."),
+                    "Priority": st.column_config.SelectboxColumn("Priority", options=["", "Must", "Strongly prefer", "Nice to have"]),
+                    "Mode / Toggle": st.column_config.SelectboxColumn(
+                        "Mode / Toggle",
+                        options=["", "Yes", "No", "Fixed one weeknight per team all season", "Rotate N of listed nights per team per week"],
+                    ),
+                },
+                key="season_inputs_soft_flex_editor",
+             optional_columns=list(_sf_df.columns) )
+            st.divider()
+            with st.container(key="season_inputs_coaches"):
+                st.markdown(
+                    '<h4 class="bll-si-coaches-heading" style="margin:0;padding:3px 8px;">Multi-Team Coaches (optional) (Soft Constraint)</h4>',
+                    unsafe_allow_html=True,
                 )
-                st.success(f"Saved multi-team coach {cname}: {', '.join(new_coach_teams)}")
-                st.rerun()
+            st.caption(
+                "Link any coach who manages 2+ teams (even across different divisions). "
+                "The solver minimizes overlapping times as a strictly soft, relaxable preference — it will never make a season infeasible."
+            )
+            all_roster_teams = sorted({t for d in cfg.divisions for t in d.teams})
+            existing_coaches = list(cfg.coach_assignments or [])
+            if existing_coaches:
+                for idx, ca in enumerate(existing_coaches):
+                    c_col1, c_col2, c_col3 = st.columns([2, 3, 1.3])
+                    c_col1.markdown(f"**{ca.coach_name}**")
+                    c_col2.markdown(", ".join(ca.teams) if ca.teams else "_No teams_")
+                    if c_col3.button("Remove", key=f"rm_coach_{idx}", width="stretch"):
+                        updated_coaches = [c for i, c in enumerate(existing_coaches) if i != idx]
+                        new_cfg = SeasonConfig.from_dict({
+                            **cfg.to_dict(),
+                            "coach_assignments": [c.to_dict() for c in updated_coaches],
+                        })
+                        cfg_diff = audit.diff_configs(cfg, new_cfg)
+                        st.session_state["season_config"] = new_cfg
+                        _log_audit("config_updated", f"Removed multi-team coach '{ca.coach_name}'.", cfg_diff)
+                        st.rerun()
+            else:
+                st.caption("No multi-team coaches configured yet.")
+
+            st.markdown("**Add / Update Multi-Team Coach (optional)**")
+            new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input")
+            new_coach_teams = st.multiselect(
+                "Assigned Teams (optional) (pick 2+)",
+                all_roster_teams,
+                default=[],
+                key="new_coach_teams_input",
+            )
+            if st.button("Save Coach Assignment", key="save_coach_btn"):
+                cname = new_coach_name.strip()
+                if not cname:
+                    st.warning("Enter a coach name.")
+                elif len(new_coach_teams) < 2:
+                    st.warning("Select at least 2 teams for a multi-team coach.")
+                else:
+                    updated_coaches = [c for c in existing_coaches if c.coach_name.lower() != cname.lower()]
+                    updated_coaches.append(CoachAssignment(coach_name=cname, teams=list(new_coach_teams)))
+                    new_cfg = SeasonConfig.from_dict({
+                        **cfg.to_dict(),
+                        "coach_assignments": [c.to_dict() for c in updated_coaches],
+                    })
+                    cfg_diff = audit.diff_configs(cfg, new_cfg)
+                    st.session_state["season_config"] = new_cfg
+                    _log_audit(
+                        "config_updated",
+                        f"Saved multi-team coach '{cname}' ({', '.join(new_coach_teams)}).",
+                        cfg_diff,
+                    )
+                    st.success(f"Saved multi-team coach {cname}: {', '.join(new_coach_teams)}")
+                    st.rerun()
 
     def _build_edited_config() -> SeasonConfig:
         teams_map: Dict[str, List[str]] = {}
@@ -2859,18 +2937,35 @@ def _render_season_inputs_tab() -> None:
             pref = bool(pref) if pref is not None and not (isinstance(pref, float) and pd.isna(pref)) else False
             new_field_rules.append(FieldRule(name=fname, prefer_solo_practices=pref, notes=notes))
 
-        new_bos: List[BlackoutRule] = []
-        for _, r in edited_bo_df.iterrows():
-            d_val = r.get("Date")
-            if d_val is None or (isinstance(d_val, float) and pd.isna(d_val)):
+        new_holidays: List[HolidayBlackout] = []
+        for _, r in edited_hol_df.iterrows():
+            sd_val = parse_optional_date(r.get("Start Date"))
+            if sd_val is None:
                 continue
-            if hasattr(d_val, "date"):
-                d_val = d_val.date()
-            desc = str(r.get("Description", "") or "").strip()
-            kind = str(r.get("Kind", "full") or "full").strip().lower()
+            ed_val = parse_optional_date(r.get("End Date")) or sd_val
+            hname = str(r.get("Holiday / Event", "") or "").strip()
+            if not hname or hname.lower() == "nan":
+                hname = "Blackout"
+            hcat = str(r.get("Category", "") or "").strip()
+            if hcat.lower() == "nan":
+                hcat = ""
+            hscope = str(r.get("Scope", "All Events") or "All Events").strip()
+            if hscope.lower() == "nan":
+                hscope = "All Events"
+            act_raw = r.get("Active", True)
+            hactive = True if (act_raw is None or (isinstance(act_raw, float) and pd.isna(act_raw))) else bool(act_raw)
             divs_raw = str(r.get("Divisions", "All") or "All").strip()
-            lgs = [] if divs_raw.lower() in {"", "all", "nan"} else _split_csv(divs_raw)
-            new_bos.append(BlackoutRule(date=d_val, description=desc, kind=kind, leagues=lgs))
+            lgs = [] if divs_raw.lower() in {"", "all", "nan", "none"} else _split_csv(divs_raw)
+            new_holidays.append(HolidayBlackout(
+                name=hname,
+                start_date=sd_val,
+                end_date=ed_val,
+                category=hcat or "League / Custom",
+                scope=hscope,
+                active=hactive,
+                leagues=lgs,
+            ))
+        new_bos: List[BlackoutRule] = expand_holidays_to_blackout_rules(new_holidays)
 
         new_scrimmages: List[ScrimmageRule] = []
         for _, r in edited_scrim_df.iterrows():
@@ -2955,6 +3050,7 @@ def _render_season_inputs_tab() -> None:
             max_events_per_team_per_week=int(max_epw) if max_epw is not None else None,
             divisions=new_divs,
             blackouts=new_bos,
+            holidays=new_holidays,
             flex=FlexConfig(
                 enabled=f_enabled,
                 allow_overflow_game_fields=f_ov_g,
@@ -3661,7 +3757,7 @@ def _login_card_header(subtitle: str) -> None:
             f"""
             <div style="text-align:center; margin-top: 8px; margin-bottom: 10px;">
               <div style="height:5px; background:{BELLAIRE_RED}; border-radius:3px; margin: 0 0 12px 0;"></div>
-              <h2 style="margin:0; color:#1f1f1f;">Bellaire Little League</h2>
+              <h2 style="margin:0; color:#1f1f1f; font-family:'Oswald', 'Arial Narrow', sans-serif; font-weight:500; letter-spacing:0.02em;">Bellaire Little League</h2>
               <p style="margin:2px 0 0 0; color:{BELLAIRE_RED}; font-weight:600;">Scheduling Engine</p>
               <p style="margin:6px 0 0 0; color:#666;">{subtitle}</p>
             </div>

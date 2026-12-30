@@ -7,6 +7,12 @@ standalone web frontend for any Little League season (Fall, Spring, or custom).
 
 from .config import (
     BlackoutRule,
+    HolidayBlackout,
+    HOLIDAY_CATEGORIES,
+    HOLIDAY_SCOPES,
+    blackout_rules_to_holidays,
+    expand_holidays_to_blackout_rules,
+    suggest_holidays_for_season,
     CoachAssignment,
     DateWindowRule,
     FieldRule,
@@ -33,6 +39,12 @@ from .validator import build_rules_report, find_coach_conflicts, verify_schedule
 
 __all__ = [
     "BlackoutRule",
+    "HolidayBlackout",
+    "HOLIDAY_CATEGORIES",
+    "HOLIDAY_SCOPES",
+    "blackout_rules_to_holidays",
+    "expand_holidays_to_blackout_rules",
+    "suggest_holidays_for_season",
     "CoachAssignment",
     "DateWindowRule",
     "FieldRule",

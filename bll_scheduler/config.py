@@ -12,6 +12,14 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field
+from .holidays import (
+    HOLIDAY_CATEGORIES,
+    HOLIDAY_SCOPES,
+    HolidayBlackout,
+    blackout_rules_to_holidays,
+    expand_holidays_to_blackout_rules,
+    suggest_holidays_for_season,
+)
 from datetime import date, datetime, time as dt_time, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
@@ -1050,6 +1058,7 @@ class SeasonConfig:
     last_practice: date
     divisions: List[DivisionConfig] = field(default_factory=list)
     blackouts: List[BlackoutRule] = field(default_factory=list)
+    holidays: List[HolidayBlackout] = field(default_factory=list)
     flex: FlexConfig = field(default_factory=FlexConfig)
     spring_break_start: Optional[date] = None
     spring_break_end: Optional[date] = None
@@ -1139,14 +1148,29 @@ class SeasonConfig:
             return set()
         return set(self.rice_day.effective_dates())
 
+    def effective_holidays(self) -> List[HolidayBlackout]:
+        """Return structured holiday/blackout tracker rows, converting legacy blackouts if needed."""
+        if self.holidays:
+            return list(self.holidays)
+        return blackout_rules_to_holidays(
+            self.blackouts,
+            spring_break_start=self.spring_break_start,
+            spring_break_end=self.spring_break_end,
+        )
+
     def date_blocks_event(self, d: date, event_type: str, division_code: str, include_special_blocks: bool = True) -> bool:
         """Return True if date d is blocked for event_type in division_code."""
-        if self.spring_break_start and self.spring_break_end:
-            if self.spring_break_start <= d <= self.spring_break_end:
-                return True
-        for bo in self.blackouts:
-            if bo.date == d and bo.blocks(event_type, division_code):
-                return True
+        if self.holidays:
+            for hb in self.holidays:
+                if hb.blocks(d, event_type, division_code):
+                    return True
+        else:
+            if self.spring_break_start and self.spring_break_end:
+                if self.spring_break_start <= d <= self.spring_break_end:
+                    return True
+            for bo in self.blackouts:
+                if bo.date == d and bo.blocks(event_type, division_code):
+                    return True
         if include_special_blocks:
             for se in self.active_special_events_for(division_code, d):
                 if se.event_type in ("No Other Events", "Exhibition"):
@@ -1234,6 +1258,11 @@ class SeasonConfig:
         for bo in self.blackouts:
             if bo.kind not in {"full", "games_blocked", "practices_blocked"}:
                 errors.append(f"Blackout on {bo.date} has invalid kind {bo.kind!r}.")
+        for hb in self.holidays or []:
+            if hb.end_date is not None and hb.start_date > hb.end_date:
+                errors.append(f"Holiday {hb.name!r}: start_date ({hb.start_date}) > end_date ({hb.end_date}).")
+            if hb.scope not in HOLIDAY_SCOPES:
+                errors.append(f"Holiday {hb.name!r} has invalid scope {hb.scope!r}.")
 
         for sr in self.scrimmages or []:
             if sr.count < 0 or sr.count > 3:
@@ -1292,6 +1321,7 @@ class SeasonConfig:
             "max_events_per_team_per_week": self.max_events_per_team_per_week,
             "divisions": [d.to_dict() for d in self.divisions],
             "blackouts": [b.to_dict() for b in self.blackouts],
+            "holidays": [h.to_dict() for h in (self.holidays or [])],
             "flex": self.flex.to_dict(),
             "coach_assignments": [c.to_dict() for c in self.coach_assignments],
             "game_spacing_minutes": {k: dict(v) for k, v in (self.game_spacing_minutes or {}).items()},
@@ -1327,6 +1357,7 @@ class SeasonConfig:
             ),
             divisions=[DivisionConfig.from_dict(d) for d in (data.get("divisions") or [])],
             blackouts=[BlackoutRule.from_dict(b) for b in (data.get("blackouts") or [])],
+            holidays=[HolidayBlackout.from_dict(h) for h in (data.get("holidays") or [])],
             flex=FlexConfig.from_dict(data.get("flex") or {}),
             coach_assignments=[CoachAssignment.from_dict(c) for c in (data.get("coach_assignments") or [])],
             game_spacing_minutes=coerce_game_spacing_minutes(data.get("game_spacing_minutes")),
@@ -1454,10 +1485,15 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
     _style_headers(ws_tm)
     _autofit(ws_tm)
 
-    # 4. Blackouts
+    # 4. Blackouts (expanded active dates for backward compatibility)
+    active_blackouts = (
+        expand_holidays_to_blackout_rules(config.holidays)
+        if config.holidays
+        else list(config.blackouts)
+    )
     ws_bo = wb.create_sheet("Blackouts")
     ws_bo.append(["Date", "Description", "Kind", "Divisions"])
-    for b in config.blackouts:
+    for b in active_blackouts:
         ws_bo.append([
             b.date.isoformat(),
             b.description,
@@ -1466,6 +1502,23 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
         ])
     _style_headers(ws_bo)
     _autofit(ws_bo)
+
+    # 4b. Holidays (structured toggleable tracker — written when populated to preserve lossless legacy round-trip)
+    if config.holidays:
+        ws_hol = wb.create_sheet("Holidays")
+        ws_hol.append(["Active", "Holiday / Event", "Category", "Start Date", "End Date", "Scope", "Divisions"])
+        for h in config.holidays:
+            ws_hol.append([
+                "Yes" if h.active else "No",
+                h.name,
+                h.category,
+                h.start_date.isoformat(),
+                (h.end_date or h.start_date).isoformat(),
+                h.scope,
+                ", ".join(h.leagues) if h.leagues else "All",
+            ])
+        _style_headers(ws_hol)
+        _autofit(ws_hol)
 
     # 5. Flex Rules
     ws_fl = wb.create_sheet("Flex Rules")
@@ -1923,6 +1976,43 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
                 lgs = _parse_csv_list(divs_raw)
             blackouts.append(BlackoutRule(date=d, description=desc, kind=kind, leagues=lgs))
 
+    # Holidays (structured toggleable tracker; overrides legacy blackouts when present)
+    holidays: List[HolidayBlackout] = []
+    if "Holidays" in xl.sheet_names:
+        hol_df = xl.parse("Holidays")
+        for _, row in hol_df.iterrows():
+            sd = parse_optional_date(row.get("Start Date"))
+            if sd is None:
+                continue
+            ed = parse_optional_date(row.get("End Date")) or sd
+            hname = str(row.get("Holiday / Event", "") or "").strip()
+            if hname.lower() == "nan" or not hname:
+                hname = "Blackout"
+            hcat = str(row.get("Category", "") or "").strip()
+            if hcat.lower() == "nan":
+                hcat = ""
+            hscope = str(row.get("Scope", "All Events") or "All Events").strip()
+            if hscope.lower() == "nan":
+                hscope = "All Events"
+            hactive = _parse_bool(row.get("Active"), True)
+            hdivs_raw = str(row.get("Divisions", "") or "").strip()
+            if not hdivs_raw or hdivs_raw.lower() in {"all", "nan", "none"}:
+                hlgs: List[str] = []
+            else:
+                hlgs = _parse_csv_list(hdivs_raw)
+            holidays.append(HolidayBlackout(
+                name=hname,
+                start_date=sd,
+                end_date=ed,
+                category=hcat or None,
+                scope=hscope,
+                active=hactive,
+                leagues=hlgs,
+            ))
+    if holidays:
+        blackouts = expand_holidays_to_blackout_rules(holidays)
+        sb_start, sb_end = None, None
+
     # Flex Rules
     flex_dict: Dict[str, Any] = {}
     if "Flex Rules" in xl.sheet_names:
@@ -1960,6 +2050,7 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         max_events_per_team_per_week=max_epw,
         divisions=divisions,
         blackouts=blackouts,
+        holidays=holidays,
         flex=FlexConfig.from_dict(flex_dict),
         coach_assignments=coach_assignments,
         field_rules=parse_fields_rules_table(xl),
@@ -2673,6 +2764,8 @@ _CSV_SECTION_ALIASES = {
     "DIVISIONS": "Divisions",
     "TEAMS": "Teams",
     "BLACKOUTS": "Blackouts",
+    "HOLIDAYS": "Holidays",
+    "HOLIDAYS & BLACKOUTS": "Holidays",
     "FLEX_RULES": "Flex Rules",
     "COACH_ASSIGNMENTS": "Coach Conflicts",
     "COACH_CONFLICTS": "Coach Conflicts",
@@ -2777,6 +2870,7 @@ def _blank_template_workbook_bytes() -> bytes:
     ])
     _sheet("Teams", ["Division", "Team Name"])
     _sheet("Blackouts", ["Date", "Description", "Kind", "Divisions"])
+    _sheet("Holidays", ["Active", "Holiday / Event", "Category", "Start Date", "End Date", "Scope", "Divisions"])
     ws_fl = _sheet("Flex Rules", ["Rule", "Enabled"])
     for k in FlexConfig().to_dict().keys():
         ws_fl.append([k, ""])
