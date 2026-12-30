@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
 import streamlit as st
 
-from . import assistant, audit, guidelines, notifications
+from . import assistant, audit, auth, guidelines, notifications
 from .config import SeasonConfig
 
 AuditFn = Callable[[str, str, Optional[Dict[str, Any]]], None]
@@ -45,8 +45,8 @@ def render_rainout_notifications_panel(
             "You can edit rows directly below or import/export CSV."
         )
         c_imp, c_exp = st.columns([2, 1])
-        csv_up = c_imp.file_uploader("Import Contacts CSV (name, email, role, division, team)", type=["csv"], key="contacts_csv_upload")
-        if csv_up is not None:
+        csv_up = c_imp.file_uploader("Import Contacts CSV (name, email, role, division, team)", type=["csv"], key="contacts_csv_upload", disabled=auth.is_read_only(st.session_state.get("auth_user")), help=("Read-only accounts cannot change shared league data" if auth.is_read_only(st.session_state.get("auth_user")) else None))
+        if csv_up is not None and not auth.is_read_only(st.session_state.get("auth_user")):
             up_key = f"{csv_up.name}:{csv_up.size}"
             if st.session_state.get("_last_contacts_csv") != up_key:
                 imported = notifications.contacts_from_csv(csv_up.getvalue())
@@ -75,8 +75,9 @@ def render_rainout_notifications_panel(
                 "role": st.column_config.SelectboxColumn("role", options=list(notifications.VALID_ROLES)),
             },
             key="season_contacts_editor",
+            disabled=auth.is_read_only(st.session_state.get("auth_user")),
         )
-        if st.button("Save Season Contacts", key="save_contacts_btn"):
+        if (st.button("Save Season Contacts", key="save_contacts_btn", disabled=auth.is_read_only(st.session_state.get("auth_user")), help=("Read-only accounts cannot change shared league data" if auth.is_read_only(st.session_state.get("auth_user")) else None)) and not auth.is_read_only(st.session_state.get("auth_user"))):
             saved = notifications.save_contacts(season_id, edited_contacts.to_dict(orient="records"))
             st.success(f"Saved {len(saved)} contact(s) for this season.")
             st.rerun()
@@ -134,9 +135,10 @@ def render_rainout_notifications_panel(
         f"I have reviewed the draft and confirm sending to {len(all_recipients)} recipient(s).",
         value=False,
         key="notif_confirm_send",
+        disabled=auth.is_read_only(st.session_state.get("auth_user")),
     )
     b1, b2 = st.columns(2)
-    if b1.button("Send Email Notification", type="primary", width="stretch", disabled=not confirm_send, key="notif_send_btn"):
+    if (b1.button("Send Email Notification", type="primary", width="stretch", disabled=(not confirm_send) or auth.is_read_only(st.session_state.get("auth_user")), key="notif_send_btn") and not auth.is_read_only(st.session_state.get("auth_user"))):
         try:
             res = notifications.send_email_notification(
                 all_recipients,
@@ -581,6 +583,8 @@ def _render_audit_table(
 
 def _render_audit_rollover_card(season_id: str, user: Dict[str, Any]) -> None:
     """Compact admin card: archive the current audit log and reset it for the next season."""
+    if user.get("role") != "admin":
+        return
     with st.container(border=True, key="audit_rollover_card"):
         st.markdown("#### Roll Over for Next Season (Admin)")
         st.caption("Archives the current audit entries safely to disk and resets the active log for a fresh season.")
@@ -594,7 +598,7 @@ def _render_audit_rollover_card(season_id: str, user: Dict[str, Any]) -> None:
 
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     """Render the Season-Scoped Audit Log tab."""
-    entries = audit.load_audit_log(season_id, newest_first=True)
+    entries = audit.load_audit_entries(season_id, newest_first=True)
     with st.container(border=True, key="audit_log_card"):
         if entries:
             audit_heading, f3 = st.columns([5, 1], gap="small", vertical_alignment="center")
@@ -614,14 +618,21 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
         users_avail = sorted({(e.get("user_name") or e.get("user_email") or "Unknown") for e in entries})
         actions_avail = sorted({str(e.get("action") or "") for e in entries})
         f1, f2 = st.columns([75, 25], gap="small", vertical_alignment="bottom")
-        sel_users = f1.multiselect("Filter by User", users_avail, default=users_avail, key="audit_filter_users")
-        sel_actions = f2.multiselect("Filter by Action", actions_avail, default=actions_avail, key="audit_filter_actions")
+        # Remove selections for users/actions that no longer exist (for example after a rollover).
+        for filter_key, available in (("audit_filter_users", users_avail), ("audit_filter_actions", actions_avail)):
+            if filter_key in st.session_state:
+                current = list(st.session_state[filter_key] or [])
+                valid = [v for v in current if v in available]
+                if valid != current:
+                    st.session_state[filter_key] = valid
+        sel_users = f1.multiselect(
+            "Filter by User", users_avail, default=[], placeholder="All users", key="audit_filter_users",
+        )
+        sel_actions = f2.multiselect(
+            "Filter by Action", actions_avail, default=[], placeholder="All actions", key="audit_filter_actions",
+        )
 
-        shown = [
-            e for e in entries
-            if (e.get("user_name") or e.get("user_email") or "Unknown") in sel_users
-            and str(e.get("action") or "") in sel_actions
-        ]
+        shown = audit.filter_audit_entries(entries, users=sel_users, actions=sel_actions)
         f3.download_button(
             "Download CSV",
             data=audit.audit_log_to_csv(shown),

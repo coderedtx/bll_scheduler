@@ -60,6 +60,25 @@ from bll_scheduler.storage import StorageError
 REPO_ROOT = Path(__file__).resolve().parent
 
 
+def _read_only() -> bool:
+    return auth.is_read_only(st.session_state.get("auth_user") or {})
+
+
+def _write_options(
+    disabled: bool = False,
+    message: Optional[str] = None,
+    help: Optional[str] = None,
+    preserve_help: bool = False,
+) -> Dict[str, Any]:
+    """Widget options that disable editing controls for Read Only accounts."""
+    options: Dict[str, Any] = {"disabled": bool(disabled) or _read_only()}
+    if _read_only() and message:
+        options["help"] = message
+    elif preserve_help:
+        options["help"] = help
+    return options
+
+
 def _init_state() -> None:
     if "season_config" not in st.session_state:
         try:
@@ -94,6 +113,8 @@ def _active_season_id() -> str:
 
 def _log_audit(action: str, summary: str, diff: Dict[str, Any] | None = None) -> None:
     u = _current_user()
+    if _read_only():
+        return
     try:
         audit.record_audit_event(
             _active_season_id(),
@@ -2483,7 +2504,7 @@ def _render_download_template_panel() -> None:
         st.caption("No previous season final templates archived yet. Mark a saved schedule Active, or archive the current config below.")
     with st.expander("Archive Current Config as Template (optional)"):
         st.caption("Saves the configuration currently loaded in this session to the template archive.")
-        if st.button("Archive Current Config", key="season_template_archive_current_btn", width="stretch"):
+        if (st.button("Archive Current Config", key="season_template_archive_current_btn", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
             try:
                 cur: SeasonConfig = st.session_state["season_config"]
                 rec = storage.archive_season_template(cur, archived_by=_user_label(_current_user()), is_official=False)
@@ -2510,10 +2531,10 @@ def _render_load_season_config_panel() -> None:
     uploaded = st.file_uploader(
         "Upload Season Config (.xlsx or .csv) (optional)",
         type=["xlsx", "csv"],
-        help="Accepts exported generic workbooks, legacy BLL Season Configuration Templates (.xlsx), and multi-section .csv templates (including files edited and re-saved by Excel).",
         key="season_inputs_xlsx_uploader",
+        **_write_options(message="Read-only accounts cannot change the season configuration", help="Accepts exported generic workbooks, legacy BLL Season Configuration Templates (.xlsx), and multi-section .csv templates (including files edited and re-saved by Excel).", preserve_help=True),
     )
-    if uploaded is not None:
+    if uploaded is not None and not _read_only():
         file_key = f"{uploaded.name}:{uploaded.size}"
         if st.session_state.get("_last_upload_key") != file_key:
             try:
@@ -2647,6 +2668,7 @@ def _branding_corner_icon(b: Dict[str, Any]):
 
 
 def _sync_branding_league_name(new_name: str, previous_name: str) -> None:
+    auth.require_edit_permission()
     try:
         storage.sync_branding_league_name(new_name, previous_league_name=previous_name, updated_by=_user_label(_current_user()))
     except Exception:
@@ -2828,7 +2850,7 @@ def _current_capacity_report(cfg: SeasonConfig):
 
 def _render_sidebar_ask_scheduler(cfg: SeasonConfig) -> None:
     try:
-        entries = audit.load_audit_log(_active_season_id(), newest_first=True)
+        entries = audit.load_audit_entries(_active_season_id(), newest_first=True)
     except Exception:
         entries = []
     ui_tabs.render_assistant_tab(
@@ -2873,6 +2895,9 @@ def _store_solved_result(cfg_now: SeasonConfig, res: Any, engine: str) -> None:
 
 def _run_remote_generate_schedule(polish_sec: float) -> None:
     """Send the solve to the cloud engine, wait for it, and load the result."""
+    if _read_only():
+        st.error(auth.READ_ONLY_MESSAGE)
+        return
     import time
 
     from bll_scheduler import remote_solver
@@ -2974,6 +2999,9 @@ def _render_recent_cloud_solves() -> None:
 
 
 def _run_generate_schedule(polish_sec: float) -> None:
+    if _read_only():
+        st.error(auth.READ_ONLY_MESSAGE)
+        return
     cfg_now: SeasonConfig = st.session_state["season_config"]
     errs = cfg_now.validate()
     if errs:
@@ -3142,8 +3170,8 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
         c_off, c_last, c_cap, c_gen, c_opt = st.columns(5, vertical_alignment="center", gap=None)
         c_off.markdown(_card("Prevailing Official Schedule", status["official_main"], status["official_sub"], status["official_compact"]), unsafe_allow_html=True)
         c_last.markdown(_card("Last Solved Schedule", status["last_main"], status["last_sub"], status["last_compact"]), unsafe_allow_html=True)
-        run_cap = c_cap.button("Run Capacity Check", key="dash_capacity_btn", width="stretch")
-        gen = c_gen.button("Generate Schedule", type="secondary", key="dash_generate_btn", width="stretch")
+        run_cap = c_cap.button("Run Capacity Check", key="dash_capacity_btn", width="stretch", **_write_options(message=auth.READ_ONLY_MESSAGE))
+        gen = c_gen.button("Generate Schedule", type="secondary", key="dash_generate_btn", width="stretch", **_write_options(message=auth.READ_ONLY_MESSAGE))
         remote_info = _remote_engine_info()
         remote_ready = bool(remote_info.get("configured"))
         with c_opt.popover("Solve Details", width="stretch"):
@@ -3155,6 +3183,7 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
                 step=5,
                 key="polish_seconds",
                 help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
+                disabled=_read_only(),
             )
             run_locally = False
             if remote_ready:
@@ -3163,6 +3192,7 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
                     value=bool(st.session_state.get("solve_run_locally", False)),
                     key="solve_run_locally",
                     help="By default, Generate Schedule uses the cloud engine. Check this to solve on this web server instead.",
+                    disabled=_read_only(),
                 )
                 st.caption("Active engine: **Local Server**" if run_locally else "Active engine: **Cloud Engine**")
                 _render_recent_cloud_solves()
@@ -3177,9 +3207,9 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
                 except Exception as exc:
                     st.error(f"Load failed: {exc}")
 
-    if run_cap:
+    if run_cap and not _read_only():
         st.session_state["capacity_report_manual"] = _capacity_for(cfg)
-    if gen:
+    if gen and not _read_only():
         polish_now = float(st.session_state.get("polish_seconds", polish_sec))
         if remote_ready and not run_locally:
             _run_remote_generate_schedule(polish_now)
@@ -3337,6 +3367,8 @@ def _season_input_editor(df, *, optional_columns=(), column_config=None, **kwarg
             if entry.get("width") is None:
                 entry["width"] = max(150, min(320, len(entry["label"]) * 8 + 45))
             config[col] = entry
+    if _read_only():
+        kwargs = {**kwargs, "disabled": True, "num_rows": "fixed"}
     return st.data_editor(df, column_config=config, **kwargs)
 
 
@@ -3353,6 +3385,8 @@ def _season_inputs_scope(fn):
 @_season_inputs_scope
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
+    if _read_only():
+        st.info("Read-only access: viewing active configuration")
     with st.container(key="season_inputs_top_cards"):
         c_tpl, c_upl = st.columns(2, gap="small")
         with c_tpl:
@@ -3375,7 +3409,7 @@ def _render_season_inputs_tab() -> None:
         "Edit any season parameter directly here, apply it to the live solver, "
         "and optionally download the updated configuration as a reusable Excel workbook (.xlsx)."
     )
-    if hdr_r.button("Run Capacity Check", key="inputs_capacity_btn", width="stretch"):
+    if (hdr_r.button("Run Capacity Check", key="inputs_capacity_btn", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
         st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
     if st.session_state.get("capacity_report_inputs") is not None:
         _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
@@ -3383,25 +3417,25 @@ def _render_season_inputs_tab() -> None:
     with st.expander("1. Season Name & Dates", expanded=True):
         c1, c2 = st.columns([1, 1])
         _branding_name = _current_branding()["league_name"]
-        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name)
-        season_label = c2.text_input("Season Label", value=cfg.season_label)
+        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name, disabled=_read_only())
+        season_label = c2.text_input("Season Label", value=cfg.season_label, disabled=_read_only())
         primary_color = cfg.primary_color
 
         d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.35, 1.45], vertical_alignment="bottom")
-        practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start")
-        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key="si_practice_only_end")
-        games_start = d3.date_input("Games Start", value=cfg.games_start, key="si_games_start")
-        last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key="si_last_game")
-        last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key="si_last_practice")
+        practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start", disabled=_read_only())
+        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key="si_practice_only_end", disabled=_read_only())
+        games_start = d3.date_input("Games Start", value=cfg.games_start, key="si_games_start", disabled=_read_only())
+        last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key="si_last_game", disabled=_read_only())
+        last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key="si_last_practice", disabled=_read_only())
 
         sb_start, sb_end = None, None
 
         max_epw_on = st.checkbox(
             "Cap Maximum Events Per Team Per Week (optional)",
             value=(cfg.max_events_per_team_per_week is not None),
-         key="si_optional_cap_maximum_events_per_team_per_week")
+         key="si_optional_cap_maximum_events_per_team_per_week", disabled=_read_only())
         max_epw = (
-            st.number_input("Max Events / Team / Week (optional)", min_value=1, max_value=7, value=int(cfg.max_events_per_team_per_week or 2), key="si_optional_max_events_team_week")
+            st.number_input("Max Events / Team / Week (optional)", min_value=1, max_value=7, value=int(cfg.max_events_per_team_per_week or 2), key="si_optional_max_events_team_week", disabled=_read_only())
             if max_epw_on
             else None
         )
@@ -3462,12 +3496,13 @@ def _render_season_inputs_tab() -> None:
                 "Toggle any school break, Jewish holiday, civic holiday, or custom blackout on/off without deleting it."
             )
             current_holidays = cfg.effective_holidays()
-            if hol_hdr_r.button(
+            if (hol_hdr_r.button(
                 "Suggest Holidays for Season",
                 type="primary",
                 key="suggest_holidays_btn",
                 width="stretch",
-            ):
+                **_write_options(message="Read-only accounts cannot change the season configuration"),
+            ) and not _read_only()):
                 win_start = min(practice_start, games_start)
                 win_end = max(last_game, last_practice)
                 suggested = suggest_holidays_for_season(win_start, win_end, existing=current_holidays)
@@ -3529,13 +3564,13 @@ def _render_season_inputs_tab() -> None:
 
     with row_b_c1:
         with st.expander("5. Ordered Flex Rules (optional)", expanded=True):
-            f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key="si_optional_enable_ordered_flex_rules")
-            f_ov_g = st.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=not f_enabled, key="si_optional_1_overflow_game_fields")
-            f_align = st.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=not f_enabled, key="si_optional_2_practice_window_alignment")
-            f_solo = st.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=not f_enabled, key="si_optional_3_solo_practices_for_odd_team_divisions")
-            f_ov_p = st.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=not f_enabled, key="si_optional_4_overflow_practice_fields")
-            f_ha = st.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=not f_enabled, key="si_optional_5_home_away_alternation_flex")
-            f_last = st.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key="si_optional_soft_rule_last_event_must_be_a_game")
+            f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key="si_optional_enable_ordered_flex_rules", disabled=_read_only())
+            f_ov_g = st.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=(not f_enabled) or _read_only(), key="si_optional_1_overflow_game_fields")
+            f_align = st.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=(not f_enabled) or _read_only(), key="si_optional_2_practice_window_alignment")
+            f_solo = st.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=(not f_enabled) or _read_only(), key="si_optional_3_solo_practices_for_odd_team_divisions")
+            f_ov_p = st.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=(not f_enabled) or _read_only(), key="si_optional_4_overflow_practice_fields")
+            f_ha = st.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=(not f_enabled) or _read_only(), key="si_optional_5_home_away_alternation_flex")
+            f_last = st.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key="si_optional_soft_rule_last_event_must_be_a_game", disabled=_read_only())
 
     with row_b_c2:
         with st.expander("6. Fields & Rules — Prefer Solo Practices", expanded=False):
@@ -3632,30 +3667,30 @@ def _render_season_inputs_tab() -> None:
             st.markdown('<h4 class="bll-subsection-title">Rice Day (optional)</h4>', unsafe_allow_html=True)
             rd = cfg.rice_day or RiceDayConfig()
             rc1, rc2, rc3 = st.columns(3)
-            rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled")
+            rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled", disabled=_read_only())
             rice_block_others = rc2.checkbox(
                 "No Games at Other Fields (optional)",
                 value=bool(rd.no_games_at_other_fields),
-                disabled=not rice_enabled,
+                disabled=(not rice_enabled) or _read_only(),
                 key="rice_day_block_others",
             )
             rice_start_time = rc3.text_input(
                 "Start Time of First Game (optional)",
                 value=rd.start_time or "10:00am",
-                disabled=not rice_enabled,
+                disabled=(not rice_enabled) or _read_only(),
                 key="rice_day_start_time",
             )
             rd1, rd2, rd3 = st.columns(3)
             rice_start_date = rd1.date_input(
                 "Rice Day Start Date (optional)",
                 value=rd.start_date or cfg.games_start,
-                disabled=not rice_enabled,
+                disabled=(not rice_enabled) or _read_only(),
                 key="rice_day_start_date",
             )
             rice_end_date = rd2.date_input(
                 "Rice Day End Date (optional)",
                 value=rd.end_date or rd.start_date or cfg.games_start,
-                disabled=not rice_enabled,
+                disabled=(not rice_enabled) or _read_only(),
                 key="rice_day_end_date",
             )
             rice_min_between = rd3.number_input(
@@ -3664,7 +3699,7 @@ def _render_season_inputs_tab() -> None:
                 max_value=240,
                 value=int(rd.minutes_between_games),
                 step=15,
-                disabled=not rice_enabled,
+                disabled=(not rice_enabled) or _read_only(),
                 key="rice_day_min_between",
             )
 
@@ -3766,7 +3801,7 @@ def _render_season_inputs_tab() -> None:
                     c_col1, c_col2, c_col3 = st.columns([2, 3, 1.3])
                     c_col1.markdown(f"**{ca.coach_name}**")
                     c_col2.markdown(", ".join(ca.teams) if ca.teams else "_No teams_")
-                    if c_col3.button("Remove", key=f"rm_coach_{idx}", width="stretch"):
+                    if (c_col3.button("Remove", key=f"rm_coach_{idx}", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
                         updated_coaches = [c for i, c in enumerate(existing_coaches) if i != idx]
                         new_cfg = SeasonConfig.from_dict({
                             **cfg.to_dict(),
@@ -3780,14 +3815,15 @@ def _render_season_inputs_tab() -> None:
                 st.caption("No multi-team coaches configured yet.")
 
             st.markdown('<h4 class="bll-subsection-title">Add / Update Multi-Team Coach (optional)</h4>', unsafe_allow_html=True)
-            new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input")
+            new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input", disabled=_read_only())
             new_coach_teams = st.multiselect(
                 "Assigned Teams (optional) (pick 2+)",
                 all_roster_teams,
                 default=[],
                 key="new_coach_teams_input",
+                disabled=_read_only(),
             )
-            if st.button("Save Coach Assignment", key="save_coach_btn"):
+            if (st.button("Save Coach Assignment", key="save_coach_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
                 cname = new_coach_name.strip()
                 if not cname:
                     st.warning("Enter a coach name.")
@@ -3998,7 +4034,7 @@ def _render_season_inputs_tab() -> None:
 
     with st.container(key="season_inputs_actions_row"):
         b1, b2 = st.columns([1, 1], gap=None)
-    if b1.button("Apply Season Inputs", type="primary", width="stretch"):
+    if (b1.button("Apply Season Inputs", type="primary", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
         try:
             updated = _build_edited_config()
             updated.validate_or_raise()
@@ -4096,6 +4132,7 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
             ["Anchor Start Date (solve for End Date)", "Anchor End Date (solve for Start Date)"],
             horizontal=True,
             key="autofit_anchor_mode",
+            disabled=_read_only(),
         )
         mode = "start" if mode_label.startswith("Anchor Start") else "end"
         a1, a2 = st.columns([1, 1])
@@ -4104,13 +4141,15 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
             "Season Start Date" if mode == "start" else "Season End Date",
             value=anchor_default,
             key=f"autofit_anchor_date_{mode}",
+            disabled=_read_only(),
         )
         po_weeks = a2.number_input(
             "Practice-only weeks (optional) (0 = keep current length)",
             min_value=0, max_value=12, value=0, step=1,
             key="autofit_po_weeks",
+            disabled=_read_only(),
         )
-        if st.button("Calculate Recommended Dates", type="primary", key="autofit_calc_btn"):
+        if (st.button("Calculate Recommended Dates", type="primary", key="autofit_calc_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
             try:
                 st.session_state["autofit_result"] = autofit_season_dates(
                     cfg,
@@ -4151,8 +4190,8 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
             f"Capacity at the recommended dates: {cap.get('impossible', 0)} impossible · {cap.get('tight', 0)} tight · "
             f"{res.get('total_weeks')} weeks · {res.get('candidates_evaluated', 0)} candidate windows checked."
         )
-        use_comfort = st.checkbox("Apply the comfortable dates (optional) instead of the minimum", key="autofit_use_comfort")
-        if st.button("Apply Recommended Dates", key="autofit_apply_btn"):
+        use_comfort = st.checkbox("Apply the comfortable dates (optional) instead of the minimum", key="autofit_use_comfort", disabled=_read_only())
+        if (st.button("Apply Recommended Dates", key="autofit_apply_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
             try:
                 updated = apply_recommended_dates(cfg, res, use_comfortable=bool(use_comfort))
                 st.session_state["season_config"] = updated
@@ -4503,7 +4542,7 @@ def _render_rainout_tab() -> None:
     allow_flex = st.checkbox("Allow ordered soft/flex constraints if needed to solve", value=True)
 
     if mode.startswith("Minimal-Disruption"):
-        if st.button("Preview Minimal-Disruption Re-Solve", type="primary"):
+        if (st.button("Preview Minimal-Disruption Re-Solve", type="primary", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
             if not rained_out_idxs:
                 st.warning("Select at least one rained-out event.")
             else:
@@ -4546,7 +4585,7 @@ def _render_rainout_tab() -> None:
             st.markdown("#### Exact Before / After Change Diff")
             st.dataframe(rep["moved_events_df"], width="stretch", hide_index=True)
 
-            if st.button("Apply Rescheduled Plan to Active Schedule", type="primary"):
+            if (st.button("Apply Rescheduled Plan to Active Schedule", type="primary", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
                 st.session_state["schedule_df"] = new_df
                 st.session_state["last_rainout_report"] = rep
                 st.session_state["last_rainout_as_of"] = as_of_d
@@ -4565,7 +4604,7 @@ def _render_rainout_tab() -> None:
                 st.success("Applied rescheduled plan!")
                 st.rerun()
     else:
-        if st.button("Find Surgical Makeup Slots", type="primary"):
+        if (st.button("Find Surgical Makeup Slots", type="primary", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
             if not rained_out_idxs:
                 st.warning("Select at least one rained-out event.")
             else:
@@ -4587,7 +4626,7 @@ def _render_rainout_tab() -> None:
                     sel = st.selectbox(f"Makeup slot for #{idx}", opts, key=f"surg_sel_{idx}")
                     sel_row = cdf.iloc[opts.index(sel)]
                     chosen_moves[idx] = sel_row.to_dict()
-            if chosen_moves and st.button("Apply Selected Surgical Makeups", type="primary"):
+            if chosen_moves and (st.button("Apply Selected Surgical Makeups", type="primary", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
                 st.session_state["schedule_df"] = apply_surgical_makeups(sched_df, cfg, chosen_moves)
                 st.session_state["surgical_cands"] = None
                 _log_audit(
@@ -4828,7 +4867,7 @@ def _autoload_active_shared_season() -> None:
 def _render_sidebar_account() -> None:
     user = _current_user()
     role = str(user.get("role", "scheduler"))
-    st.markdown(f"Signed in as **{user.get('name') or user.get('email')}**  \nRole: **{role.capitalize()}**")
+    st.markdown(f"Signed in as **{user.get('name') or user.get('email')}**  \nRole: **{"Read Only" if role == "read_only" else role.capitalize()}**")
     if user.get("auth_disabled"):
         st.caption("Authentication disabled (BLL_AUTH_DISABLED=1) — local development mode.")
     elif st.button("Sign Out", width="stretch"):
@@ -4890,13 +4929,13 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                             st.rerun()
                         except (StorageError, Exception) as exc:
                             st.error(f"Load failed: {exc}")
-                    if b2.button(
+                    if (b2.button(
                         "Make Active",
                         type="primary",
                         width="stretch",
                         key="shared_active_btn",
-                        help="New sessions open the Prevailing Official Schedule automatically.",
-                    ):
+                        **_write_options(message=auth.READ_ONLY_MESSAGE, help="New sessions open the Prevailing Official Schedule automatically.", preserve_help=True),
+                    ) and not _read_only()):
                         try:
                             storage.set_active_season_id(sel)
                             st.rerun()
@@ -4911,20 +4950,22 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                 with st.expander("Save Current Schedule", expanded=False):
                     cfg_now: SeasonConfig = st.session_state["season_config"]
                     default_name = st.session_state.get("loaded_shared_season") or cfg_now.season_label
-                    name = st.text_input("Season name", value=str(default_name), key="shared_save_name")
+                    name = st.text_input("Season name", value=str(default_name), key="shared_save_name", disabled=_read_only())
                     note = st.text_input(
                         "Note (optional)",
                         value="",
                         key="shared_save_note",
                         placeholder="e.g. Rainout reschedule for Oct 10",
+                        disabled=_read_only(),
                     )
                     make_active = st.checkbox(
                         "Make this the Prevailing Official Schedule (Active)",
                         value=True,
                         key="shared_save_active",
+                        disabled=_read_only(),
                     )
                     st.caption("Saving over an existing season keeps the previous version as a backup.")
-                    if st.button("Save Schedule", type="primary", width="stretch", key="shared_save_btn"):
+                    if (st.button("Save Schedule", type="primary", width="stretch", key="shared_save_btn", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
                         try:
                             sid = storage.slugify_season_id(name)
                             meta = storage.save_season_state(
@@ -5099,6 +5140,9 @@ def _render_admin_tab() -> None:
 
 
 def _render_admin_tab_content(me: Dict[str, Any]) -> None:
+    if me.get("role") != "admin":
+        st.error("Admin access required.")
+        return
     _render_admin_branding_card()
     with st.container(border=True, key="admin_users_card"):
         st.subheader("Admin — Authorized BLL Users")
@@ -5114,7 +5158,7 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                     {
                         "Email": u["email"],
                         "Name": u["name"],
-                        "Role": u["role"],
+                        "Role": auth.role_label(u["role"]),
                         "Active": u["active"],
                         "Created (CPT)": audit.format_central_prevailing_time(u["created_at"]),
                         "Last Login (CPT)": audit.format_central_prevailing_time(u["last_login_at"]) or "—",
@@ -5139,12 +5183,12 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                 new_name = st.text_input("Name")
                 new_pw = st.text_input("Temporary Password", type="password",
                                        help=f"Temporary password: at least {auth.MIN_PASSWORD_LENGTH} characters.")
-                new_role = st.selectbox("Role", ["scheduler", "admin"])
+                new_role = st.selectbox("Role", ["scheduler", "read_only", "admin"], format_func=auth.role_label)
                 if st.form_submit_button("Add User", type="primary", width="stretch"):
                     try:
                         auth.create_user(new_email, new_name, new_pw, new_role)
                         _log_audit("user_managed", f"Added user {auth.normalize_email(new_email)} ({new_role}).", {"op": "add", "target": auth.normalize_email(new_email), "role": new_role})
-                        st.success(f"Added {auth.normalize_email(new_email)} as {new_role}.")
+                        st.success(f"Added {auth.normalize_email(new_email)} as {auth.role_label(new_role)}.")
                         st.rerun()
                     except AuthError as exc:
                         st.error(str(exc))
@@ -5171,7 +5215,7 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
             st.markdown("#### Activate / Deactivate")
             target2 = st.selectbox("User", emails, key="admin_active_target")
             rec = next(u for u in users if u["email"] == target2)
-            st.caption(f"Currently **{'active' if rec['active'] else 'inactive'}** · role **{rec['role']}**")
+            st.caption(f"Currently **{'active' if rec['active'] else 'inactive'}** · role **{auth.role_label(rec['role'])}**")
             label = "Deactivate User" if rec["active"] else "Activate User"
             if st.button(label, key="admin_active_btn", width="stretch"):
                 try:

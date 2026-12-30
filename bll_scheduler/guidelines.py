@@ -328,6 +328,8 @@ def save_new_guideline_version(
     drive_docx_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Publish a new guideline revision while preserving every prior archived version."""
+    from .auth import require_edit_permission
+    require_edit_permission(admin_only=True)
     label = str(version_label or "").strip()
     if not label:
         raise ValueError("Version label cannot be empty.")

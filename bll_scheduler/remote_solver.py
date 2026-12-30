@@ -274,6 +274,8 @@ def submit_remote_solve(
     job_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Upload the season config and dispatch the cloud solve workflow."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     s = _settings()
     jid = _validate_job_id(job_id) if job_id else new_job_id()
     if hasattr(cfg, "to_json"):

@@ -179,6 +179,8 @@ def save_season_state(
 
     Returns the metadata written.
     """
+    from .auth import require_edit_permission
+    require_edit_permission()
     sid = _validate_season_id(season_id)
     cfg = _to_config(config)
     spath = seasons_dir() / sid
@@ -290,6 +292,8 @@ def get_active_season_id() -> Optional[str]:
 
 def set_active_season_id(season_id: Optional[str]) -> None:
     """Mark a saved season as the league's live season (None clears it)."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     p = get_data_dir() / ACTIVE_FILENAME
     if season_id is None:
         _atomic_write_text(p, json.dumps({"active_season_id": None}, indent=2))
@@ -375,6 +379,8 @@ def save_game_spacing_rules(
     updated_by: str = "",
 ) -> Dict[str, Any]:
     """Persist an updated spacing matrix (merged over the defaults) and return the stored record."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     from .config import coerce_game_spacing_minutes
 
     data = ensure_game_spacing_rules()
@@ -447,6 +453,8 @@ def archive_season_template(
     If the newest archived snapshot for the same season label has identical configuration,
     nothing new is written and that existing record is returned.
     """
+    from .auth import require_edit_permission
+    require_edit_permission()
     from .config import export_config_to_csv_bytes, export_to_workbook
 
     season_cfg = _to_config(cfg)
@@ -781,6 +789,8 @@ def save_league_branding(
     icon to ``none`` (no upper-left logo) unless a corner icon is uploaded in the
     same save. Uploading a corner icon always makes it ``custom``.
     """
+    from .auth import require_edit_permission
+    require_edit_permission(admin_only=True)
     state = _branding_state_for_update()
     before = get_league_branding(fallback_league_name=current_league_name)
     effective_before = before["league_name"] or str(current_league_name or "").strip()
@@ -833,6 +843,8 @@ def sync_branding_league_name(league_name: str, previous_league_name: str = "", 
 
     A changed name counts as a branding change (see ``save_league_branding``).
     """
+    from .auth import require_edit_permission
+    require_edit_permission()
     new_name = str(league_name or "").strip()
     prev = str(previous_league_name or "").strip()
     current = get_league_branding(fallback_league_name=prev)
@@ -856,6 +868,8 @@ def reset_league_branding() -> Dict[str, Any]:
 
     Returns the branding as it was before the reset (so callers can restore a baseline league name).
     """
+    from .auth import require_edit_permission
+    require_edit_permission(admin_only=True)
     previous = get_league_branding()
     conn = _branding_connect()
     try:

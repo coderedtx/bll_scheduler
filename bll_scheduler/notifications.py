@@ -82,6 +82,8 @@ def load_contacts(season_id: str) -> List[Dict[str, str]]:
 
 def save_contacts(season_id: str, contacts: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
     """Validate, normalize, and atomically save season contacts."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     cleaned: List[Dict[str, str]] = []
     seen: Set[Tuple[str, str, str]] = set()
     for row in contacts:
@@ -359,6 +361,8 @@ def send_email_notification(
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     """Send an email via Resend or SMTP, or return a dry-run preview with .eml bytes."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     clean_recips = [str(r).strip() for r in recipients if str(r or "").strip() and "@" in str(r)]
     sender = (
         os.environ.get("BLL_SMTP_FROM", "").strip()

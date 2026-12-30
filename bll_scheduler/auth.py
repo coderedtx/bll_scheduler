@@ -35,7 +35,9 @@ PBKDF2_ALGORITHM = "sha256"
 PBKDF2_ITERATIONS = 240_000  # >= 200,000 required
 SALT_BYTES = 16
 MIN_PASSWORD_LENGTH = 8
-VALID_ROLES = ("admin", "scheduler")
+VALID_ROLES = ("admin", "scheduler", "read_only")
+ROLE_LABELS = {"admin": "admin", "scheduler": "scheduler", "read_only": "Read Only"}
+READ_ONLY_MESSAGE = "Read-only accounts cannot generate or modify schedules"
 USERS_FILENAME = "users.json"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -86,8 +88,63 @@ def _validate_password(password: Any) -> str:
     return p
 
 
+def role_label(role: Any) -> str:
+    """Human-readable role label; existing admin and scheduler labels stay unchanged."""
+    r = str(role or "scheduler")
+    return ROLE_LABELS.get(r, r)
+
+
+def is_read_only(user: Any) -> bool:
+    """True for a Read Only user."""
+    if not user:
+        return False
+    role = user if isinstance(user, str) else user.get("role")
+    return str(role or "").strip().lower() == "read_only"
+
+
+def can_edit(user: Any) -> bool:
+    """True only for active admins and schedulers."""
+    if not user or isinstance(user, str):
+        return False
+    return bool(user.get("active", True)) and user.get("role") in ("admin", "scheduler")
+
+
+def current_session_user() -> Dict[str, Any]:
+    """Return the signed-in Streamlit user, or {} for CLI, workers, and unit tests."""
+    import sys
+
+    if "streamlit" not in sys.modules:
+        return {}
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+    ctx = get_script_run_ctx(suppress_warning=True)
+    if ctx is None:
+        return {}
+    import streamlit as st
+
+    user = st.session_state.get("auth_user") or {}
+    if user and not user.get("auth_disabled"):
+        fresh = get_user(user.get("email", ""))
+        if fresh is not None:
+            return fresh
+    return user
+
+
+def require_edit_permission(admin_only: bool = False) -> None:
+    """Server-side guard: reject shared-data changes from Read Only sessions."""
+    user = current_session_user()
+    if not user:
+        return
+    if is_read_only(user) or not can_edit(user):
+        raise PermissionError("Read-only accounts cannot change or delete shared league data.")
+    if admin_only and user.get("role") != "admin":
+        raise PermissionError("Admin access required.")
+
+
 def _validate_role(role: Any) -> str:
     r = str(role or "scheduler").strip().lower()
+    if r in ("read only", "read-only"):
+        r = "read_only"
     if r not in VALID_ROLES:
         raise AuthError(f"Role must be one of {VALID_ROLES}, got {role!r}.")
     return r
@@ -295,6 +352,7 @@ def get_user(email: str) -> Optional[Dict[str, Any]]:
 
 
 def create_user(email: str, name: str, password: str, role: str = "scheduler") -> Dict[str, Any]:
+    require_edit_permission(admin_only=True)
     e = _validate_email(email)
     p = _validate_password(password)
     r = _validate_role(role)
@@ -309,6 +367,7 @@ def create_user(email: str, name: str, password: str, role: str = "scheduler") -
 
 
 def set_user_active(email: str, active: bool) -> Dict[str, Any]:
+    require_edit_permission(admin_only=True)
     with _store_lock():
         store = _read_store()
         u = _find(store, email)
@@ -323,6 +382,7 @@ def set_user_active(email: str, active: bool) -> Dict[str, Any]:
 
 
 def reset_password(email: str, new_password: str) -> Dict[str, Any]:
+    require_edit_permission(admin_only=True)
     p = _validate_password(new_password)
     with _store_lock():
         store = _read_store()
@@ -337,6 +397,7 @@ def reset_password(email: str, new_password: str) -> Dict[str, Any]:
 
 
 def set_user_role(email: str, role: str) -> Dict[str, Any]:
+    require_edit_permission(admin_only=True)
     r = _validate_role(role)
     with _store_lock():
         store = _read_store()
@@ -352,6 +413,7 @@ def set_user_role(email: str, role: str) -> Dict[str, Any]:
 
 
 def delete_user(email: str) -> None:
+    require_edit_permission(admin_only=True)
     with _store_lock():
         store = _read_store()
         u = _find(store, email)

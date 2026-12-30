@@ -62,6 +62,24 @@ def load_audit_log(season_id: str, newest_first: bool = False) -> List[Dict[str,
     return entries
 
 
+def load_audit_entries(season_id: str, newest_first: bool = True) -> List[Dict[str, Any]]:
+    """Return every user's audit entries for the season, regardless of who is viewing."""
+    return load_audit_log(season_id, newest_first=newest_first)
+
+
+def filter_audit_entries(
+    entries: List[Dict[str, Any]],
+    users: Optional[List[str]] = None,
+    actions: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Apply optional audit filters. An empty selection means no filtering (show all)."""
+    return [
+        e for e in entries
+        if (not users or (e.get("user_name") or e.get("user_email") or "Unknown") in users)
+        and (not actions or str(e.get("action") or "") in actions)
+    ]
+
+
 def record_audit_event(
     season_id: str,
     action: str,
@@ -71,6 +89,8 @@ def record_audit_event(
     diff: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Append one audit event to seasons/<season_id>/audit_log.json atomically."""
+    from .auth import require_edit_permission
+    require_edit_permission()
     p = audit_log_path(season_id)
     entries = load_audit_log(season_id, newest_first=False)
     entry: Dict[str, Any] = {
@@ -100,6 +120,8 @@ def list_audit_archives(season_id: str) -> List[str]:
 
 def archive_and_reset_audit_log(season_id: str, archived_by: str) -> Dict[str, Any]:
     """Archive the current season audit log and reset it for the next season."""
+    from .auth import require_edit_permission
+    require_edit_permission(admin_only=True)
     sid = _resolve_season_id(season_id)
     entries = load_audit_log(sid, newest_first=False)
     now_iso = _now_iso()
