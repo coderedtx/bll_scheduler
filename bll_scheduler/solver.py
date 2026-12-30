@@ -466,6 +466,22 @@ def _schedule_rice_day_rows(config: SeasonConfig) -> List[Dict[str, Any]]:
     return rows
 
 
+
+def _scrimmage_anchor_date(task: Dict[str, Any], div: Any) -> Optional[date]:
+    """Earliest in-window date on the league's earliest allowed weekday."""
+    allowed = sorted(set(div.allowed_weekdays))
+    if not allowed:
+        return task.get("start")
+    first_wd = allowed[0]
+    d = task["start"]
+    end = task["end"]
+    while d <= end:
+        if d.weekday() == first_wd:
+            return d
+        d += timedelta(days=1)
+    return task.get("start")
+
+
 def _schedule_non_standing_games(
     config: SeasonConfig,
     existing_rows: List[Dict[str, Any]],
@@ -698,8 +714,24 @@ def _schedule_non_standing_games(
             tm = format_time_str(sl["time"])
             if task["type"] == "Scrimmage" and dt.weekday() not in set(div.allowed_weekdays):
                 obj_terms.append(-1 * v)
+            if task["type"] == "Scrimmage":
+                # Prefer the earliest in-window date on the league's earliest allowed
+                # weekday (Mon 2/8 for AL). Later window dates come next, earliest
+                # first; dates before that anchor come after those, nearest first.
+                # Overflow is penalized more than any short-window date penalty, so a
+                # primary/secondary field on another night beats overflow earlier.
+                anchor = _scrimmage_anchor_date(task, div)
+                if anchor is not None:
+                    if dt >= anchor:
+                        date_pen = (dt - anchor).days
+                    else:
+                        date_pen = 20 + (anchor - dt).days
+                    if date_pen:
+                        obj_terms.append(-2 * int(date_pen) * v)
+                if dt.weekday() >= 5:
+                    obj_terms.append(-8 * v)
             if sl.get("is_overflow"):
-                obj_terms.append(-15 * v)
+                obj_terms.append(-60 * v)
             elif sl.get("field_order_rank", 0) > 0:
                 obj_terms.append(-1 * int(sl["field_order_rank"]) * v)
             i, j = task_pairs[tid][pidx]

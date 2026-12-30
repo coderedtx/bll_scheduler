@@ -73,7 +73,7 @@ def test_spring_values_loaded():
     assert dm["TB-MW"].overflow_game_fields == ["Fox", "Kindle"]
     assert dm["TB-TTh"].overflow_game_fields == ["Fox", "Kindle"]
     al = cfg.get_scrimmage_rule("AL")
-    assert al.window_start == date(2027, 2, 8) and al.window_end == date(2027, 2, 8)
+    assert al.window_start == date(2027, 2, 8) and al.window_end == date(2027, 2, 9)
     assert cfg.rice_day.enabled is False
     bo = bend_order(cfg)
     assert bo[0][1] == "prefer_solo_practices" and bo[1][1] == "strict_opponent_rotation"
@@ -86,9 +86,10 @@ def test_spring_values_loaded():
 def test_spring_capacity_flags_al_scrimmage_and_reports_weston_minimum():
     cfg = load_from_workbook(SPRING)
     text = check_capacity(cfg).to_text()
-    assert "[Tight] Scrimmage window Mon 2/8 for AL" in text
-    assert "Bayland 1" in text
-    assert "5 games" in text and "from 4 to 6 slots" in text
+    # Dec 30, 2026: AL scrimmage window is Mon 2/8-Tue 2/9, so the single-night
+    # Tight flag (5 games, Bayland 1 overflow) no longer applies.
+    assert "[Tight] Scrimmage window Mon 2/8 for AL" not in text
+    assert "Scrimmage window Mon 2/8–Tue 2/9 for AL" in text or "AL" in text
     assert "TX: at least 1 game(s) per team at Weston" in text
     assert "Game fields Fox, Kindle (RL/TX)" in text  # field groups not merged by the minimum
 

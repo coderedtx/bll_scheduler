@@ -72,13 +72,18 @@ def test_spring_2027_runtime_under_5s_and_flags_known_tight_spots():
     assert time.perf_counter() - t0 < 5.0
     text = report.to_text()
     assert "RL" in text
-    # Dec 29, 2026 decisions: Rookie is 10 games / 10 practices, and AL Mon 2/8 scrimmage
-    # uses Bayland 1 as tertiary overflow (5 games for 6 slots => Tight, no longer Impossible).
+    # Dec 30, 2026: Rookie stays at 10 games / 10 practices even though Saturday-only
+    # games leave only 7 playable Saturdays (capacity reports Impossible; target unchanged).
+    # AL scrimmage window is Mon 2/8-Tue 2/9, so the old single-night Tight flag is gone.
     rl = report.division_details["RL"]
     assert rl["inseason_practice_target"] == 10
     assert rl["official_games"] == 10
     assert any(
-        f.severity == "Tight" and "Scrimmage window Mon 2/8 for AL" in f.message and "Bayland 1" in f.message
+        f.severity == "Impossible" and f.scope == "RL" and "7 days" in f.message
+        for f in report.findings
+    )
+    assert not any(
+        "Scrimmage window Mon 2/8 for AL" in f.message
         for f in report.findings
     )
     # Tiras/Weston game group shared by AL/NL stays tight.

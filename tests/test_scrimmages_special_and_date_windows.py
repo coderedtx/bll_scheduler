@@ -369,9 +369,43 @@ def test_scrimmages_use_nonregular_days_and_dates_after_official_start():
     assert ver["field_overlaps"] == 0
 
 
-def test_spring_2027_al_scrimmage_on_monday_feb_8_only():
-    # Cody, Dec 29, 2026: AL has one preseason scrimmage on Mon 2/8 only; regular games start 2/10.
+def test_spring_2027_al_scrimmage_window_through_tuesday_feb_9():
+    # Cody, Dec 30, 2026: AL's 5th scrimmage may use another evening before official
+    # games start Wed 2/10. Tue 2/9 can share Weston/Tiras with NL, so the window is
+    # Mon 2/8-Tue 2/9 and does not extend past Tue 2/9.
     cfg = load_from_workbook(Path(__file__).resolve().parents[1] / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx")
     sr = cfg.get_scrimmage_rule("AL")
     assert sr.count == 1
-    assert (sr.window_start, sr.window_end) == (date(2027, 2, 8), date(2027, 2, 8))
+    assert (sr.window_start, sr.window_end) == (date(2027, 2, 8), date(2027, 2, 9))
+
+
+def test_spring_2027_rookie_games_are_saturday_only():
+    cfg = load_from_workbook(Path(__file__).resolve().parents[1] / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx")
+    rl = cfg.division_map()["RL"]
+    assert set(rl.allowed_weekdays) == {1, 3, 5}
+    assert rl.target_games == 10
+    for d in (date(2027, 2, 16), date(2027, 3, 18), date(2027, 4, 15), date(2027, 3, 20)):
+        days = cfg.allowed_game_weekdays_for(rl, d)
+        if d.weekday() == 5:
+            assert 5 in days
+        else:
+            assert days == {5} or 5 in days and days <= {5}
+    assert cfg.allowed_game_weekdays_for(rl, date(2027, 3, 18)) == {5}
+    assert cfg.allowed_game_weekdays_for(rl, date(2027, 4, 13)) == {5}
+    assert cfg.allowed_game_weekdays_for(rl, date(2027, 2, 16)) == {5}
+
+
+def test_spring_2027_al_fifth_scrimmage_uses_weston_or_tiras_not_bayland():
+    from bll_scheduler.solver import _schedule_non_standing_games
+    cfg = load_from_workbook(Path(__file__).resolve().parents[1] / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx")
+    rows, shortfalls = _schedule_non_standing_games(cfg, [])
+    assert shortfalls == []
+    al = [r for r in rows if r["League"] == "AL" and r["Type"] == "Scrimmage"]
+    assert len(al) == 5
+    assert all(r["Field"] in ("Weston", "Tiras") for r in al)
+    assert all(r["Date"] <= date(2027, 2, 9) for r in al)
+    assert sum(1 for r in al if r["Date"] == date(2027, 2, 8)) == 4
+    extra = [r for r in al if r["Date"] != date(2027, 2, 8)]
+    assert len(extra) == 1
+    assert extra[0]["Date"] == date(2027, 2, 9)
+    assert extra[0]["Field"] in ("Weston", "Tiras")
