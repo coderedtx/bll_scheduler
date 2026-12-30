@@ -251,9 +251,9 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         .bll-header h2 {{
             padding-top: 0 !important;
-            margin-bottom: 0 !important;
+            margin-bottom: 6px !important;
             font-size: 1.6rem !important;
-            line-height: 1.2 !important;
+            line-height: 1.4 !important;
         }}
         /* Keep logos at natural proportions. */
         [data-testid="stImage"] img {{
@@ -280,8 +280,8 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{
             padding: 0.1rem 0 0.2rem 0 !important;
-            margin: 0 !important;
-            line-height: 1.25 !important;
+            margin: 0 0 6px 0 !important;
+            line-height: 1.4 !important;
         }}
         [data-testid="stSidebar"] [data-testid="stImage"] {{
             margin-bottom: 0 !important;
@@ -920,10 +920,10 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) h2,
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) h3 {{
             margin-top: 0.1rem !important;
-            margin-bottom: 0.15rem !important;
+            margin-bottom: 6px !important;
             padding-top: 0 !important;
             padding-bottom: 0 !important;
-            line-height: 1.25 !important;
+            line-height: 1.4 !important;
         }}
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stCaptionContainer"] {{
             margin-top: 0 !important;
@@ -959,7 +959,7 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] .st-key-audit_log_card h3,
         [data-testid="stMainBlockContainer"] .st-key-admin_users_card h3,
         [data-testid="stMainBlockContainer"] .st-key-admin_branding_card h3 {{
-            margin: 0 0 0.15rem 0 !important;
+            margin: 0 0 6px 0 !important;
             padding: 0 !important;
             font-size: 0.96rem !important;
             font-weight: 700 !important;
@@ -1032,9 +1032,9 @@ def _inject_brand_css(primary_color: str) -> None:
             gap: 0.25rem !important;
         }}
         [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) h3 {{
-            margin: 0 !important;
+            margin: 0 0 6px 0 !important;
             padding: 0 !important;
-            line-height: 1.2 !important;
+            line-height: 1.4 !important;
         }}
         [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) .bll-sidebar-note {{
             margin: 0 !important;
@@ -1655,7 +1655,7 @@ def _inject_brand_css(primary_color: str) -> None:
             box-sizing: border-box !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(h3, h4) {{
-            margin: 0 !important;
+            margin: 0 0 6px 0 !important;
             padding: 0 !important;
             font-size: 0.96rem !important;
             font-weight: 700 !important;
@@ -1984,7 +1984,7 @@ def _inject_brand_css(primary_color: str) -> None:
             font-family: "Oswald", sans-serif !important;
             font-weight: 500 !important;
             letter-spacing: 0.01em !important;
-            line-height: 1.3 !important;
+            line-height: 1.4 !important;
             margin-top: 0 !important;
             margin-bottom: 6px !important;
             padding: 0 !important;
@@ -2023,9 +2023,9 @@ def _inject_brand_css(primary_color: str) -> None:
             font-size: 1.5rem !important;
             font-weight: 500 !important;
             letter-spacing: 0.01em !important;
-            line-height: 1.3 !important;
+            line-height: 1.4 !important;
             color: #1f1f1f !important;
-            margin: 0 !important;
+            margin: 0 0 6px 0 !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h1 code,
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h2 code,
@@ -2100,13 +2100,13 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope :is(h3,h4) {{
             font-size: 1.5rem !important;
-            line-height: 1.3 !important;
-            margin: 0 !important;
+            line-height: 1.4 !important;
+            margin: 0 0 6px 0 !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope .bll-minor-title {{
             font-size: 1rem !important;
-            line-height: 1.3 !important;
-            margin: 0 !important;
+            line-height: 1.4 !important;
+            margin: 0 0 6px 0 !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_clear_league_logo,.st-key-admin_clear_corner_icon) button {{
             padding-left: 7px !important;
@@ -2127,7 +2127,7 @@ def _inject_brand_css(primary_color: str) -> None:
             letter-spacing: 0.01em !important;
         }}
         html body [data-testid='stMainBlockContainer'] h3#configured-divisions-overview {{
-            line-height: 1.3 !important;
+            line-height: 1.4 !important;
             margin-bottom: 6px !important;
         }}
 
@@ -2163,12 +2163,12 @@ def _inject_brand_css(primary_color: str) -> None:
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(h3,h4) {{
             font-size: 1.25rem !important;
             line-height: 1.4 !important;
-            margin: 0 !important;
+            margin: 0 0 6px 0 !important;
             padding: 0 !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .bll-minor-title {{
             font-size: 1rem !important;
-            line-height: 1.3 !important;
+            line-height: 1.4 !important;
         }}
         html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_branding_card,.st-key-admin_users_card) {{
             gap: 4px !important;
@@ -2208,7 +2208,7 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card .bll-quick-links-title {{
             display: block !important;
-            margin: 0 !important;
+            margin: 0 0 6px 0 !important;
             padding: 0 0 2px 0 !important;
         }}
         html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card .st-key-about_quick_links_row {{
@@ -2230,6 +2230,60 @@ def _inject_brand_css(primary_color: str) -> None:
         html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel'] .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_add_user_card,.st-key-admin_reset_pw_card,.st-key-admin_active_card,.st-key-admin_delete_card) {{
             padding-top: 6px !important;
             padding-bottom: 6px !important;
+        }}
+
+        /* Global normal document spacing between titles and following text. */
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] :is(h1,h2,h3,h4,h5,h6,.bll-card-title,.bll-quick-links-title,.bll-about-group,.bll-audit-diffs-heading,.bll-subsection-title,.bll-minor-title):not(.st-key-capacity_plain_english, .st-key-capacity_plain_english *),
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stElementContainer']:has(+ [data-testid='stElementContainer'] [data-testid='stCaptionContainer']) [data-testid='stMarkdownContainer'] > p:has(> strong:only-child):not(.st-key-capacity_plain_english, .st-key-capacity_plain_english *),
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stMarkdownContainer'] > p:has(> strong:only-child):has(+ p):not(.st-key-capacity_plain_english, .st-key-capacity_plain_english *),
+        html body [data-testid='stSidebar'] .bll-sidebar-brand-title {{
+            line-height: 1.4 !important;
+            margin-bottom: 6px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stMarkdownContainer']:has(:is(h1,h2,h3,h4,h5,h6,.bll-card-title,.bll-quick-links-title,.bll-about-group,.bll-audit-diffs-heading,.bll-subsection-title,.bll-minor-title)):not(:has(.bll-header)):not(.st-key-capacity_plain_english, .st-key-capacity_plain_english *),
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stElementContainer']:has(+ [data-testid='stElementContainer'] [data-testid='stCaptionContainer']) [data-testid='stMarkdownContainer']:has(> p > strong:only-child):not(.st-key-capacity_plain_english, .st-key-capacity_plain_english *) {{
+            margin-bottom: 0 !important;
+            height: auto !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) [data-testid='stCaptionContainer'],
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) [data-testid='stCaptionContainer'] p,
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) [data-testid='stExpander'] summary p,
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope [data-testid='stWidgetLabel'] p,
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [data-testid='stElementContainer']:has(h3#configured-divisions-overview) + [data-testid='stElementContainer'] [data-testid='stCaptionContainer'] p,
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .bll-header p,
+        html body [data-testid='stSidebar'] .bll-sidebar-note {{
+            line-height: 1.4 !important;
+        }}
+        /* Keep Admin within one screen by reducing outer padding and card gaps. */
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] [role='tabpanel']:has(.st-key-admin_tab_scope) {{
+            padding-top: 10px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope {{
+            gap: 5px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope .st-key-admin_branding_card {{
+            padding-top: 6px !important;
+            padding-bottom: 5px !important;
+            row-gap: 3px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope .st-key-admin_users_card {{
+            gap: 4px !important;
+            padding-top: 6px !important;
+            padding-bottom: 6px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope .st-key-admin_users_card > [data-testid='stElementContainer']:has([data-testid='stCaptionContainer']) {{
+            margin-bottom: 2px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope .st-key-admin_users_card [data-testid='stCaptionContainer'] {{
+            margin-bottom: 0 !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card,.st-key-admin_reset_pw_card,.st-key-admin_active_card,.st-key-admin_delete_card) {{
+            gap: 3px !important;
+            padding-top: 6px !important;
+            padding-bottom: 5px !important;
+        }}
+        html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card,.st-key-admin_reset_pw_card,.st-key-admin_active_card,.st-key-admin_delete_card) [data-testid='stForm'] [data-testid='stVerticalBlock'] {{
+            gap: 4px !important;
         }}
         </style>
         """,

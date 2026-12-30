@@ -879,7 +879,7 @@ ABOUT_INTRO = (
 )
 
 ABOUT_FEATURES: List[tuple] = [
-    ("Capacity Check:", "Before solving, the app counts each league's open days, game slots, and practice slots against its targets and reports Impossible, Tight, or OK in plain English, so you can spot targets that cannot fit before the solver runs."),
+    ("Capacity Check:", "Before solving, the app counts each league's open days, game slots, and practice slots against its targets and reports impossible, tight, or OK in plain English, so you can spot targets that cannot fit before the solver runs."),
     ("Create a Season Schedule:", "Use the Season Configuration Spreadsheet or the native interface in the app to populate the season parameters, then watch the app work."),
     ("Cloud Solve Engine:", "When the cloud engine is connected, clicking Generate Schedule solves the season on a larger cloud computer and loads the finished schedule back into the Dashboard automatically, so the web server never runs out of memory. Solve Details shows which engine is active and can reload a recent cloud solve if the browser was closed mid-solve."),
     ("Dashboard Run Summary:", "At the top of the Dashboard, read a plain-English summary of the current schedule, including tight spots, missed targets, and any flexible rules used, and copy or download it to share."),
