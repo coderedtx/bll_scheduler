@@ -9,6 +9,8 @@ Streamlit UI tab renderers for v2 features:
 
 from __future__ import annotations
 
+import re
+import uuid
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
@@ -225,6 +227,35 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bo
                     st.error(str(exc))
 
 
+def _display_assistant_message(msg: Dict[str, Any]) -> str:
+    """Present capacity findings as a readable list without changing the underlying answer."""
+    content = str(msg["content"])
+    if msg["role"] != "assistant" or not re.search(r"(?m)^\[(Tight|Impossible)\]", content):
+        return content
+    blocks: List[str] = []
+    bullets: List[str] = []
+
+    def flush() -> None:
+        if bullets:
+            blocks.append("\n".join(bullets))
+            bullets.clear()
+
+    for line in content.splitlines():
+        match = re.match(r"^\[(Tight|Impossible)\]\s*(.*)", line)
+        if match:
+            bullets.append(f"- **{match.group(1)}:** {match.group(2)}")
+        else:
+            flush()
+            if line.strip():
+                if line.startswith("Capacity Check: ") and blocks and blocks[-1] == "**Capacity Check:**":
+                    blocks[-1] = "**Capacity Check**"
+                    line = line[len("Capacity Check: "):]
+                    line = line[:1].upper() + line[1:]
+                blocks.append(line)
+    flush()
+    return "\n\n".join(blocks)
+
+
 def render_assistant_tab(
     cfg: SeasonConfig,
     sched_df: Optional[pd.DataFrame],
@@ -233,12 +264,18 @@ def render_assistant_tab(
     audit_entries: Optional[List[Dict[str, Any]]] = None,
     compact: bool = False,
 ) -> None:
-    """Render the Ask the Scheduler wiki card (Q&A chat, read-only what-if simulator, optional AI setup)."""
+    """Render the Ask the Scheduler chat window with optional session AI setup."""
     session_api_key = str(st.session_state.get("ask_scheduler_api_key", "") or "").strip()
     llm_status = assistant.is_llm_configured(api_key_override=session_api_key)
     cur_gl = guidelines.get_current_guidelines()
 
+    if "whatif_chat_history" not in st.session_state:
+        st.session_state["whatif_chat_history"] = []
+
     def _answer(prompt: str) -> None:
+        prompt = str(prompt or "").strip()
+        if not prompt:
+            return
         history = st.session_state["whatif_chat_history"]
         history.append({"role": "user", "content": prompt})
         ans = assistant.answer_question(
@@ -252,133 +289,133 @@ def render_assistant_tab(
             capacity_report=capacity_report,
             audit_entries=audit_entries,
         )
-        history.append({"role": "assistant", "content": ans["answer"]})
+        history.append({
+            "role": "assistant",
+            "content": ans["answer"],
+            "mode": ans.get("mode", ""),
+            "provider": llm_status.get("provider", "local"),
+            "id": uuid.uuid4().hex,
+        })
 
-    if "whatif_chat_history" not in st.session_state:
+    def _submit() -> None:
+        _answer(st.session_state.get("whatif_prompt_input", ""))
+
+    def _clear() -> None:
         st.session_state["whatif_chat_history"] = []
 
     with st.container(border=True, key="ask_the_scheduler_card"):
-        st.markdown(
-            '<div class="ask-scheduler-head">'
-            '<div class="ask-scheduler-title">&#9918; Ask the Scheduler</div>'
-            '<div class="ask-scheduler-sub">Your schedule wiki: ask about the schedule, rules, tight spots, '
-            "what-ifs, or who changed what.</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        if llm_status["configured"]:
-            _mode_note = (
-                f"Mode: <b>Live AI ({llm_status['provider'].upper()} / {llm_status['model']})</b> · "
-                f"Guidelines <b>{cur_gl['version_label']}</b> + run summary, capacity, rules &amp; audit log."
+        with st.container(key="ask_scheduler_header", horizontal=True, vertical_alignment="center", gap="small"):
+            st.markdown('<div class="ask-scheduler-title">Ask the Scheduler</div>', unsafe_allow_html=True)
+            with st.container(key="ask_scheduler_key", width="content"):
+                with st.popover("AI Key", type="tertiary", help="Optional AI key for this session", width="content"):
+                    st.markdown(
+                        "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
+                        "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
+                        "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
+                        unsafe_allow_html=True,
+                    )
+                    pasted_key = st.text_input(
+                        "Session API key",
+                        value=session_api_key,
+                        type="password",
+                        placeholder="AIza... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
+                        key="ask_scheduler_api_key_input",
+                    )
+                    kc1, kc2 = st.columns(2)
+                    if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
+                        st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
+                        st.rerun()
+                    if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
+                        st.session_state["ask_scheduler_api_key"] = ""
+                        st.rerun()
+            st.button(
+                "New chat",
+                key="ask_scheduler_clear",
+                icon=":material/edit_square:",
+                help="Clear conversation and start a new chat",
+                type="tertiary",
+                on_click=_clear,
+                disabled=not st.session_state["whatif_chat_history"],
+                width="content",
             )
-        else:
-            _mode_note = (
-                "Mode: <b>Built-in assistant (no API key needed)</b> · "
-                f"Guidelines <b>{cur_gl['version_label']}</b>, "
-                "schedule stats, run summary, capacity check, and audit log."
-            )
-        st.markdown(f'<div class="ask-scheduler-mode">{_mode_note}</div>', unsafe_allow_html=True)
 
-        # One-click starter questions
-        all_fields: List[str] = []
-        for d in cfg.divisions:
-            for fn in list(d.game_fields) + list(d.overflow_game_fields) + list(d.practice_fields) + list(d.overflow_practice_fields):
-                if fn and fn not in all_fields:
-                    all_fields.append(fn)
-        if sched_df is not None and not sched_df.empty:
-            for fn in sched_df["Field"].dropna().unique().tolist():
-                if fn and fn not in all_fields:
-                    all_fields.append(fn)
-        sample_field = all_fields[0] if all_fields else ""
-        starters = ["Which fields are tightest?", "Why did practices fall short?"]
-        if sample_field:
-            starters.append(f"What if {sample_field} is closed?")
-        pending: Optional[str] = None
-        for i, q in enumerate(starters):
-            if st.button(q, key=f"ask_starter_{i}", width="stretch"):
-                pending = q
-
-        # Chat history (most recent exchanges)
         history = st.session_state["whatif_chat_history"]
-        shown = history[-6:] if compact else history
-        if compact and len(history) > len(shown):
-            st.caption(f"Showing the last {len(shown)} of {len(history)} messages.")
-        for msg in shown:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
+        with st.container(key="ask_scheduler_conversation", height=486 if compact else 520, border=False, autoscroll=False):
+            if not history:
+                st.markdown('<div class="ask-scheduler-welcome">How can I help with your schedule?</div>', unsafe_allow_html=True)
+                division = next((d for d in cfg.divisions if str(getattr(d, "code", "")) == "TX"), None)
+                if division is not None or not cfg.divisions:
+                    division_question = "Summarize TX's schedule rules" if division is not None else "Summarize the schedule rules"
+                else:
+                    division_question = f"Summarize schedule rules for {cfg.divisions[0].code}"
+                starters = [
+                    "Why are any divisions tight?",
+                    "Which flex rules bent in this schedule?",
+                    division_question,
+                ]
+                for i, q in enumerate(starters):
+                    st.button(q, key=f"ask_starter_{i}", width="stretch", on_click=_answer, args=(q,))
+            else:
+                for i, msg in enumerate(history):
+                    role = "user" if msg["role"] == "user" else "assistant"
+                    with st.container(key=f"ask_scheduler_msg_{role}_{i}", border=False):
+                        st.markdown(_display_assistant_message(msg))
+
+        if history:
+            # Show the latest question and the beginning of its answer.
+            token = str(history[-1].get("id", len(history)))
+            script = """
+            <script>
+            (() => {
+              const doc = window.parent && window.parent.document ? window.parent.document : document;
+              const targetDoc = document.querySelector('.st-key-ask_scheduler_conversation') ? document : doc;
+              const token = "TOKEN";
+              const scroll = () => {
+                const pane = targetDoc.querySelector('.st-key-ask_scheduler_conversation');
+                if (!pane || pane.dataset.askScrollToken === token) return;
+                const users = pane.querySelectorAll('[class*="st-key-ask_scheduler_msg_user_"]');
+                const latest = users[users.length - 1];
+                if (!latest) return;
+                pane.scrollTop += latest.getBoundingClientRect().top - pane.getBoundingClientRect().top - 6;
+                pane.dataset.askScrollToken = token;
+              };
+              [0, 80, 250, 600].forEach(delay => setTimeout(scroll, delay));
+            })();
+            </script>
+            """.replace("TOKEN", token)
+            with st.container(key="ask_scheduler_scroll"):
+                import inspect
+                if "unsafe_allow_javascript" in inspect.signature(st.html).parameters:
+                    st.html(script, unsafe_allow_javascript=True)
+                else:
+                    import streamlit.components.v1 as components
+                    components.html(script, height=0)
+
+        provider_names = {"gemini": "Gemini", "xai": "Grok", "openai": "OpenAI"}
+        mode = provider_names.get(llm_status.get("provider"), "Local mode") if llm_status["configured"] else "Local mode"
+        if history:
+            last = history[-1]
+            if str(last.get("mode", "")).startswith("local") and last.get("provider") == llm_status.get("provider"):
+                mode = "Local mode"
+        st.markdown(f'<div class="ask-scheduler-mode">{mode}</div>', unsafe_allow_html=True)
 
         with st.form("whatif_chat_form", clear_on_submit=True, border=False):
-            prompt = st.text_input(
-                "Ask a question",
-                placeholder="e.g. What is the rule on third meetings?",
-                key="whatif_prompt_input",
-                label_visibility="collapsed",
-            )
-            c_ask, c_clr = st.columns([3, 2])
-            asked = c_ask.form_submit_button("Ask", type="primary", width="stretch")
-            cleared = c_clr.form_submit_button("Clear", width="stretch")
-        if cleared:
-            st.session_state["whatif_chat_history"] = []
-            st.rerun()
-        if asked and prompt.strip():
-            _answer(prompt.strip())
-            st.rerun()
-        if pending:
-            if pending.startswith("What if ") and pending.endswith(" is closed?"):
-                # No date given: point the user at the read-only simulator instead of guessing a date.
-                st.session_state["whatif_chat_history"].append({"role": "user", "content": pending})
-                st.session_state["whatif_chat_history"].append({
-                    "role": "assistant",
-                    "content": (
-                        f"Open **Quick What-If: Field Closure / Rainout Simulator** below, choose **{sample_field}** "
-                        "and the date, then click **Simulate Closure**. You can also type the question with a date, "
-                        f"for example: *What if {sample_field} is closed {cfg.games_start}?*"
-                    ),
-                })
-            else:
-                _answer(pending)
-            st.rerun()
-
-        # Quick-Action Read-Only What-If Field Closure Simulator
-        with st.expander("Quick What-If: Field Closure / Rainout Simulator (Read-Only)", expanded=False):
-            sim_field = st.selectbox("Field", sorted(all_fields) or ["—"], key="whatif_sim_field")
-            default_dt = cfg.games_start
-            if sched_df is not None and not sched_df.empty:
-                act_dates = sorted(sched_df[sched_df["Type"].isin(["Game", "Practice"])]["Date"].unique().tolist())
-                if act_dates:
-                    default_dt = act_dates[min(len(act_dates) // 2, len(act_dates) - 1)]
-            sim_date = st.date_input(
-                "Date",
-                value=default_dt if isinstance(default_dt, date) else cfg.games_start,
-                key="whatif_sim_date",
-            )
-            if st.button("Simulate Closure", type="primary", width="stretch", key="whatif_sim_btn"):
-                sim = assistant.simulate_field_closure(cfg, sched_df, sim_field, sim_date, allow_overflow=True)
-                st.session_state["whatif_last_sim"] = sim
-            if st.session_state.get("whatif_last_sim") is not None:
-                st.markdown(st.session_state["whatif_last_sim"]["summary_markdown"])
-
-        with st.expander("AI Key Setup (Gemini / Grok / OpenAI)"):
-            st.markdown(
-                "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
-                "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
-                "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
-                unsafe_allow_html=True,
-            )
-            pasted_key = st.text_input(
-                "Session API key",
-                value=session_api_key,
-                type="password",
-                placeholder="AIza... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
-                key="ask_scheduler_api_key_input",
-            )
-            kc1, kc2 = st.columns(2)
-            if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
-                st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
-                st.rerun()
-            if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
-                st.session_state["ask_scheduler_api_key"] = ""
-                st.rerun()
+            with st.container(key="ask_scheduler_composer", horizontal=True, vertical_alignment="center", gap="small"):
+                st.text_input(
+                    "Ask a question",
+                    placeholder="Ask about schedules, rules, or rainouts…",
+                    key="whatif_prompt_input",
+                    label_visibility="collapsed",
+                )
+                st.form_submit_button(
+                    "Send",
+                    key="ask_scheduler_send",
+                    icon=":material/arrow_upward:",
+                    help="Send",
+                    type="tertiary",
+                    on_click=_submit,
+                    width="content",
+                )
 
 
 # Backward-compatible alias for the former standalone "What-If & Q&A" tab renderer.

@@ -109,7 +109,7 @@ python tests/test_app_features.py
 
 ## About the Scheduler Tab (2026-12-28)
 - **About the Scheduler:** New tab directly after **Dashboard** (`render_about_tab` in `bll_scheduler/ui_tabs.py`) with Cody's approved overview text, the **Constraints & Rules We Handle** one-line list (Hard Constraints, Soft Preferences, Ordered Flex Rules), and three side-by-side **Quick Links** buttons to the BLL Scheduling Guidelines, Season Configuration Spreadsheet, and Scheduling App Shared Folder on Google Drive.
-- **Ask the Scheduler:** The former standalone **What-If & Q&A** tab is consolidated into **About the Scheduler**; the interactive chat window and read-only field-closure simulator render below the Quick Links (`render_assistant_tab`, alias `render_whatif_tab`).
+- **Ask the Scheduler:** A chat window in the left sidebar, below the logo and Active Config. Starter questions appear only when the conversation is empty. Ask rainout/what-if questions in chat or use Schedule Explorer → Rainout Rescheduler (`render_assistant_tab`, alias `render_whatif_tab`).
 - **Word draft:** `docs/BLL_About_the_Scheduler_Draft.docx` updated with Cody's final text and the constraints list.
 
 ## BLL Website JSON Export (2026-12-28)

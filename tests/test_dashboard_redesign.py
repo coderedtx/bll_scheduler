@@ -112,3 +112,55 @@ def test_ui_modules_stay_generic_except_branding():
     text = (REPO_ROOT / "bll_scheduler" / "assistant.py").read_text(encoding="utf-8")
     for tok in ["Weston", "Tiras", "Kindle", "Bayland"]:
         assert tok not in text, tok
+
+
+def test_sidebar_chat_starters_conversation_and_clear(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    for key in ("GEMINI_API_KEY", "XAI_API_KEY", "OPENAI_API_KEY", "BLL_GITHUB_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("BLL_DATA_DIR", tempfile.mkdtemp(prefix="bll-sidebar-chat-"))
+    monkeypatch.setenv("BLL_AUTH_DISABLED", "1")
+
+    at = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=120).run()
+
+    def starters():
+        return [b.label for b in at.sidebar.button if str(b.key or "").startswith("ask_starter_")]
+
+    assert not at.exception, [e.value for e in at.exception]
+    initial = starters()
+    assert len(initial) == 3
+    assert not at.sidebar.expander
+
+    at.sidebar.button(key="ask_starter_0").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    history = at.session_state["whatif_chat_history"]
+    assert [m["role"] for m in history] == ["user", "assistant"]
+    assert history[0]["content"] == initial[0]
+    assert starters() == []
+    assert any('<div class="ask-scheduler-mode">Local mode</div>' in m.value for m in at.sidebar.markdown)
+
+    at.sidebar.button(key="ask_scheduler_clear").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["whatif_chat_history"] == []
+    assert starters() == initial
+
+    at.sidebar.text_input(key="whatif_prompt_input").set_value("   ")
+    at.sidebar.button(key="ask_scheduler_send").click().run()
+    assert at.session_state["whatif_chat_history"] == []
+    assert starters() == initial
+
+    at.sidebar.text_input(key="whatif_prompt_input").set_value("Which fields are tightest?")
+    at.sidebar.button(key="ask_scheduler_send").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert [m["role"] for m in at.session_state["whatif_chat_history"]] == ["user", "assistant"]
+    assert at.session_state["whatif_chat_history"][0]["content"] == "Which fields are tightest?"
+    assert starters() == []
+
+    at.sidebar.text_input(key="ask_scheduler_api_key_input").set_value("AIza-test-key")
+    at.sidebar.button(key="ask_scheduler_apply_key").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["ask_scheduler_api_key"] == "AIza-test-key"
+    assert any('<div class="ask-scheduler-mode">Gemini</div>' in m.value for m in at.sidebar.markdown)
+    at.sidebar.button(key="ask_scheduler_clear_key").click().run()
+    assert at.session_state["ask_scheduler_api_key"] == ""
