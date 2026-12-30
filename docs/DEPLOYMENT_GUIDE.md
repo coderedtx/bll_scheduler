@@ -126,7 +126,7 @@ The workflow lives in `.github/workflows/solve_schedule.yml`. Job inputs are sto
 1. Sign into [Google AI Studio](https://aistudio.google.com/) with a league account and click **Get API key → Create API key**.
 2. In Render → **Environment**, add:
    - `GEMINI_API_KEY` = your Gemini API key (`AQ...` or `AIza...`; uses `gemini-3.5-flash-lite` by default; override with `BLL_GEMINI_MODEL` if desired).
-3. *(Alternatives)* You can also set `XAI_API_KEY` (Grok) or `OPENAI_API_KEY` (OpenAI), or paste any of the three keys directly into the **AI Key** popover in the header of **Ask the Scheduler** for a single session.
+3. *(Alternatives)* You can also set `XAI_API_KEY` (Grok) or `OPENAI_API_KEY` (OpenAI), or paste any of the three keys directly into the **AI Key Setup** expander inside **Ask the Scheduler** for a single session.
 
 ## Local development
 
