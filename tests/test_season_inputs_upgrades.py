@@ -231,7 +231,15 @@ def test_app_season_inputs_and_schedule_explorer_layout():
     assert not any(b.key == "season_inputs_load_preset_btn" or b.label == "Load Preset" for b in at.button)
     assert "Official & Saved Schedules" in subheaders
     uploaders = [u.label for u in at.get("file_uploader")]
-    assert "Upload Season Config (.xlsx or .csv)" in uploaders
+    assert "Upload Season Config (.xlsx or .csv) (optional)" in uploaders
+    text_labels = [w.label for w in at.text_input]
+    assert "League Name" in text_labels and "Season Label" in text_labels
+    assert "Coach Name (optional)" in text_labels
+    assert [w.label for w in at.color_picker] == ["Brand Color (optional)"]
+    assert [w.label for w in at.date_input if w.key == "si_practice_start"] == ["Practice Start"]
+    assert at.number_input(key="autofit_po_weeks").label == "Practice-only weeks (optional) (0 = keep current length)"
+    legend = [m.value for m in at.markdown if 'class="bll-si-legend"' in str(m.value)]
+    assert len(legend) == 1 and "Required input" in legend[0] and "Optional input (optional)" in legend[0]
     choices = [s for s in at.selectbox if s.key == "season_template_choice"]
     assert choices, "template dropdown missing"
     opts = list(choices[0].options)

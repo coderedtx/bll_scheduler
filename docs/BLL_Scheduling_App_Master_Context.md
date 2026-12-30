@@ -304,3 +304,8 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 - **Login:** The new rounded-square BLL baseball app icon (`static/bll-app-icon.png`, also used for browser and Home Screen icons) appears on the left of the sign-in and first-time setup headers. The circular **Bellaire Little League (Est. 1953)** seal (`assets/bellaire_seal_logo.png`) appears on the far right.
 - **Logged-in branding:** The shared sidebar on every tab replaces the bare script "B" (`assets/bellaire_script_b.png`) with the same app icon for default league branding. Custom league logos are preserved.
 - **Filter chips:** Multiselect chips use the soft ATS colors (background #FFF5F5, text #B81D29, border #E8B8BC), supporting both current Streamlit `[data-tag]` chips and legacy BaseWeb tags.
+
+### December 30, 2026 — Season Inputs Required and Optional Field Colors
+- **Season Inputs colors:** Required input fields use a light yellow fill (#FEF9E7), and optional fields use a light green fill (#EAF7EE) with **(optional)** in their labels. A compact legend appears below the Direct Configuration Editor heading. Existing field outlines and card accents are unchanged.
+- **Editable tables:** Required table sections (Divisions, Team Rosters, Fields) have light yellow headers; optional table sections have light green headers. Optional columns use display-only **(optional)** labels, leaving underlying column names, saved configurations, and workbook/CSV formats unchanged.
+- **Tests:** 21 passed across `tests/test_season_inputs_upgrades.py`, `tests/test_app_features.py`, and `tests/test_dashboard_redesign.py`.
