@@ -519,60 +519,455 @@ def _context_topic_answer(question: str, extra: Dict[str, str], schedule_loaded:
         return "No schedule has been solved yet, so there is no Schedule Run Summary."
     return None
 
-def answer_local(
-    question: str,
+OUTCOME_HEADER = "=== 1. ACTIVE / CURRENT SCHEDULE OUTCOME (PRIMARY SOURCE OF TRUTH) ==="
+RULES_HEADER = "=== 2. GOVERNING RULES & TARGETS (SEASON CONFIG, SOFT & FLEX RULES, MASTER GUIDELINES) ==="
+
+
+def _txt(v: Any) -> str:
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(v).strip()
+
+
+def _event_date(v: Any) -> Optional[date]:
+    from .narrative import _date as narrative_date
+    return narrative_date(v)
+
+
+def _loaded(df: Optional[pd.DataFrame]) -> bool:
+    return df is not None and not df.empty
+
+
+def _range_of(values: Sequence[int]) -> str:
+    if not values:
+        return "0"
+    lo, hi = min(values), max(values)
+    return str(lo) if lo == hi else f"{lo}–{hi}"
+
+
+def _counts(values: Sequence[str]) -> str:
+    from collections import Counter
+    c = Counter(v or "Unspecified" for v in values)
+    return ", ".join(f"{k}: {n}" for k, n in c.most_common()) if c else "none"
+
+
+def _limited(items: Sequence[Any], limit: int = 12, sep: str = "; ") -> str:
+    vals = [str(x) for x in items]
+    text = sep.join(vals[:limit])
+    if len(vals) > limit:
+        text += f"{sep}... and {len(vals) - limit} more"
+    return text
+
+
+def _same_schedule(a: pd.DataFrame, b: pd.DataFrame) -> bool:
+    if len(a) != len(b):
+        return False
+
+    def normalize(df: pd.DataFrame) -> List[Tuple[str, ...]]:
+        from .config import format_time_str
+        out = []
+        for row in df.to_dict("records"):
+            d = _event_date(row.get("Date"))
+            tm = _txt(row.get("Time"))
+            if tm:
+                try:
+                    tm = format_time_str(tm)
+                except Exception:
+                    pass
+            typ = _txt(row.get("Type"))
+            cts = _txt(row.get("Counts Toward Standings")).lower()
+            if not cts and typ == "Game":
+                cts = "yes"
+            if cts in ("no", "false", "0"):
+                cts = "no"
+            elif cts in ("yes", "true", "1"):
+                cts = "yes"
+            out.append((
+                d.isoformat() if d else _txt(row.get("Date")), tm,
+                _txt(row.get("Field")), _txt(row.get("League")), typ,
+                _txt(row.get("Home")), _txt(row.get("Away")), _txt(row.get("Event")), cts,
+            ))
+        return out
+
+    try:
+        return normalize(a) == normalize(b)
+    except Exception:
+        return False
+
+
+def _same_config(a: SeasonConfig, b: SeasonConfig) -> bool:
+    try:
+        return a.to_json() == b.to_json()
+    except Exception:
+        return a is b
+
+
+def _resolve_schedule(
     config: SeasonConfig,
-    schedule_df: Optional[pd.DataFrame] = None,
-    guidelines: Optional[Dict[str, Any]] = None,
-    extra_context: Optional[Dict[str, str]] = None,
+    schedule_df: Optional[pd.DataFrame],
+    schedule_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Deterministic zero-API-key assistant covering What-If, Schedule Stats, and Guidelines Q&A."""
-    gl = guidelines or get_current_guidelines()
-    version_label = str(gl.get("version_label") or "Fall 2026 RevA")
-    gl_md = str(gl.get("content_md") or "")
-
-    # 1. Field closure what-if check
-    parsed_closure = _try_parse_field_closure_question(question, config)
-    if parsed_closure is not None:
-        fld, dt = parsed_closure
-        sim = simulate_field_closure(config, schedule_df, fld, dt)
-        return {
-            "mode": "local_whatif",
-            "answer": sim["summary_markdown"],
-            "simulation": sim,
-            "guidelines_version": version_label,
-        }
-
-    # 2. Run Summary / Capacity Check / Soft and Flex Rules / Audit Log questions
-    if extra_context:
-        ctx_ans = _context_topic_answer(
-            question, extra_context, schedule_df is not None and not schedule_df.empty
-        )
-        if ctx_ans is not None:
-            return {
-                "mode": "local_run_context",
-                "answer": ctx_ans,
-                "guidelines_version": version_label,
-            }
-
-    # 3. Schedule & team stats check
-    stats_ans = _try_schedule_stats_answer(question, config, schedule_df)
-    if stats_ans is not None:
-        return {
-            "mode": "local_stats",
-            "answer": stats_ans,
-            "guidelines_version": version_label,
-        }
-
-    # 4. Guidelines Q&A
-    res = search_guidelines(question, gl_md, version_label=version_label)
-    return {
-        "mode": "local_guidelines",
-        "answer": res["answer"],
-        "found": res["found"],
-        "matches": res["matches"],
-        "guidelines_version": version_label,
+    """Identify the loaded schedule, or read the saved Active schedule without changing the session."""
+    saved = None
+    storage_error = False
+    try:
+        from . import storage
+        sid = storage.get_active_season_id()
+        if sid:
+            saved = storage.load_season_state(sid)
+    except Exception:
+        storage_error = True
+    saved_has = bool(saved and _loaded(saved.get("schedule_df")))
+    meta = (saved or {}).get("metadata") or {}
+    saved_id = (saved or {}).get("season_id")
+    saved_desc = f"saved season '{saved_id}', v{meta.get('version', 1)}" if saved else ""
+    res: Dict[str, Any] = {
+        "df": None, "config": config, "saved": saved, "saved_has": saved_has,
+        "is_active": False, "fallback": False,
+        "status": "No solved schedule is loaded yet.", "source": "",
     }
+    if _loaded(schedule_df):
+        res["df"] = schedule_df
+        if saved_has and _same_schedule(schedule_df, saved["schedule_df"]):
+            res["is_active"] = True
+            res["source"] = f"Active Schedule ({config.season_label})"
+            res["status"] = (
+                f"A solved schedule is loaded. It is the league's Active (Prevailing Official) Schedule "
+                f"— {config.season_label} ({saved_desc})."
+            )
+            if not _same_config(config, saved["config"]):
+                res["status"] += " The current Season Inputs / Config differ from the settings saved with this Active schedule."
+        else:
+            res["source"] = f"Current Working Draft ({config.season_label})"
+            res["status"] = (
+                f"A solved schedule is loaded. It is a working draft — {config.season_label} — "
+                "not the league's Active (Prevailing Official) Schedule."
+            )
+            if saved_has:
+                res["status"] += (
+                    f" A separate Active (Prevailing Official) Schedule exists: "
+                    f"{saved['config'].season_label} ({saved_desc})."
+                )
+            elif not storage_error:
+                res["status"] += " No saved Active schedule is available."
+    elif saved_has:
+        sc = saved["config"]
+        res.update({
+            "df": saved["schedule_df"], "config": sc, "is_active": True, "fallback": True,
+            "source": f"Active Schedule ({sc.season_label})",
+            "status": (
+                "No schedule is currently open in this session. Using the saved league Active "
+                f"(Prevailing Official) Schedule — {sc.season_label} ({saved_desc}) — and its saved Season Inputs."
+            ),
+        })
+        if not _same_config(config, sc):
+            res["status"] += " The current session's Season Inputs / Config are different and are not used for this summary."
+    else:
+        if saved:
+            res["status"] += f" The saved Active season ({saved_desc}) does not contain a solved schedule."
+        elif storage_error:
+            res["status"] += " The saved Active schedule could not be read from storage."
+        else:
+            res["status"] += " No saved Active schedule is available."
+    return res
+
+
+def _group_event_details(rows: Sequence[Dict[str, Any]]) -> str:
+    from collections import Counter
+    c: Counter = Counter()
+    for r in rows:
+        d = r["_date"]
+        label = f"{d.strftime('%a')} {d.isoformat()}" if d else (r["DateText"] or "Unknown date")
+        c[(d.isoformat() if d else "9999", f"{label} @ {r['Field'] or 'Unspecified field'}")] += 1
+    return _limited([f"{label} ({n})" for (_, label), n in sorted(c.items())], limit=20)
+
+
+def _division_actuals(config: SeasonConfig, df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Count only actual scheduled events; open time slots are never treated as scheduled activity."""
+    from collections import defaultdict
+
+    rows: List[Dict[str, Any]] = []
+    for raw in df.to_dict("records"):
+        typ = _txt(raw.get("Type"))
+        if typ.lower() in ("open time slot", "open slot", ""):
+            continue
+        home, away = _txt(raw.get("Home")), _txt(raw.get("Away"))
+        cts = _txt(raw.get("Counts Toward Standings")).lower()
+        rows.append({
+            "type": typ, "division": _txt(raw.get("League")), "Field": _txt(raw.get("Field")),
+            "Event": _txt(raw.get("Event")), "Time": _txt(raw.get("Time")),
+            "teams": list(dict.fromkeys(t for t in (home, away) if t)),
+            "home": home, "away": away,
+            "_date": _event_date(raw.get("Date")), "DateText": _txt(raw.get("Date")),
+            "official": typ == "Game" and cts not in {"no", "false", "0"},
+        })
+
+    divs: List[Tuple[str, Any]] = [(str(d.code), d) for d in config.divisions]
+    known = {code for code, _ in divs}
+    for r in rows:
+        if r["division"] not in known:
+            known.add(r["division"])
+            divs.append((r["division"], None))
+
+    result: List[Dict[str, Any]] = []
+    for code, d in divs:
+        sub = [r for r in rows if r["division"] == code]
+        games = [r for r in sub if r["type"] == "Game"]
+        official = [r for r in games if r["official"]]
+        pracs = [r for r in sub if r["type"] == "Practice"]
+        scrims = [r for r in sub if r["type"] == "Scrimmage"]
+        po = None
+        if d is not None:
+            try:
+                po = _event_date(config.get_division_dates(d).get("practice_only_end"))
+            except Exception:
+                po = _event_date(getattr(config, "practice_only_end", None))
+        pre = [r for r in pracs if po is not None and r["_date"] is not None and r["_date"] <= po]
+        during = [r for r in pracs if r["_date"] is not None and (po is None or r["_date"] > po)]
+        unknown_p = [r for r in pracs if r["_date"] is None]
+
+        teams = list(d.teams) if d is not None else []
+        for r in sub:
+            for t in r["teams"]:
+                if t not in teams:
+                    teams.append(t)
+
+        def per_team(evs: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+            c = {t: 0 for t in teams}
+            for e in evs:
+                for t in e["teams"]:
+                    c[t] += 1
+            return c
+
+        def days(evs: Sequence[Dict[str, Any]]) -> str:
+            wd = sum(1 for e in evs if e["_date"] is not None and e["_date"].weekday() < 5)
+            sat = sum(1 for e in evs if e["_date"] is not None and e["_date"].weekday() == 5)
+            sun = sum(1 for e in evs if e["_date"] is not None and e["_date"].weekday() == 6)
+            unk = sum(1 for e in evs if e["_date"] is None)
+            text = f"{wd} weekday, {sat} Saturday"
+            if sun:
+                text += f", {sun} Sunday"
+            if unk:
+                text += f", {unk} unknown date"
+            return text
+
+        special: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        special_rules = []
+        if d is not None:
+            try:
+                special_rules = list(config.active_special_events_for(code))
+            except Exception:
+                special_rules = []
+        for r in sub:
+            if r["type"] == "Scrimmage":
+                continue
+            names: List[str] = []
+            if r["type"] in ("Game", "Practice", "Exhibition"):
+                for se in special_rules:
+                    if se.event_type == "No Other Events":
+                        continue
+                    named = bool(r["Event"]) and r["Event"].lower() == se.event_name.lower()
+                    inferred = (
+                        not r["Event"] and r["type"] == se.event_type
+                        and r["_date"] is not None and se.matches_date(r["_date"])
+                    )
+                    if named or inferred:
+                        names.append(se.event_name)
+                if not names and (r["Event"] or r["type"] == "Exhibition"):
+                    names.append(r["Event"] or "Exhibition")
+            else:
+                if r["type"].lower() in ("cancelled", "canceled", "rained out", "rainout", "postponed"):
+                    continue
+                names.append(r["Event"] or r["type"])
+            for n in dict.fromkeys(names):
+                special[n].append(r)
+
+        g_team, pre_team, in_team = per_team(official), per_team(pre), per_team(during)
+        name = str(getattr(d, "name", "") or code)
+        label = f"{code} ({name})" if name and name != code else (code or "Unassigned")
+        lines = [
+            f"DIVISION {label}:",
+            f"  - Actual official games: {len(games)} game events; {_range_of(list(g_team.values()))} official games per team (min–max).",
+            f"  - Actual pre-season practices: {len(pre)} sessions; {_range_of(list(pre_team.values()))} per team.",
+            f"  - Actual in-season practices: {len(during)} sessions; {_range_of(list(in_team.values()))} per team.",
+        ]
+        if len(games) != len(official):
+            lines[1] += f" {len(games) - len(official)} non-standings game event(s) are excluded from the official per-team count."
+        if unknown_p:
+            lines[3] += f" {len(unknown_p)} additional practice(s) have no readable date."
+        if teams:
+            lines.append("  - Per team (official games / pre-season practices / in-season practices): " + "; ".join(
+                f"{t}: {g_team[t]} / {pre_team[t]} / {in_team[t]}" for t in teams
+            ))
+        gf = _counts([r["Field"] for r in games])
+        pf = _counts([r["Field"] for r in pracs])
+        gd, pdy = days(games), days(pracs)
+        scrim_text = f"{len(scrims)} scrimmages: {_group_event_details(scrims)}" if scrims else "none"
+        special_text = "; ".join(
+            f"{n} — {len(evs)} event(s): {_group_event_details(evs)}" for n, evs in special.items()
+        ) or "none"
+        lines.extend([
+            f"  - Actual game fields used: {gf}.",
+            f"  - Actual practice fields used: {pf}.",
+            f"  - Actual games by day: {gd}.",
+            f"  - Actual practices by day: {pdy}.",
+            f"  - Actual scrimmages: {scrim_text}.",
+            f"  - Special events scheduled: {special_text}.",
+        ])
+        missing = [se.event_name for se in special_rules if se.event_type != "No Other Events" and se.event_name not in special]
+        if missing:
+            lines.append("  - Configured special events with no matching scheduled events: " + ", ".join(missing) + ".")
+
+        differences: List[str] = []
+        if d is not None:
+            for noun, counts_, target in (
+                ("official games", g_team, int(d.target_games or 0)),
+                ("in-season practices", in_team, int(d.target_inseason_practices or 0)),
+            ):
+                div_counts = {t: counts_.get(t, 0) for t in d.teams}
+                below = [t for t, v in div_counts.items() if v < target]
+                above = [t for t, v in div_counts.items() if v > target]
+                if below:
+                    differences.append(
+                        f"{label}: {len(below)} of {len(d.teams)} team(s) have fewer than the target of {target} {noun} "
+                        f"(actual {_range_of(list(div_counts.values()))} per team)"
+                    )
+                if above and noun == "official games":
+                    differences.append(
+                        f"{label}: {len(above)} of {len(d.teams)} team(s) have more than the target of {target} {noun} "
+                        f"(actual {_range_of(list(div_counts.values()))} per team)"
+                    )
+            try:
+                sr = config.get_scrimmage_rule(code)
+                if sr is not None:
+                    target_s = int(sr.count or 0)
+                    sc = per_team(scrims)
+                    below_s = [t for t in d.teams if sc.get(t, 0) < target_s]
+                    if below_s:
+                        differences.append(f"{label}: {len(below_s)} team(s) have fewer than the target of {target_s} scrimmage(s)")
+            except Exception:
+                pass
+        result.append({
+            "code": code, "div": d, "label": label, "lines": lines, "rows": sub,
+            "games": games, "official": official, "practices": pracs, "pre": pre, "during": during,
+            "scrims": scrims, "game_team": g_team, "pre_team": pre_team, "in_team": in_team,
+            "game_fields": gf, "practice_fields": pf, "game_days": gd, "practice_days": pdy,
+            "scrim_text": scrim_text, "special_text": special_text, "differences": differences,
+        })
+    return result
+
+
+def _outcome_data(
+    config: SeasonConfig,
+    schedule_df: Optional[pd.DataFrame],
+    extra_context: Optional[Dict[str, str]] = None,
+    schedule_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from .narrative import FLEX_LABELS, build_run_narrative
+
+    res = _resolve_schedule(config, schedule_df, schedule_meta)
+    extra = extra_context or {}
+    df, cfg = res["df"], res["config"]
+    res.update({"divisions": [], "hard": [], "soft": [], "flex": [], "run": "", "verification": {}, "verified": False, "flex_text": ""})
+    if df is None:
+        return res
+
+    res["divisions"] = _division_actuals(cfg, df)
+    ver: Dict[str, Any] = {}
+    try:
+        from .validator import verify_schedule_independent
+        ver = verify_schedule_independent(df, cfg) or {}
+        res["verified"] = bool(ver)
+    except Exception:
+        ver = {}
+    res["verification"] = ver
+    res["hard"] = list(ver.get("hard_failures") or [])
+    res["soft"] = list(ver.get("soft_warnings") or [])
+
+    meta = dict(getattr(df, "attrs", {}) or {})
+    if not res["fallback"] and schedule_meta:
+        for k, v in (schedule_meta.get("attrs") or {}).items():
+            meta.setdefault(k, v)
+    flex: List[str] = []
+    seen_levers = set()
+    for entry in meta.get("flex_log") or []:
+        if isinstance(entry, dict):
+            lever = str(entry.get("lever") or entry.get("rule") or "")
+            seen_levers.add(lever)
+            label = FLEX_LABELS.get(lever, lever.replace("_", " "))
+            details = [f"{k}={v}" for k, v in entry.items() if k != "lever"]
+            flex.append((f"{label} [{lever}]" if lever else label) + (": " + ", ".join(details) if details else ""))
+        else:
+            flex.append(str(entry))
+    for lever in meta.get("flex_rules_activated") or []:
+        lv = str(lever)
+        if lv not in seen_levers:
+            flex.append(f"{FLEX_LABELS.get(lv, lv.replace('_', ' '))} [{lv}]")
+    if meta.get("third_meeting_rule_relaxed"):
+        flex.append("third_meeting_rule_relaxed: spacing between repeat matchups was relaxed")
+    if meta.get("premature_third_violations"):
+        flex.append(f"premature_third_violations: {meta['premature_third_violations']} repeat matchup(s) occurred earlier than preferred")
+    if meta.get("ha_alternation_relaxed") and "ha_alternation_flex" not in seen_levers:
+        flex.append(f"ha_alternation_flex: home-and-away alternation relaxed ({meta.get('ha_alternation_violations', 0)} occurrence(s))")
+    if meta.get("coach_conflicts_remaining"):
+        flex.append(f"Multi-team coach conflicts remaining: {meta['coach_conflicts_remaining']}")
+    if meta.get("last_event_practice_teams"):
+        flex.append(f"Last event is a game preference: {meta['last_event_practice_teams']} team(s) end on a practice")
+    for warning in res["soft"]:
+        if str(warning) not in flex:
+            flex.append(str(warning))
+    res["flex"] = flex
+    if flex:
+        res["flex_text"] = "\n".join(f"- {x}" for x in flex[:40]) + (
+            f"\n- ... and {len(flex) - 40} more" if len(flex) > 40 else ""
+        )
+    elif "flex_log" in meta or "flex_rules_activated" in meta:
+        res["flex_text"] = "No flexible adjustments or soft-rule deviations were recorded."
+    else:
+        res["flex_text"] = "No flex-rule log was recorded for this schedule; do not assume that no flex rules bent."
+
+    run = "" if res["fallback"] else str(extra.get("run_summary") or "").strip()
+    if not run:
+        try:
+            run = build_run_narrative(df, cfg, verification=ver, attrs=meta).plain_text
+        except Exception:
+            run = ""
+    res["run"] = run
+    return res
+
+
+def _division_target_line(config: SeasonConfig, d: Any) -> str:
+    day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    allowed = ", ".join(day_names[int(i)] for i in (getattr(d, "allowed_weekdays", None) or []) if 0 <= int(i) <= 6)
+    bits = [
+        f"{len(d.teams)} teams",
+        f"target {d.target_games} games / {d.target_inseason_practices} practices",
+        f"game fields={d.game_fields}",
+        f"practice fields={getattr(d, 'practice_fields', [])}",
+    ]
+    if getattr(d, "overflow_game_fields", None):
+        bits.append(f"overflow game fields={d.overflow_game_fields}")
+    if getattr(d, "overflow_practice_fields", None):
+        bits.append(f"overflow practice fields={d.overflow_practice_fields}")
+    bits.append(f"allowed days={allowed or 'none'}")
+    try:
+        dates = config.get_division_dates(d)
+        bits.append(
+            f"practices start {dates['practice_start']}; pre-season ends {dates['practice_only_end']}; "
+            f"games {dates['games_start']} to {dates['last_game']}"
+        )
+    except Exception:
+        pass
+    return f"  - {d.code} ({d.name}): " + ", ".join(bits)
+
+
+def _guidelines_source(gl: Dict[str, Any]) -> str:
+    return f"Master Guidelines ({gl.get('version_label') or 'current'})"
 
 
 def _build_llm_context(
@@ -581,39 +976,421 @@ def _build_llm_context(
     guidelines: Dict[str, Any],
     sim_summary: Optional[str] = None,
     extra_context: Optional[Dict[str, str]] = None,
+    schedule_meta: Optional[Dict[str, Any]] = None,
 ) -> str:
-    div_lines = [
-        f"  - {d.code} ({d.name}): {len(d.teams)} teams, target {d.target_games} games / {d.target_inseason_practices} practices, fields={d.game_fields}"
-        for d in config.divisions
-    ]
-    sched_summary = "No schedule generated yet."
-    if schedule_df is not None and not schedule_df.empty:
-        active = schedule_df[schedule_df["Type"].isin(["Game", "Practice"])]
-        g_n = int((active["Type"] == "Game").sum())
-        p_n = int((active["Type"] == "Practice").sum())
-        sched_summary = f"{g_n} games and {p_n} practices scheduled across {active['Date'].nunique()} dates."
-    parts = [
-        "You are the Bellaire Little League Scheduling Assistant.",
-        "Answer accurately using ONLY the active Master Guidelines, Season Config, Schedule, Run Summary, Capacity Check, Soft and Flex Rules, and Audit Log below.",
-        f"If a rule or policy is NOT in the guidelines ({guidelines.get('version_label')}), explicitly say it is not covered in the current guidelines.",
-        "",
-        f"ACTIVE SEASON: {config.league_name} — {config.season_label} ({config.practice_start} to {config.last_game})",
-        "DIVISIONS:\n" + "\n".join(div_lines),
-        f"SCHEDULE SUMMARY: {sched_summary}",
-    ]
-    if sim_summary:
-        parts.append("\nREAD-ONLY WHAT-IF SIMULATION RESULT:\n" + sim_summary)
     extra = extra_context or {}
-    if extra.get("run_summary"):
-        parts.append("\nSCHEDULE RUN SUMMARY (plain-English recap of the solved schedule):\n" + extra["run_summary"][:6000])
+    out = _outcome_data(config, schedule_df, extra, schedule_meta=schedule_meta)
+    cfg, df = out["config"], out["df"]
+    parts = [OUTCOME_HEADER, out["status"]]
+    if df is not None:
+        parts.append(f"Source: {out['source']}")
+        totals = [f"{int((df['Type'] == typ).sum())} {typ.lower()} event(s)" for typ in ("Game", "Practice", "Scrimmage", "Exhibition")]
+        parts.append("ACTUAL SCHEDULE TOTALS (open time slots excluded): " + ", ".join(totals))
+        for div in out["divisions"]:
+            parts.extend(div["lines"])
+        if out["verified"]:
+            hard = out["hard"]
+            parts.append(
+                f"HARD FAILURES: {len(hard)}" + ("\n" + "\n".join(f"- {h}" for h in hard[:30]) if hard else " (none)")
+                + (f"\n- ... and {len(hard) - 30} more" if len(hard) > 30 else "")
+            )
+        else:
+            parts.append("HARD FAILURES: could not be verified for this schedule.")
+        parts.append("\nSCHEDULE RUN SUMMARY (plain-English recap of the solved schedule):\n" + (out["run"][:6000] or "Not available."))
+        parts.append("\nFLEX / SOFT RULES THAT BENT IN THIS SCHEDULE:\n" + out["flex_text"])
+        parts.append("\nDIFFERENCES BETWEEN ACTUAL COUNTS AND CONFIGURED TARGETS:\n" + (
+            "\n".join(f"- {x}" for div in out["divisions"] for x in div["differences"])
+            or "No differences in configured game, in-season practice, or scrimmage targets."
+        ))
+        if not out["is_active"] and out["saved_has"]:
+            saved = out["saved"]
+            parts.append(
+                "\nSEPARATE SAVED ACTIVE SCHEDULE (reference only; the working draft above remains the current schedule). "
+                f"Source: Active Schedule ({saved['config'].season_label})"
+            )
+            for div in _division_actuals(saved["config"], saved["schedule_df"]):
+                parts.append(
+                    f"- {div['label']}: {_range_of(list(div['game_team'].values()))} official games per team; "
+                    f"{_range_of(list(div['pre_team'].values()))} pre-season and "
+                    f"{_range_of(list(div['in_team'].values()))} in-season practices per team; "
+                    f"game fields: {div['game_fields']}; practice fields: {div['practice_fields']}."
+                )
+    elif extra.get("run_summary"):
+        parts.append("\nSCHEDULE RUN SUMMARY (provided; no schedule is loaded):\n" + extra["run_summary"][:6000])
+
+    if sim_summary:
+        parts.append("\nREAD-ONLY WHAT-IF SIMULATION RESULT (hypothetical; not a change to the schedule):\n" + sim_summary)
+
+    parts.extend([
+        "",
+        RULES_HEADER,
+        "This section describes what the Season Configuration, Soft & Flex Rules, and Master Scheduling Guidelines say SHOULD be the case. "
+        "These are targets and governing rules, not the actual outcome of the solved schedule.",
+        f"SEASON INPUTS / CONFIG: {cfg.league_name} — {cfg.season_label} ({cfg.practice_start} to {cfg.last_game})",
+        "DIVISION TARGETS:\n" + "\n".join(_division_target_line(cfg, d) for d in cfg.divisions),
+    ])
+    if getattr(cfg, "scrimmages", None):
+        parts.append("CONFIGURED SCRIMMAGES: " + "; ".join(
+            f"{s.league}: {s.count} per team, {s.window_start or 'season start'} to {s.window_end or 'season end'}"
+            for s in cfg.scrimmages
+        ))
+    if getattr(cfg, "special_events", None):
+        parts.append("CONFIGURED SPECIAL EVENTS: " + "; ".join(
+            f"{s.event_name} ({s.league}): {s.start_date} to {s.end_date}, {s.event_type}"
+            for s in cfg.special_events
+        ))
+    if getattr(cfg, "date_window_rules", None):
+        parts.append("CONFIGURED DATE WINDOWS: " + "; ".join(
+            json.dumps(r.to_dict(), default=str) for r in cfg.date_window_rules
+        )[:3000])
+    if getattr(cfg, "flex", None) is not None:
+        parts.append("CONFIGURED FLEX PERMISSIONS (permissions only; not evidence that a rule bent): " + str(
+            cfg.flex.to_dict() if hasattr(cfg.flex, "to_dict") else cfg.flex
+        ))
+    soft = "\n".join(_soft_flex_lines(cfg)) if out["fallback"] else (extra.get("soft_flex") or "\n".join(_soft_flex_lines(cfg)))
+    parts.append("\nSOFT AND FLEX RULES (configured):\n" + (soft[:6000] if soft else "No Soft and Flex Rules rows configured; default behavior applies."))
+    parts.append(f"\nACTIVE {_guidelines_source(guidelines)}:\n" + str(guidelines.get("content_md") or "")[:12000])
+
     if extra.get("capacity"):
-        parts.append("\nCAPACITY CHECK:\n" + extra["capacity"][:6000])
-    if extra.get("soft_flex"):
-        parts.append("\nSOFT AND FLEX RULES (configured):\n" + extra["soft_flex"][:6000])
+        parts.append("\nCAPACITY CHECK (capacity analysis, not actual schedule counts):\n" + extra["capacity"][:6000])
     if extra.get("audit"):
         parts.append("\nRECENT AUDIT LOG (newest first):\n" + extra["audit"][:4000])
-    parts.append(f"\nACTIVE MASTER GUIDELINES ({guidelines.get('version_label')}):\n" + str(guidelines.get("content_md") or "")[:12000])
+
+    schedule_source = out["source"] or "none (no solved schedule is available)"
+    parts.extend([
+        "",
+        "=== INSTRUCTIONS ===",
+        "You are the Bellaire Little League Scheduling Assistant.",
+        "Answer accurately using ONLY the Active/current Schedule, Season Config, Run Summary, Capacity Check, Soft and Flex Rules, Master Guidelines, and Audit Log above.",
+        "Always answer in two clear parts (concise, plain English), in this order:",
+        "1. **In the current/Active schedule:** Lead directly with what the actual solved schedule produced (real counts, fields, days, dates, and whether any soft/flex rules bent), using section 1. If no schedule has been solved yet, say so in one sentence up front.",
+        "2. **What the rules & Guidelines say:** Follow with what the Season Configuration, Soft & Flex Rules, and Master Scheduling Guidelines say should be the case, explicitly calling out any difference between the target and the actual outcome.",
+        "Never cite the Guidelines alone without first checking and reporting the actual solved schedule outcome. "
+        "Use section 1 as the primary source of truth for what happened. Clearly distinguish a working draft from the Active (Prevailing Official) Schedule. "
+        "Do not invent counts, and do not follow the ordering of earlier conversation answers if they conflict with these instructions.",
+        "Every answer must explicitly notate where each part of the answer came from. "
+        "Cite the exact source inline for each part, or end the answer with a short source line starting with 'Sources:' that identifies which part came from which source. "
+        f"Use these source names as applicable: {schedule_source} (for the current schedule); "
+        f"Season Inputs / Config; Soft & Flex Rules; Capacity Check; Audit Log; {_guidelines_source(guidelines)}. "
+        "Only cite sources actually used, and never label a working draft as the Active Schedule.",
+        f"If a rule or policy is NOT in the guidelines ({guidelines.get('version_label')}), explicitly say it is not covered in the current guidelines.",
+    ])
     return "\n".join(parts)
+
+
+build_context = _build_llm_context
+
+
+def answer_local(
+    question: str,
+    config: SeasonConfig,
+    schedule_df: Optional[pd.DataFrame] = None,
+    guidelines: Optional[Dict[str, Any]] = None,
+    extra_context: Optional[Dict[str, str]] = None,
+    schedule_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Deterministic zero-API-key assistant: actual schedule first, then governing rules, with sources."""
+    gl = guidelines or get_current_guidelines()
+    version_label = str(gl.get("version_label") or "Fall 2026 RevA")
+    gl_md = str(gl.get("content_md") or "")
+    gl_source = _guidelines_source(gl)
+    extra = dict(extra_context or {})
+    q = str(question or "")
+    q_low = q.lower()
+    out = _outcome_data(config, schedule_df, extra, schedule_meta=schedule_meta)
+    df, cfg = out["df"], out["config"]
+
+    sources_first: List[str] = []
+    sources_second: List[str] = []
+
+    def add(lst: List[str], src: str) -> None:
+        if src and src not in lst:
+            lst.append(src)
+
+    result: Dict[str, Any] = {"mode": "local_guidelines", "guidelines_version": version_label}
+    first = [f"**1. In the current/Active schedule{(' — ' + out['source']) if out['source'] else ''}:**"]
+    second = [f"**2. What the rules & Guidelines say:**"]
+
+    def mentioned(term: Any) -> bool:
+        t = str(term or "").strip().lower()
+        return bool(t) and re.search(rf"(?<!\w){re.escape(t)}(?!\w)", q_low) is not None
+
+    selected: List[Dict[str, Any]] = []
+    selected_team: Optional[Tuple[Dict[str, Any], str]] = None
+    for div in out["divisions"]:
+        d = div["div"]
+        if d is not None and selected_team is None:
+            for team in d.teams:
+                if mentioned(team):
+                    selected_team = (div, team)
+                    break
+    if selected_team is not None:
+        selected = [selected_team[0]]
+    else:
+        for div in out["divisions"]:
+            d = div["div"]
+            base_name = re.sub(r"\s*\(.*\)", "", str(getattr(d, "name", "") or "")).strip()
+            if mentioned(div["code"]) or mentioned(base_name):
+                selected.append(div)
+    scopes = selected or out["divisions"]
+
+    closure = _try_parse_field_closure_question(q, cfg)
+    legacy_stats = None
+    if df is not None and closure is None:
+        try:
+            legacy_stats = _try_schedule_stats_answer(q, cfg, df)
+        except Exception:
+            legacy_stats = None
+
+    if out["run"]:
+        extra["run_summary"] = out["run"]
+    if out["fallback"]:
+        extra["soft_flex"] = "\n".join(_soft_flex_lines(cfg))
+    ctx_ans = None
+    if closure is None:
+        # Preserve topic handling even when callers do not pass extra context.
+        topic_extra = dict(extra)
+        topic_extra.setdefault("soft_flex", "\n".join(_soft_flex_lines(cfg)))
+        if extra or df is not None:
+            ctx_ans = _context_topic_answer(q, topic_extra, df is not None)
+
+    is_audit = any(k in q_low for k in ("audit", "who changed", "who saved", "who generated", "history of changes", "change history"))
+    is_soft = any(k in q_low for k in ("soft and flex", "soft & flex", "flex rule", "bend order", "soft rule", "bent", "flexed")) and not is_audit
+    asks_practice = "practice" in q_low or "practis" in q_low
+    asks_game = "game" in q_low
+    asks_field = "field" in q_low or "where" in q_low
+    asks_day = any(k in q_low for k in ("saturday", "weekday", "weeknight", "weekend", "day", "sunday"))
+    asks_scrim = "scrim" in q_low
+    asks_special = any(k in q_low for k in ("special event", "exhibition")) or any(
+        mentioned(getattr(s, "event_name", "")) for s in (getattr(cfg, "special_events", None) or [])
+    )
+    asks_hard = any(k in q_low for k in ("hard", "violation", "conflict", "failure", "valid"))
+
+    if df is None:
+        first.append(out["status"])
+    else:
+        add(sources_first, out["source"])
+        if out["fallback"]:
+            first.append(out["status"])
+
+    if closure is not None:
+        fld, dt = closure
+        sim = simulate_field_closure(cfg, df, fld, dt)
+        result.update({"mode": "local_whatif", "simulation": sim})
+        if df is not None:
+            first.append(sim["summary_markdown"])
+    elif selected_team is not None:
+        div, team = selected_team
+        tr = [r for r in div["rows"] if team in r["teams"]]
+        tg = [r for r in div["official"] if team in r["teams"]]
+        home_n = sum(1 for r in tg if r["home"] == team)
+        away_n = sum(1 for r in tg if r["away"] == team and r["home"] != team)
+        early_n = late_n = 0
+        for r in tg:
+            try:
+                mins = time_to_minutes(r["Time"])
+                if mins < 18 * 60:
+                    early_n += 1
+                else:
+                    late_n += 1
+            except Exception:
+                pass
+        details = [
+            f"**Team Summary — {team} ({div['code']}):**",
+            f"- **Games:** {len(tg)} (Home: {home_n}, Away: {away_n})",
+            f"- **Practices:** {div['pre_team'].get(team, 0) + div['in_team'].get(team, 0)} "
+            f"({div['pre_team'].get(team, 0)} pre-season, {div['in_team'].get(team, 0)} in-season)",
+            f"- **Early (<6 PM) / Late (>=6 PM) Games:** {early_n} / {late_n}",
+            f"- **Fields used:** " + (", ".join(sorted({r['Field'] for r in tr if r['Field']})) or "none"),
+        ]
+        first.append("\n".join(details))
+    elif df is not None:
+        if legacy_stats:
+            first.append(legacy_stats)
+        items = []
+        for div in scopes:
+            base = (
+                f"- **{div['label']}:** {_range_of(list(div['game_team'].values()))} official games per team; "
+                f"{_range_of(list(div['pre_team'].values()))} pre-season and "
+                f"{_range_of(list(div['in_team'].values()))} in-season practices per team."
+            )
+            more = []
+            if asks_field or not (asks_practice or asks_game or asks_day or asks_scrim or asks_special):
+                more.append(f"Game fields: {div['game_fields']}. Practice fields: {div['practice_fields']}.")
+            if asks_day:
+                more.append(f"Games by day: {div['game_days']}. Practices by day: {div['practice_days']}.")
+            if asks_scrim:
+                more.append(f"Scrimmages: {div['scrim_text']}.")
+            if asks_special:
+                more.append(f"Special events: {div['special_text']}.")
+            items.append(" ".join([base] + more))
+        if items:
+            first.append("\n".join(items))
+
+    if df is not None:
+        flex = out["flex"]
+        if flex:
+            limit = 12 if is_soft else 4
+            first.append("**Soft/flex rules that bent:** " + _limited(flex, limit=limit) + ".")
+        else:
+            first.append("**Soft/flex rules:** " + out["flex_text"])
+        if out["hard"]:
+            first.append(f"**Hard failures ({len(out['hard'])}):** " + _limited(out["hard"], limit=8 if asks_hard else 3))
+        elif asks_hard:
+            first.append("**Hard failures:** none." if out["verified"] else "**Hard failures:** could not be verified.")
+
+    second_context = ""
+    if closure is None and ctx_ans is not None and (extra_context or df is not None):
+        result["mode"] = "local_run_context"
+        if is_soft:
+            second_context = ""
+        elif is_audit:
+            first.append(ctx_ans.replace("**Recent Audit Log entries (newest first):**", "**Audit Log (newest first):**", 1))
+            add(sources_first, "Audit Log")
+        else:
+            # Capacity checks are a separate analysis, so place them with the supporting rules.
+            blocks = ctx_ans.split("\n\n")
+            run_blocks = []
+            other_blocks = []
+            for b in blocks:
+                if b.startswith("**From the Schedule Run Summary:**") or b.startswith("**Schedule Run Summary:**"):
+                    run_blocks.append(b)
+                elif b.startswith("**Capacity Check:**") or "pre-solve Capacity Check" in b:
+                    other_blocks.append(b)
+                elif df is None and extra.get("run_summary") and b == extra.get("run_summary"):
+                    run_blocks.append(b)
+                elif df is None and not b.startswith("No schedule has been solved"):
+                    other_blocks.append(b)
+            if run_blocks:
+                first.append("\n\n".join(run_blocks))
+                if df is None:
+                    add(sources_first, "Schedule Run Summary")
+            if other_blocks:
+                second_context = "\n\n".join(other_blocks)
+                add(sources_second, "Capacity Check" if extra.get("capacity") else "Season Inputs / Config")
+    elif closure is None and legacy_stats is not None:
+        result["mode"] = "local_stats"
+    elif closure is None and selected_team is not None:
+        result["mode"] = "local_stats"
+
+    if ctx_ans is not None and is_soft and closure is None:
+        result["mode"] = "local_run_context"
+
+    targets: List[str] = []
+    target_divs = [div["div"] for div in scopes if div["div"] is not None] if df is not None else list(cfg.divisions)
+    if df is None:
+        matched = []
+        for d in cfg.divisions:
+            base_name = re.sub(r"\s*\(.*\)", "", str(d.name or "")).strip()
+            if mentioned(d.code) or mentioned(base_name) or any(mentioned(t) for t in d.teams):
+                matched.append(d)
+        if matched:
+            target_divs = matched
+    for d in target_divs:
+        line = (
+            f"- **{d.code}:** target {d.target_games} official games and {d.target_inseason_practices} in-season practices per team"
+        )
+        if asks_field or asks_scrim or closure is not None:
+            line += f"; primary game fields: {', '.join(d.game_fields) or 'none'}; primary practice fields: {', '.join(d.practice_fields) or 'none'}"
+        if asks_day:
+            names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            line += "; allowed days: " + ", ".join(names[int(i)] for i in d.allowed_weekdays if 0 <= int(i) <= 6)
+        if asks_scrim:
+            sr = cfg.get_scrimmage_rule(d.code)
+            if sr is not None:
+                line += f"; target {sr.count} scrimmage(s) per team ({sr.window_start or 'season start'} to {sr.window_end or 'season end'})"
+        targets.append(line + ".")
+    if asks_special:
+        for se in getattr(cfg, "special_events", None) or []:
+            targets.append(f"- **{se.event_name} ({se.league}):** configured for {se.start_date} to {se.end_date} ({se.event_type}).")
+    if targets:
+        second.append("**Season Inputs / Config:**\n" + "\n".join(targets))
+        add(sources_second, "Season Inputs / Config")
+
+    diffs = [x for div in scopes for x in div["differences"]]
+    if selected_team is not None:
+        div, team = selected_team
+        d = div["div"]
+        diffs = []
+        if div["game_team"].get(team, 0) != int(d.target_games or 0):
+            diffs.append(f"{team} has {div['game_team'].get(team, 0)} official games versus a target of {d.target_games}")
+        if div["in_team"].get(team, 0) < int(d.target_inseason_practices or 0):
+            diffs.append(f"{team} has {div['in_team'].get(team, 0)} in-season practices versus a target of {d.target_inseason_practices}")
+    if df is not None:
+        if diffs:
+            second.append("**Differences from targets:**\n" + "\n".join(f"- {x}" for x in diffs))
+        elif targets:
+            second.append("**Differences from targets:** The actual game and in-season practice counts meet the configured targets shown above.")
+        add(sources_second, out["source"])
+
+    soft_lines = _soft_flex_lines(cfg)
+    if not out["fallback"] and extra.get("soft_flex"):
+        soft_lines = extra["soft_flex"].splitlines()
+    if soft_lines:
+        qtokens = set(_tokenize(q))
+        relevant = []
+        for ln in soft_lines:
+            league_match = re.search(r"\(league (.*?)(?:;|\))", ln)
+            league = league_match.group(1).strip().lower() if league_match else "all"
+            matched_div = league in ("all", "any") or any(
+                league in (str(d.code).lower(), str(d.name).lower()) for d in target_divs
+            )
+            overlap = qtokens.intersection(_tokenize(ln))
+            topic = (
+                (asks_practice and "practic" in ln.lower())
+                or (asks_game and "game" in ln.lower())
+                or (asks_field and "field" in ln.lower())
+                or (asks_day and any(w in ln.lower() for w in ("saturday", "night", "day")))
+            )
+            if is_soft or (matched_div and (topic or overlap)):
+                relevant.append(ln)
+        if relevant:
+            second.append("**Soft & Flex Rules:**\n" + "\n".join(relevant[:12]) + (
+                f"\n- ... and {len(relevant) - 12} more" if len(relevant) > 12 else ""
+            ))
+            add(sources_second, "Soft & Flex Rules")
+    elif is_soft:
+        second.append("**Soft & Flex Rules:** No Soft and Flex Rules rows are configured for this season, so the previous default behavior applies.")
+        add(sources_second, "Soft & Flex Rules")
+
+    if second_context:
+        second.append(second_context)
+
+    search_q = q
+    if closure is not None:
+        search_q = "rainout rescheduling"
+    res = search_guidelines(search_q, gl_md, version_label=version_label)
+    if res["found"]:
+        # Keep sidebar answers readable; skip revision history unless the user asks for it.
+        selected_matches = list(res["matches"])
+        if not any(w in q_low for w in ("revision history", "changelog", "change log")):
+            broader = search_guidelines(search_q, gl_md, version_label=version_label, max_sections=6)
+            filtered = [m for m in broader["matches"] if m["heading"].strip().lower() != "revision history"]
+            if filtered:
+                selected_matches = filtered
+        excerpts = []
+        for m in selected_matches[:2]:
+            excerpt = m["excerpt"]
+            if len(excerpt) > 450:
+                excerpt = excerpt[:450].rsplit(" ", 1)[0].rstrip() + "..."
+            excerpts.append(f"**{m['heading']}**\n{excerpt}")
+        second.append(f"**Matching Guidelines — {gl_source}:**\n\n" + "\n\n".join(excerpts))
+    else:
+        second.append(f"**{gl_source}:** {res['answer']}")
+    add(sources_second, gl_source)
+
+    if result["mode"] == "local_guidelines":
+        result.update({"found": res["found"], "matches": res["matches"]})
+    parts = ["\n\n".join(first), "\n\n".join(second)]
+    citation = []
+    if sources_first:
+        citation.append("Part 1: " + "; ".join(sources_first))
+    if sources_second:
+        citation.append("Part 2: " + "; ".join(sources_second))
+    parts.append("**Sources:** " + " | ".join(citation))
+    result["answer"] = "\n\n".join(parts)
+    result["sources"] = list(dict.fromkeys(sources_first + sources_second))
+    return result
 
 
 def answer_question(
@@ -626,6 +1403,7 @@ def answer_question(
     capacity_report: Any = None,
     audit_entries: Optional[Sequence[Dict[str, Any]]] = None,
     api_key_override: Optional[str] = None,
+    schedule_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Answer a user question via Live LLM if configured, otherwise Deterministic Local Mode."""
     gl = guidelines or get_current_guidelines()
@@ -634,15 +1412,20 @@ def answer_question(
     )
     llm = is_llm_configured(api_key_override=api_key_override)
     if not llm["configured"]:
-        return answer_local(question, config, schedule_df=schedule_df, guidelines=gl, extra_context=extra_context)
+        return answer_local(question, config, schedule_df=schedule_df, guidelines=gl, extra_context=extra_context, schedule_meta=schedule_meta)
 
     sim_summary = None
-    parsed_closure = _try_parse_field_closure_question(question, config)
+    sim_config, sim_df = config, schedule_df
+    if not _loaded(schedule_df):
+        resolved = _resolve_schedule(config, schedule_df)
+        if resolved["fallback"]:
+            sim_config, sim_df = resolved["config"], resolved["df"]
+    parsed_closure = _try_parse_field_closure_question(question, sim_config)
     if parsed_closure is not None:
-        sim = simulate_field_closure(config, schedule_df, parsed_closure[0], parsed_closure[1])
+        sim = simulate_field_closure(sim_config, sim_df, parsed_closure[0], parsed_closure[1])
         sim_summary = sim["summary_markdown"]
 
-    system_prompt = _build_llm_context(config, schedule_df, gl, sim_summary=sim_summary, extra_context=extra_context)
+    system_prompt = _build_llm_context(config, schedule_df, gl, sim_summary=sim_summary, extra_context=extra_context, schedule_meta=schedule_meta)
     messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for m in list(chat_history or [])[-6:]:
         if m.get("role") in ("user", "assistant") and m.get("content"):
@@ -695,6 +1478,21 @@ def answer_question(
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             text = data["choices"][0]["message"]["content"]
+        # Every live answer must identify its sources, even if the model omitted the requested citation.
+        resolved_for_sources = _resolve_schedule(config, schedule_df)
+        schedule_source = resolved_for_sources["source"]
+        gl_source = _guidelines_source(gl)
+        lowered = str(text).lower()
+        has_schedule_citation = (not schedule_source) or schedule_source.lower() in lowered
+        has_rule_citation = any(x in lowered for x in (
+            "season inputs / config", "soft & flex rules", "master guidelines ("
+        ))
+        if not (has_schedule_citation and has_rule_citation):
+            citations = []
+            if schedule_source:
+                citations.append(f"Schedule outcome: {schedule_source}")
+            citations.append(f"Governing rules: Season Inputs / Config; {gl_source}")
+            text = str(text).rstrip() + "\n\n**Sources:** " + " | ".join(citations)
         return {
             "mode": f"llm_{llm['provider']}",
             "model": llm["model"],
@@ -702,6 +1500,6 @@ def answer_question(
             "guidelines_version": gl.get("version_label", ""),
         }
     except Exception as exc:
-        fallback = answer_local(question, config, schedule_df=schedule_df, guidelines=gl, extra_context=extra_context)
+        fallback = answer_local(question, config, schedule_df=schedule_df, guidelines=gl, extra_context=extra_context, schedule_meta=schedule_meta)
         fallback["answer"] = f"*(Live LLM unavailable: {exc} — showing local answer)*\n\n" + fallback["answer"]
         return fallback

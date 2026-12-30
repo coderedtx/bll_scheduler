@@ -279,3 +279,9 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 
 ### December 30, 2026 — Restored Ask the Scheduler Card Formatting
 - **Ask the Scheduler:** Uses the minimal Claude-like chat pane from `9881d5a`, with only the outer card background, outline, red top border, and rounded corners from `c95a91a`. The extra sidebar spacing and 220px Capacity & Run Notes box are preserved.
+
+### December 30, 2026 — Ask the Scheduler (ATS) Answers from the Active Schedule First
+- **Schedule outcome first:** Both live AI mode (Gemini, Grok, OpenAI) and local deterministic mode answer in two parts: (1) what the current solved schedule actually produced, and (2) what the Season Inputs / Config, Soft & Flex Rules, and Master Scheduling Guidelines say should happen, including differences between the two.
+- **Schedule context:** ATS identifies the loaded schedule as the **Active (Prevailing Official) Schedule** or a **Current Working Draft**. If no schedule is loaded, it reads the saved Active schedule from storage without changing the session; if none exists, it says so. Per-division actuals include games per team, pre-season and in-season practices, game and practice field counts, weekday and Saturday activity, scrimmages, special events, hard failures, the Run Summary, and the flex/soft rules that bent.
+- **Source citations:** Every answer identifies the sources of each part inline or in a final **Sources** line, such as `Active Schedule (<season_label>)`, `Current Working Draft (<season_label>)`, `Season Inputs / Config`, `Soft & Flex Rules`, `Capacity Check`, `Audit Log`, and `Master Guidelines (RevC)`. If a live model omits its citations, ATS appends them.
+- **Verification:** 45/45 targeted tests passed across the Gemini assistant, Dashboard redesign, app features, authentication sessions, and remote solver tests.

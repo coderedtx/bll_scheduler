@@ -278,6 +278,15 @@ def render_assistant_tab(
             return
         history = st.session_state["whatif_chat_history"]
         history.append({"role": "user", "content": prompt})
+        schedule_meta = {"loaded_shared_season": st.session_state.get("loaded_shared_season"), "attrs": {}}
+        solve_res = st.session_state.get("solve_result")
+        session_df = st.session_state.get("schedule_df")
+        if solve_res is not None and sched_df is not None and session_df is not None:
+            result_attrs = dict(getattr(solve_res, "attrs", None) or {})
+            flex_log = getattr(solve_res, "flex_log", None)
+            if flex_log and "flex_log" not in result_attrs:
+                result_attrs["flex_log"] = list(flex_log)
+            schedule_meta["attrs"] = result_attrs
         ans = assistant.answer_question(
             prompt,
             cfg,
@@ -288,6 +297,7 @@ def render_assistant_tab(
             run_summary=run_summary,
             capacity_report=capacity_report,
             audit_entries=audit_entries,
+            schedule_meta=schedule_meta,
         )
         history.append({
             "role": "assistant",
