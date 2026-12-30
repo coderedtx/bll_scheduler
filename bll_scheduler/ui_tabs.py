@@ -313,31 +313,34 @@ def render_assistant_tab(
     def _clear() -> None:
         st.session_state["whatif_chat_history"] = []
 
+    from bll_scheduler.assistant import is_llm_configured as _server_llm_check
+    server_llm_configured = bool(_server_llm_check().get("configured"))
     with st.container(border=True, key="ask_the_scheduler_card"):
         with st.container(key="ask_scheduler_header", horizontal=True, vertical_alignment="center", gap="small"):
             st.markdown('<div class="ask-scheduler-title">Ask the Scheduler</div>', unsafe_allow_html=True)
-            with st.container(key="ask_scheduler_key", width="content"):
-                with st.popover("AI Key", type="tertiary", help="Optional AI key for this session", width="content"):
-                    st.markdown(
-                        "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
-                        "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
-                        "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
-                        unsafe_allow_html=True,
-                    )
-                    pasted_key = st.text_input(
-                        "Session API key",
-                        value=session_api_key,
-                        type="password",
-                        placeholder="AIza... / AQ.... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
-                        key="ask_scheduler_api_key_input",
-                    )
-                    kc1, kc2 = st.columns(2)
-                    if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
-                        st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
-                        st.rerun()
-                    if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
-                        st.session_state["ask_scheduler_api_key"] = ""
-                        st.rerun()
+            if not server_llm_configured:
+                with st.container(key="ask_scheduler_key", width="content"):
+                    with st.popover("AI Key", type="tertiary", help="Optional AI key for this session", width="content"):
+                        st.markdown(
+                            "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
+                            "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
+                            "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
+                            unsafe_allow_html=True,
+                        )
+                        pasted_key = st.text_input(
+                            "Session API key",
+                            value=session_api_key,
+                            type="password",
+                            placeholder="AIza... / AQ.... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
+                            key="ask_scheduler_api_key_input",
+                        )
+                        kc1, kc2 = st.columns(2)
+                        if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
+                            st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
+                            st.rerun()
+                        if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
+                            st.session_state["ask_scheduler_api_key"] = ""
+                            st.rerun()
             st.button(
                 "New chat",
                 key="ask_scheduler_clear",

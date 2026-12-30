@@ -459,7 +459,8 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stSidebar"] .st-key-ask_scheduler_conversation [data-testid="stMarkdownContainer"] {{
             margin-bottom: 0 !important;
         }}
-        [data-testid="stSidebar"] .st-key-ask_scheduler_header [data-testid="stLayoutWrapper"]:has(.st-key-ask_scheduler_key) {{
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header [data-testid="stLayoutWrapper"]:has(.st-key-ask_scheduler_key),
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header:not(:has(.st-key-ask_scheduler_key)) [data-testid="stLayoutWrapper"]:has(.st-key-ask_scheduler_clear) {{
             margin-left: auto;
             flex: 0 0 auto !important;
             width: auto !important;
