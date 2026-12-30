@@ -2,8 +2,8 @@
 Streamlit UI tab renderers for v2 features:
   - Rainout Email & Copy-Paste RainedOut Notifications panel
   - Versioned & Historized Guidelines tab
-  - Interactive What-If & Guidelines Assistant (embedded in About the Scheduler)
-  - About the Scheduler tab (overview, constraints, Quick Links, Ask the Scheduler)
+  - Interactive What-If & Guidelines Assistant (Ask the Scheduler wiki card, rendered in the left sidebar)
+  - About the Scheduler tab (Quick Links first, then overview and constraints as two-column tables)
   - Season-Scoped Audit Log tab
 """
 
@@ -222,89 +222,143 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn) -> None:
                     st.error(str(exc))
 
 
-def render_assistant_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
-    """Render the Ask the Scheduler interactive chat window (Guidelines Q&A + read-only what-if checks)."""
-    st.subheader("Ask the Scheduler")
+def render_assistant_tab(
+    cfg: SeasonConfig,
+    sched_df: Optional[pd.DataFrame],
+    run_summary: Optional[str] = None,
+    capacity_report: Any = None,
+    audit_entries: Optional[List[Dict[str, Any]]] = None,
+    compact: bool = False,
+) -> None:
+    """Render the Ask the Scheduler wiki card (Q&A chat, read-only what-if simulator, optional AI setup)."""
     llm_status = assistant.is_llm_configured()
     cur_gl = guidelines.get_current_guidelines()
 
-    if llm_status["configured"]:
-        st.caption(
-            f"Mode: **Live AI ({llm_status['provider'].upper()} / {llm_status['model']})** · "
-            f"Grounded in Guidelines **{cur_gl['version_label']}** + active config & schedule."
+    def _answer(prompt: str) -> None:
+        history = st.session_state["whatif_chat_history"]
+        history.append({"role": "user", "content": prompt})
+        ans = assistant.answer_question(
+            prompt,
+            cfg,
+            schedule_df=sched_df,
+            guidelines=cur_gl,
+            chat_history=history[:-1],
+            run_summary=run_summary,
+            capacity_report=capacity_report,
+            audit_entries=audit_entries,
         )
-    else:
-        st.caption(
-            f"Mode: **Built-In Local Assistant (Zero API Key)** · "
-            f"Grounded in Guidelines **{cur_gl['version_label']}**, live schedule stats, and read-only field-closure simulations."
-        )
+        history.append({"role": "assistant", "content": ans["answer"]})
 
-    with st.expander("How to optionally enable full conversational AI (LLM API Key)"):
-        st.markdown(
-            "This tab works out of the box with no API key for rule lookups, team/field stats, and read-only field-closure simulations. "
-            "If an admin later wants full natural-language AI chat, sign in at **console.x.ai** (or OpenAI), add a small prepaid credit ($5–$10 goes a long way for 5–8 users), "
-            "generate an API key, and set `XAI_API_KEY` (or `OPENAI_API_KEY`) in the app server environment variables. Users never see the key or need their own accounts."
-        )
-
-    # Quick-Action Read-Only What-If Field Closure Simulator
-    st.markdown("#### Quick What-If: Field Closure / Rainout Simulator (Read-Only)")
-    all_fields: List[str] = []
-    for d in cfg.divisions:
-        for fn in list(d.game_fields) + list(d.overflow_game_fields) + list(d.practice_fields) + list(d.overflow_practice_fields):
-            if fn and fn not in all_fields:
-                all_fields.append(fn)
-    if sched_df is not None and not sched_df.empty:
-        for fn in sched_df["Field"].dropna().unique().tolist():
-            if fn and fn not in all_fields:
-                all_fields.append(fn)
-    all_fields = sorted(all_fields)
-
-    q1, q2, q3 = st.columns([2, 2, 1])
-    sim_field = q1.selectbox("Field", all_fields or ["Weston"], key="whatif_sim_field")
-    default_dt = cfg.games_start
-    if sched_df is not None and not sched_df.empty:
-        act_dates = sorted(sched_df[sched_df["Type"].isin(["Game", "Practice"])]["Date"].unique().tolist())
-        if act_dates:
-            default_dt = act_dates[min(len(act_dates) // 2, len(act_dates) - 1)]
-    sim_date = q2.date_input("Date", value=default_dt if isinstance(default_dt, date) else cfg.games_start, key="whatif_sim_date")
-    if q3.button("Simulate Closure", type="primary", width="stretch", key="whatif_sim_btn"):
-        sim = assistant.simulate_field_closure(cfg, sched_df, sim_field, sim_date, allow_overflow=True)
-        st.session_state["whatif_last_sim"] = sim
-
-    if st.session_state.get("whatif_last_sim") is not None:
-        st.markdown(st.session_state["whatif_last_sim"]["summary_markdown"])
-
-    st.divider()
-    st.markdown("#### Ask About Guidelines, Teams, or What-If Scenarios")
     if "whatif_chat_history" not in st.session_state:
         st.session_state["whatif_chat_history"] = []
 
-    for msg in st.session_state["whatif_chat_history"]:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-
-    with st.form("whatif_chat_form", clear_on_submit=True):
-        prompt = st.text_input(
-            "Ask a question (e.g. 'What is the rule on third meetings?', 'What if Weston is closed 2026-10-03?', or 'How many games does AL-1 have?')",
-            key="whatif_prompt_input",
+    with st.container(border=True, key="ask_the_scheduler_card"):
+        st.markdown(
+            '<div class="ask-scheduler-head">'
+            '<div class="ask-scheduler-title">&#9918; Ask the Scheduler</div>'
+            '<div class="ask-scheduler-sub">Your schedule wiki: ask about the schedule, rules, tight spots, '
+            'what-ifs, or who changed what.</div>'
+            "</div>",
+            unsafe_allow_html=True,
         )
-        c_ask, c_clr = st.columns([3, 1])
-        asked = c_ask.form_submit_button("Ask Assistant", type="primary", width="stretch")
-        cleared = c_clr.form_submit_button("Clear Chat", width="stretch")
+        if llm_status["configured"]:
+            st.caption(
+                f"Mode: **Live AI ({llm_status['provider'].upper()} / {llm_status['model']})** · "
+                f"Guidelines **{cur_gl['version_label']}** + run summary, capacity, rules & audit log."
+            )
+        else:
+            st.caption(
+                f"Mode: **Built-in assistant (no API key needed)** · Guidelines **{cur_gl['version_label']}**, "
+                "schedule stats, run summary, capacity check, and audit log."
+            )
+
+        # One-click starter questions
+        all_fields: List[str] = []
+        for d in cfg.divisions:
+            for fn in list(d.game_fields) + list(d.overflow_game_fields) + list(d.practice_fields) + list(d.overflow_practice_fields):
+                if fn and fn not in all_fields:
+                    all_fields.append(fn)
+        if sched_df is not None and not sched_df.empty:
+            for fn in sched_df["Field"].dropna().unique().tolist():
+                if fn and fn not in all_fields:
+                    all_fields.append(fn)
+        sample_field = all_fields[0] if all_fields else ""
+        starters = ["Which fields are tightest?", "Why did practices fall short?"]
+        if sample_field:
+            starters.append(f"What if {sample_field} is closed?")
+        pending: Optional[str] = None
+        for i, q in enumerate(starters):
+            if st.button(q, key=f"ask_starter_{i}", width="stretch"):
+                pending = q
+
+        # Chat history (most recent exchanges)
+        history = st.session_state["whatif_chat_history"]
+        shown = history[-6:] if compact else history
+        if compact and len(history) > len(shown):
+            st.caption(f"Showing the last {len(shown)} of {len(history)} messages.")
+        for msg in shown:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        with st.form("whatif_chat_form", clear_on_submit=True, border=False):
+            prompt = st.text_input(
+                "Ask a question",
+                placeholder="e.g. What is the rule on third meetings?",
+                key="whatif_prompt_input",
+                label_visibility="collapsed",
+            )
+            c_ask, c_clr = st.columns([3, 2])
+            asked = c_ask.form_submit_button("Ask", type="primary", width="stretch")
+            cleared = c_clr.form_submit_button("Clear", width="stretch")
         if cleared:
             st.session_state["whatif_chat_history"] = []
             st.rerun()
         if asked and prompt.strip():
-            st.session_state["whatif_chat_history"].append({"role": "user", "content": prompt.strip()})
-            ans = assistant.answer_question(
-                prompt.strip(),
-                cfg,
-                schedule_df=sched_df,
-                guidelines=cur_gl,
-                chat_history=st.session_state["whatif_chat_history"][:-1],
-            )
-            st.session_state["whatif_chat_history"].append({"role": "assistant", "content": ans["answer"]})
+            _answer(prompt.strip())
             st.rerun()
+        if pending:
+            if pending.startswith("What if ") and pending.endswith(" is closed?"):
+                # No date given: point the user at the read-only simulator instead of guessing a date.
+                st.session_state["whatif_chat_history"].append({"role": "user", "content": pending})
+                st.session_state["whatif_chat_history"].append({
+                    "role": "assistant",
+                    "content": (
+                        f"Open **Quick What-If: Field Closure / Rainout Simulator** below, choose **{sample_field}** "
+                        "and the date, then click **Simulate Closure**. You can also type the question with a date, "
+                        f"for example: *What if {sample_field} is closed {cfg.games_start}?*"
+                    ),
+                })
+            else:
+                _answer(pending)
+            st.rerun()
+
+        # Quick-Action Read-Only What-If Field Closure Simulator
+        with st.expander("Quick What-If: Field Closure / Rainout Simulator (Read-Only)", expanded=False):
+            sim_field = st.selectbox("Field", sorted(all_fields) or ["—"], key="whatif_sim_field")
+            default_dt = cfg.games_start
+            if sched_df is not None and not sched_df.empty:
+                act_dates = sorted(sched_df[sched_df["Type"].isin(["Game", "Practice"])]["Date"].unique().tolist())
+                if act_dates:
+                    default_dt = act_dates[min(len(act_dates) // 2, len(act_dates) - 1)]
+            sim_date = st.date_input(
+                "Date",
+                value=default_dt if isinstance(default_dt, date) else cfg.games_start,
+                key="whatif_sim_date",
+            )
+            if st.button("Simulate Closure", type="primary", width="stretch", key="whatif_sim_btn"):
+                sim = assistant.simulate_field_closure(cfg, sched_df, sim_field, sim_date, allow_overflow=True)
+                st.session_state["whatif_last_sim"] = sim
+            if st.session_state.get("whatif_last_sim") is not None:
+                st.markdown(st.session_state["whatif_last_sim"]["summary_markdown"])
+
+        with st.expander("Optional: enable full conversational AI (LLM API key)"):
+            st.markdown(
+                "Ask the Scheduler works out of the box with no API key for rule lookups, team/field stats, "
+                "run summary and capacity questions, audit history, and read-only field-closure simulations. "
+                "For full natural-language AI chat, an admin can create an API key at **console.x.ai** (or OpenAI) "
+                "and set XAI_API_KEY (or OPENAI_API_KEY) in the app server environment variables. "
+                "Users never see the key or need their own accounts."
+            )
 
 
 # Backward-compatible alias for the former standalone "What-If & Q&A" tab renderer.
@@ -580,7 +634,7 @@ ABOUT_FEATURES: List[tuple] = [
     ("Notifications:", "Preview and send email updates to affected coaches, board members, and families, and copy a ready-to-paste RainedOut text alert."),
     ("Guidelines & History:", "Read the current BLL Scheduling Guidelines, track version history across seasons, and see which rules version governed each published schedule."),
     ("Audit Log & Admin:", "Review a season-long audit log of schedule changes and manage access for authorized BLL leaders."),
-    ("Utilize \u201cAsk the Scheduler\u201d interactive chat window:", "Use the chat box below to ask what is (or isn't) in the current BLL Scheduling Guidelines, or run read-only \"what-if\" checks \u2014 like seeing which teams and fields would be affected if a field closes on a given day \u2014 without changing the live schedule."),
+    ("Utilize \u201cAsk the Scheduler\u201d interactive chat window:", "Use the Ask the Scheduler card in the left sidebar to ask what is (or isn't) in the current BLL Scheduling Guidelines, or run read-only \"what-if\" checks \u2014 like seeing which teams and fields would be affected if a field closes on a given day \u2014 without changing the live schedule."),
 ]
 
 ABOUT_HARD_CONSTRAINTS: List[tuple] = [
@@ -637,33 +691,74 @@ ABOUT_SOFT_FLEX_TAB: List[tuple] = [
 ]
 
 
-def _about_bullets(items: List[tuple]) -> str:
-    return "\n".join(f"- **{label}** {text}" for label, text in items)
+ABOUT_RED = "#D4202E"
+
+
+def _about_heading(text: str) -> None:
+    """Section heading in the standard league red, all at the same smaller size."""
+    import html
+
+    st.markdown(
+        f'<h3 class="about-heading" style="color:{ABOUT_RED}; font-size:1.25rem; font-weight:700; '
+        f'margin:0.9rem 0 0.35rem 0; padding:0;">{html.escape(text)}</h3>',
+        unsafe_allow_html=True,
+    )
+
+
+def _about_group_label(text: str) -> None:
+    import html
+
+    st.markdown(
+        f'<p style="margin:0.55rem 0 0.2rem 0; font-weight:700; color:{ABOUT_RED};">{html.escape(text)}</p>',
+        unsafe_allow_html=True,
+    )
+
+
+def _about_table(items: List[tuple]) -> None:
+    """Two-column table: the bold item name, then its description (wraps fully)."""
+    import html
+
+    rows = "".join(
+        "<tr>"
+        f'<td class="about-item">{html.escape(str(label).rstrip(":").strip())}</td>'
+        f'<td class="about-desc">{html.escape(str(text).strip())}</td>'
+        "</tr>"
+        for label, text in items
+    )
+    st.markdown(
+        '<table class="about-table"><thead><tr><th>Item</th><th>Description</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table>",
+        unsafe_allow_html=True,
+    )
 
 
 def render_about_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
-    """Render the About the Scheduler tab: overview, constraints, Quick Links, and Ask the Scheduler."""
-    st.header("About the Bellaire Little League Scheduler")
-    st.markdown(ABOUT_INTRO)
-
-    st.subheader("What You Can Do Here")
-    st.markdown(_about_bullets(ABOUT_FEATURES))
-
-    st.subheader("Constraints & Rules We Handle")
-    st.markdown("**Hard Constraints (Always Enforced)**")
-    st.markdown(_about_bullets(ABOUT_HARD_CONSTRAINTS))
-    st.markdown("**Soft Preferences (Optimized, Never Block a Schedule)**")
-    st.markdown(_about_bullets(ABOUT_SOFT_PREFERENCES))
-    st.markdown("**Ordered Flex Rules (Fallback Only)**")
-    st.markdown(_about_bullets(ABOUT_FLEX_RULES))
-    st.markdown("**Soft and Flex Rules Tab (Optional)**")
-    st.markdown(_about_bullets(ABOUT_SOFT_FLEX_TAB))
-
-    st.subheader("Quick Links")
+    """Render the About the Scheduler tab: Quick Links first, then overview and constraints as tables."""
+    st.markdown(
+        f'<p style="margin:0 0 0.25rem 0; font-weight:700; color:{ABOUT_RED};">Quick Links</p>',
+        unsafe_allow_html=True,
+    )
     q1, q2, q3 = st.columns(3)
     q1.link_button("BLL Scheduling Guidelines (Google Drive)", ABOUT_GUIDELINES_URL, width="stretch")
     q2.link_button("Season Configuration Spreadsheet (Google Drive)", ABOUT_SPREADSHEET_URL, width="stretch")
     q3.link_button("Scheduling App Shared Folder (Google Drive)", ABOUT_SHARED_FOLDER_URL, width="stretch")
 
-    st.divider()
-    render_assistant_tab(cfg, sched_df)
+    _about_heading("About the Bellaire Little League Scheduler")
+    st.markdown(ABOUT_INTRO)
+
+    _about_heading("What You Can Do Here")
+    _about_table(ABOUT_FEATURES)
+
+    _about_heading("Constraints & Rules We Handle")
+    _about_group_label("Hard Constraints (Always Enforced)")
+    _about_table(ABOUT_HARD_CONSTRAINTS)
+    _about_group_label("Soft Preferences (Optimized, Never Block a Schedule)")
+    _about_table(ABOUT_SOFT_PREFERENCES)
+    _about_group_label("Ordered Flex Rules (Fallback Only)")
+    _about_table(ABOUT_FLEX_RULES)
+    _about_group_label("Soft and Flex Rules Tab (Optional)")
+    _about_table(ABOUT_SOFT_FLEX_TAB)
+
+    st.caption(
+        "Questions about the schedule, rules, constraints, or audit trail? Use **Ask the Scheduler** in the left sidebar."
+    )

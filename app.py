@@ -116,7 +116,124 @@ def _inject_brand_css(primary_color: str) -> None:
         .bll-header {{
             border-left: 5px solid {color};
             padding-left: 14px;
-            margin-bottom: 12px;
+            margin-bottom: 8px;
+        }}
+        /* Compact top margin on every tab (~0.8 inch below the browser edge). */
+        [data-testid="stMainBlockContainer"], .main .block-container, .block-container {{
+            padding-top: 3.4rem !important;
+        }}
+        [data-testid="stHeader"] {{
+            background: transparent;
+        }}
+        .bll-header h2 {{
+            padding-top: 0 !important;
+        }}
+        /* Keep the script logo at its natural proportions. */
+        [data-testid="stImage"] img {{
+            height: auto !important;
+            object-fit: contain;
+        }}
+        /* Tighter left sidebar. */
+        [data-testid="stSidebarUserContent"], [data-testid="stSidebar"] .block-container {{
+            padding-top: 0.8rem !important;
+        }}
+        [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{
+            gap: 0.45rem !important;
+        }}
+        [data-testid="stSidebar"] hr {{
+            margin: 0.3rem 0 !important;
+        }}
+        [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{
+            padding: 0.1rem 0 !important;
+            margin: 0 !important;
+        }}
+        [data-testid="stSidebar"] [data-testid="stImage"] {{
+            margin-bottom: 0 !important;
+        }}
+        /* Ask the Scheduler wiki card. */
+        .st-key-ask_the_scheduler_card {{
+            border-top: 5px solid {color} !important;
+            background: linear-gradient(180deg, rgba(212, 32, 46, 0.07) 0%, rgba(255, 255, 255, 0) 70%);
+            border-radius: 12px;
+            margin-top: 0.3rem;
+        }}
+        .ask-scheduler-title {{
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: {color};
+            line-height: 1.2;
+        }}
+        .ask-scheduler-sub {{
+            font-size: 0.82rem;
+            color: #555;
+            margin-top: 2px;
+        }}
+        .st-key-ask_the_scheduler_card .stButton > button {{
+            border-color: {color};
+            color: {color};
+            border-radius: 999px;
+            padding: 0.15rem 0.7rem;
+            min-height: 2rem;
+            font-size: 0.85rem;
+        }}
+        .st-key-ask_the_scheduler_card .stButton > button[kind="primary"] {{
+            color: white;
+        }}
+        .st-key-capacity_plain_english {{
+            border-left: 5px solid {color};
+            background: rgba(212, 32, 46, 0.05);
+            border-radius: 10px;
+        }}
+        .status-strip {{
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin: 0.25rem 0 0.6rem 0;
+        }}
+        .status-card {{
+            flex: 1 1 320px;
+            border: 1px solid rgba(128,128,128,0.25);
+            border-left: 5px solid {color};
+            border-radius: 10px;
+            padding: 8px 12px;
+            background: rgba(128,128,128,0.05);
+        }}
+        .status-card .status-label {{
+            font-size: 0.78rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #666;
+            font-weight: 700;
+        }}
+        .status-card .status-main {{
+            font-size: 1.02rem;
+            font-weight: 700;
+        }}
+        .status-card .status-sub {{
+            font-size: 0.85rem;
+            color: #555;
+        }}
+        .about-table {{
+            border-collapse: collapse;
+            width: 100%;
+            margin: 0.2rem 0 0.6rem 0;
+            font-size: 0.9rem;
+        }}
+        .about-table th, .about-table td {{
+            border: 1px solid rgba(128,128,128,0.25);
+            padding: 6px 10px;
+            vertical-align: top;
+            text-align: left;
+            white-space: normal;
+        }}
+        .about-table th {{
+            background: rgba(128,128,128,0.10);
+            font-weight: 600;
+        }}
+        .about-table td.about-item {{
+            font-weight: 700;
+            width: 26%;
+            min-width: 180px;
         }}
         </style>
         """,
@@ -165,12 +282,24 @@ def _capacity_for(cfg):
     except Exception:
         return None
 
+def _display_logo_path(logo_path: Optional[str]) -> Optional[Path]:
+    """Use the crisp, transparent script logo when the configured logo is the default square logo."""
+    if not logo_path:
+        return None
+    path = REPO_ROOT / logo_path
+    crisp = REPO_ROOT / "assets" / "bellaire_script_b.png"
+    if path.name == "bellaire_logo.png" and crisp.exists():
+        return crisp
+    return path if path.exists() else None
+
+
 def _render_sidebar() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     with st.sidebar:
-        logo_path = (REPO_ROOT / cfg.logo_path) if cfg.logo_path else None
-        if logo_path and logo_path.exists():
-            st.image(str(logo_path), width=150)
+        logo_path = _display_logo_path(cfg.logo_path)
+        if logo_path is not None:
+            lc1, lc2, lc3 = st.columns([1, 1.1, 1])
+            lc2.image(str(logo_path), width="stretch")
 
         st.markdown(f"### {cfg.league_name}")
         st.caption(f"Active Config: **{cfg.season_label}** ({st.session_state.get('config_source', 'Custom')})")
@@ -182,6 +311,10 @@ def _render_sidebar() -> None:
         st.divider()
         _render_sidebar_shared_seasons()
 
+        st.divider()
+        _render_sidebar_ask_scheduler(cfg)
+
+        st.divider()
         st.subheader("1. Load Season Config")
         uploaded = st.file_uploader(
             "Upload Excel Workbook (.xlsx)",
@@ -231,49 +364,6 @@ def _render_sidebar() -> None:
             st.session_state["rainout_preview"] = None
             st.rerun()
 
-        st.divider()
-        st.subheader("2. Solve Schedule")
-        # Capacity Check is the first thing shown before the solver runs.
-        _render_capacity_panel(_capacity_for(st.session_state["season_config"]))
-        polish_sec = st.slider(
-            "Fairness Polish Time (sec)",
-            min_value=5,
-            max_value=60,
-            value=20,
-            step=5,
-            help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
-        )
-        if st.button("Generate Schedule", type="primary", width="stretch"):
-            cfg_now: SeasonConfig = st.session_state["season_config"]
-            errs = cfg_now.validate()
-            if errs:
-                st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
-            else:
-                with st.spinner("Running CP-SAT scheduling engine (Stages 1-4)..."):
-                    try:
-                        res = generate_schedule(
-                            cfg_now,
-                            stage_time_limit_sec=120.0,
-                            polish_time_limit_sec=float(polish_sec),
-                        )
-                        st.session_state["solve_result"] = res
-                        st.session_state["schedule_df"] = res.schedule_df
-                        st.session_state["rainout_preview"] = None
-                        _log_audit(
-                            "schedule_generated",
-                            f"Generated schedule for {cfg_now.season_label} in {res.solve_seconds:.1f}s ({len(res.schedule_df)} rows).",
-                            {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df)},
-                        )
-                        st.success(f"Solved in {res.solve_seconds:.1f}s!")
-                    except Exception as exc:
-                        st.error(f"Solver error: {exc}")
-
-        if st.session_state.get("solve_result") is not None:
-            res = st.session_state["solve_result"]
-            st.caption(f"Last solve: **{res.solve_seconds:.2f}s**")
-            with st.expander("Stage Timings"):
-                for k, v in res.stage_timings.items():
-                    st.write(f"- **{k}**: {v:.2f}s")
 
 
 def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str, Any]) -> None:
@@ -335,6 +425,334 @@ def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str
             )
 
 
+def _fmt_local_time(value: Any) -> str:
+    """Format an ISO timestamp (UTC) in US Central time for display."""
+    if not value:
+        return ""
+    try:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(ZoneInfo("America/Chicago"))
+        return local.strftime("%b %-d, %Y %-I:%M %p CT")
+    except Exception:
+        return str(value)
+
+
+def _range_text(values: List[int]) -> str:
+    if not values:
+        return "—"
+    lo, hi = min(values), max(values)
+    return str(lo) if lo == hi else f"{lo}–{hi}"
+
+
+def _scheduled_counts_by_division(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> Dict[str, Dict[str, str]]:
+    """Per-division per-team scheduled official games and in-season practices (range when teams differ)."""
+    out: Dict[str, Dict[str, str]] = {}
+    if sched_df is None or sched_df.empty:
+        return out
+    from bll_scheduler.validator import _active_events, _is_standing_game_series
+    from bll_scheduler.config import parse_optional_date
+
+    df = _active_events(sched_df).copy()
+    if df.empty or "League" not in df.columns:
+        return out
+    df["_d"] = df["Date"].map(parse_optional_date)
+    standing = _is_standing_game_series(df)
+    for div in cfg.divisions:
+        sub = df[df["League"] == div.code]
+        try:
+            po_end = cfg.get_division_dates(div)["practice_only_end"]
+        except Exception:
+            po_end = None
+        games = {t: 0 for t in div.teams}
+        pracs = {t: 0 for t in div.teams}
+        g_sub = sub[standing.loc[sub.index]] if not sub.empty else sub
+        for _, r in g_sub.iterrows():
+            for t in (r["Home"], r["Away"]):
+                if t in games:
+                    games[t] += 1
+        p_sub = sub[sub["Type"] == "Practice"]
+        for _, r in p_sub.iterrows():
+            if po_end is not None and r["_d"] is not None and r["_d"] <= po_end:
+                continue
+            for t in (r["Home"], r["Away"]):
+                if t in pracs:
+                    pracs[t] += 1
+        out[div.code] = {
+            "games": _range_text(list(games.values())),
+            "practices": _range_text(list(pracs.values())),
+        }
+    return out
+
+
+def _current_run_summary_text(cfg: SeasonConfig) -> Optional[str]:
+    sched_df = st.session_state.get("schedule_df")
+    if sched_df is None or sched_df.empty:
+        return None
+    try:
+        from bll_scheduler.narrative import build_run_narrative
+
+        res = st.session_state.get("solve_result")
+        attrs = dict(getattr(sched_df, "attrs", {}) or {})
+        capacity = attrs.get("capacity_report")
+        if capacity is None and res is not None:
+            capacity = getattr(res, "capacity_report", None)
+        runtime = attrs.get("total_solve_seconds")
+        if runtime is None and res is not None:
+            runtime = getattr(res, "solve_seconds", None)
+        ver = verify_schedule_independent(sched_df, cfg)
+        return build_run_narrative(
+            sched_df, cfg, capacity_report=capacity, verification=ver, result=res, runtime_sec=runtime
+        ).plain_text
+    except Exception:
+        logging.getLogger(__name__).exception("Could not build run summary for Ask the Scheduler")
+        return None
+
+
+def _current_capacity_report(cfg: SeasonConfig):
+    manual = st.session_state.get("capacity_report_manual")
+    if manual is not None:
+        return manual
+    res = st.session_state.get("solve_result")
+    if res is not None and getattr(res, "capacity_report", None) is not None:
+        return res.capacity_report
+    # A loaded schedule stores the capacity report as a dict; recompute the counting-only check instead.
+    return _capacity_for(cfg)
+
+
+def _render_sidebar_ask_scheduler(cfg: SeasonConfig) -> None:
+    try:
+        entries = audit.load_audit_log(_active_season_id(), newest_first=True)
+    except Exception:
+        entries = []
+    ui_tabs.render_assistant_tab(
+        cfg,
+        st.session_state.get("schedule_df"),
+        run_summary=_current_run_summary_text(cfg),
+        capacity_report=_current_capacity_report(cfg),
+        audit_entries=entries,
+        compact=True,
+    )
+
+
+def _run_generate_schedule(polish_sec: float) -> None:
+    cfg_now: SeasonConfig = st.session_state["season_config"]
+    errs = cfg_now.validate()
+    if errs:
+        st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
+        return
+    with st.spinner("Running CP-SAT scheduling engine (Stages 1-4)..."):
+        try:
+            from datetime import datetime, timezone
+
+            res = generate_schedule(
+                cfg_now,
+                stage_time_limit_sec=120.0,
+                polish_time_limit_sec=float(polish_sec),
+            )
+            st.session_state["solve_result"] = res
+            st.session_state["schedule_df"] = res.schedule_df
+            st.session_state["rainout_preview"] = None
+            st.session_state["last_solve_info"] = {
+                "season_label": cfg_now.season_label,
+                "solved_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+                "solve_seconds": float(res.solve_seconds),
+            }
+            st.session_state.pop("capacity_report_manual", None)
+            _log_audit(
+                "schedule_generated",
+                f"Generated schedule for {cfg_now.season_label} in {res.solve_seconds:.1f}s ({len(res.schedule_df)} rows).",
+                {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df)},
+            )
+            st.session_state["_solve_flash"] = f"Solved in {res.solve_seconds:.1f}s!"
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Solver error: {exc}")
+
+
+def _render_dashboard_actions(cfg: SeasonConfig) -> None:
+    """Primary actions side by side, with the plain-English capacity description underneath."""
+    b1, b2, b3, _spacer = st.columns([1.3, 1.3, 1.2, 4])
+    run_cap = b1.button("Run Capacity Check", key="dash_capacity_btn", width="stretch")
+    gen = b2.button("Generate Schedule", type="primary", key="dash_generate_btn", width="stretch")
+    with b3.popover("Solve Options", width="stretch"):
+        polish_sec = st.slider(
+            "Fairness Polish Time (sec)",
+            min_value=5,
+            max_value=60,
+            value=int(st.session_state.get("polish_seconds", 20)),
+            step=5,
+            key="polish_seconds",
+            help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
+        )
+    if run_cap:
+        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
+    if gen:
+        _run_generate_schedule(float(st.session_state.get("polish_seconds", polish_sec)))
+
+    report = _current_capacity_report(cfg)
+    manual = st.session_state.get("capacity_report_manual")
+    with st.container(border=True, key="capacity_plain_english"):
+        st.markdown("**Capacity & Run Notes**")
+        if report is None:
+            st.markdown("The capacity check could not be calculated for the current inputs.")
+        else:
+            st.markdown(report.summary_line())
+            flagged = [f for f in report.findings if f.severity in ("Impossible", "Tight")]
+            if flagged:
+                order = {"Impossible": 0, "Tight": 1}
+                lines = []
+                for f in sorted(flagged, key=lambda f: order.get(f.severity, 2))[:6]:
+                    lines.append(f"- **{f.severity}:** {f.message}" + (f" *Suggested fix:* {f.suggestion}" if f.suggestion else ""))
+                st.markdown("\n".join(lines))
+                if len(flagged) > 6:
+                    st.caption(f"{len(flagged) - 6} more flagged item(s) in the full Capacity Check below.")
+        if manual is None:
+            st.caption("Click **Run Capacity Check** to list every item, including the OK checks.")
+    if manual is not None:
+        _render_capacity_panel(manual, show_ok=True)
+
+
+def _saved_season_meta(season_id: Optional[str]) -> Dict[str, Any]:
+    if not season_id:
+        return {}
+    try:
+        for m in storage.list_saved_seasons():
+            if m.get("season_id") == season_id:
+                return m
+    except Exception:
+        pass
+    return {}
+
+
+def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> None:
+    """Last Solved Schedule and Prevailing Official Schedule, replacing the old KPI summary row."""
+    import html
+
+    sched_df = st.session_state.get("schedule_df")
+    has_schedule = sched_df is not None and not sched_df.empty
+    if has_schedule:
+        info = st.session_state.get("last_solve_info") or {}
+        loaded = st.session_state.get("loaded_shared_season")
+        attrs = getattr(sched_df, "attrs", {}) or {}
+        runtime = info.get("solve_seconds")
+        if runtime is None:
+            res = st.session_state.get("solve_result")
+            runtime = getattr(res, "solve_seconds", None) if res is not None else attrs.get("total_solve_seconds")
+        when = info.get("solved_at")
+        source = ""
+        if not when and loaded:
+            meta = _saved_season_meta(loaded)
+            when = meta.get("saved_at")
+            source = f"loaded from saved schedule '{loaded}'"
+        bits = []
+        if when:
+            bits.append(("solved " if not source else "saved ") + _fmt_local_time(when))
+        if source:
+            bits.append(source)
+        if runtime is not None:
+            try:
+                bits.append(f"runtime {float(runtime):.1f}s")
+            except Exception:
+                pass
+        hard = len((ver or {}).get("hard_failures") or [])
+        bits.append("0 hard-rule violations" if hard == 0 else f"{hard} hard-rule violation(s)")
+        last_main = html.escape(str(info.get("season_label") or cfg.season_label))
+        last_sub = html.escape(" · ".join(bits))
+    else:
+        last_main = "Not solved yet"
+        last_sub = "Click <b>Generate Schedule</b> above to build this season's schedule."
+
+    try:
+        active = storage.get_active_season_id()
+    except Exception:
+        active = None
+    official_action = None
+    if active:
+        meta = _saved_season_meta(active)
+        official_main = html.escape(str(meta.get("season_label") or active))
+        bits = [f"saved as '{active}'", f"v{meta.get('version', 1)}", f"saved by {meta.get('saved_by') or 'unknown'}"]
+        if meta.get("saved_at"):
+            bits.append(_fmt_local_time(meta.get("saved_at")))
+        official_sub = html.escape(" · ".join(bits))
+        url = ""
+        for key in ("master_schedule_url", "official_schedule_url", "drive_url", "schedule_url"):
+            if meta.get(key):
+                url = str(meta[key])
+                break
+        if not url:
+            import re as _re
+            m = _re.search(r"https?://\S+", str(meta.get("note") or ""))
+            if m:
+                url = m.group(0)
+        if url:
+            official_sub += f' · <a href="{html.escape(url)}" target="_blank">Open master schedule</a>'
+        if st.session_state.get("loaded_shared_season") == active:
+            official_sub += " · currently loaded"
+        else:
+            official_action = active
+    else:
+        official_main = "None marked Active yet"
+        official_sub = "Save a schedule from <b>Official &amp; Saved Schedules</b> in the left sidebar and mark it Active."
+
+    st.markdown(
+        '<div class="status-strip">'
+        f'<div class="status-card"><div class="status-label">Last Solved Schedule</div>'
+        f'<div class="status-main">{last_main}</div><div class="status-sub">{last_sub}</div></div>'
+        f'<div class="status-card"><div class="status-label">Prevailing Official Schedule</div>'
+        f'<div class="status-main">{official_main}</div><div class="status-sub">{official_sub}</div></div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    if official_action:
+        if st.button(f"Load Prevailing Official Schedule ({official_action})", key="dash_load_official_btn"):
+            try:
+                _apply_shared_season(official_action)
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Load failed: {exc}")
+
+
+def _render_divisions_overview(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
+    solved = _scheduled_counts_by_division(cfg, sched_df)
+    rows = []
+    for d in cfg.divisions:
+        got = solved.get(d.code, {})
+        rows.append({
+            "Code": d.code,
+            "Division": d.name,
+            "Teams": len(d.teams),
+            "Target Games": d.target_games,
+            "Scheduled Games": got.get("games", "—"),
+            "Target In-Season Practices": d.target_inseason_practices,
+            "Scheduled In-Season Practices": got.get("practices", "—"),
+            "Allowed Days": format_weekdays_list(d.allowed_weekdays),
+            "Primary Game Fields": ", ".join(d.game_fields),
+        })
+    st.subheader("Configured Divisions Overview")
+    st.caption("Scheduled columns show the solved per-team count (a range when teams differ); — means not solved yet.")
+    st.dataframe(
+        pd.DataFrame(rows),
+        hide_index=True,
+        width="content",
+        column_config={
+            "Code": st.column_config.TextColumn(width=70),
+            "Division": st.column_config.TextColumn(width=150),
+            "Teams": st.column_config.NumberColumn(width=65),
+            "Target Games": st.column_config.NumberColumn(width=105),
+            "Scheduled Games": st.column_config.TextColumn(width=130),
+            "Target In-Season Practices": st.column_config.NumberColumn(width=190, help="Target in-season practices per team"),
+            "Scheduled In-Season Practices": st.column_config.TextColumn(width=210),
+            "Allowed Days": st.column_config.TextColumn(width=150),
+            "Primary Game Fields": st.column_config.TextColumn(width=190),
+        },
+    )
+
+
 def _render_dashboard_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
@@ -343,40 +761,23 @@ def _render_dashboard_tab() -> None:
     ver = None
     if has_schedule:
         ver = verify_schedule_independent(sched_df, cfg)
+
+    _render_dashboard_actions(cfg)
+    flash = st.session_state.pop("_solve_flash", None)
+    if flash:
+        st.success(flash)
+
+    if has_schedule:
         _render_run_summary(cfg, sched_df, ver)
 
-    if st.button("Run Capacity Check", key="dash_capacity_btn"):
-        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
-    _manual_cap = st.session_state.get("capacity_report_manual")
-    if _manual_cap is not None:
-        _render_capacity_panel(_manual_cap, show_ok=True)
+    _render_status_strip(cfg, ver)
+    _render_divisions_overview(cfg, sched_df if has_schedule else None)
 
-    if sched_df is None or sched_df.empty:
+    if not has_schedule:
         st.info(
             "No schedule generated yet. Review or edit parameters in **Season Inputs**, "
-            "or click **Generate Schedule** in the sidebar."
+            "or click **Generate Schedule** above."
         )
-        total_teams = sum(len(d.teams) for d in cfg.divisions)
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Divisions Configured", len(cfg.divisions))
-        c2.metric("Total Teams", total_teams)
-        c3.metric("Blackout Rules", len(cfg.blackouts))
-        c4.metric("Ordered Flex Rules", "Enabled" if cfg.flex.enabled else "Strict Only")
-
-        div_preview = pd.DataFrame([
-            {
-                "Code": d.code,
-                "Division": d.name,
-                "Teams": len(d.teams),
-                "Target Games": d.target_games,
-                "Target In-Season Practices": d.target_inseason_practices,
-                "Allowed Days": format_weekdays_list(d.allowed_weekdays),
-                "Primary Game Fields": ", ".join(d.game_fields),
-            }
-            for d in cfg.divisions
-        ])
-        st.subheader("Configured Divisions Overview")
-        st.dataframe(div_preview, width="stretch", hide_index=True)
         return
 
     if ver is None:
@@ -420,7 +821,7 @@ def _render_dashboard_tab() -> None:
 
     cur_gl = guidelines.get_current_guidelines()
     _solved_cap = getattr(st.session_state.get("solve_result"), "capacity_report", None)
-    if _solved_cap is not None and _manual_cap is None:
+    if _solved_cap is not None and st.session_state.get("capacity_report_manual") is None:
         _render_capacity_panel(_solved_cap)
 
     st.subheader("Full Rules Compliance Report")
@@ -989,7 +1390,7 @@ def _render_season_inputs_tab() -> None:
                 f"Updated Season Inputs for {updated.season_label}.",
                 cfg_diff,
             )
-            st.success("Season Inputs saved! Click **Generate Schedule** in the sidebar to solve.")
+            st.success("Season Inputs saved! Click **Generate Schedule** on the Dashboard to solve.")
         except Exception as exc:
             st.error(f"Validation error: {exc}")
 
@@ -1435,7 +1836,7 @@ def _user_label(user: Dict[str, Any]) -> str:
 
 
 def _login_card_header(subtitle: str) -> None:
-    logo = REPO_ROOT / "assets" / "bellaire_logo.png"
+    logo = _display_logo_path("assets/bellaire_logo.png") or (REPO_ROOT / "assets" / "bellaire_logo.png")
     c1, c2, c3 = st.columns([1, 1.4, 1])
     with c2:
         if logo.exists():
@@ -1596,8 +1997,8 @@ def _render_sidebar_account() -> None:
 
 
 def _render_sidebar_shared_seasons() -> None:
-    st.subheader("Shared Seasons")
-    st.caption("Saved on shared persistent storage — every authorized user sees the same live schedule.")
+    st.subheader("Official & Saved Schedules")
+    st.caption("The **Active** schedule is the league's Prevailing Official Schedule and opens automatically for everyone. Other saved schedules are drafts or past seasons.")
     if st.session_state.get("_shared_autoload_error"):
         st.warning(f"Could not auto-load the active shared season: {st.session_state['_shared_autoload_error']}")
     try:
@@ -1614,7 +2015,7 @@ def _render_sidebar_shared_seasons() -> None:
             for s in saved
         }
         default_idx = ids.index(active) if active in ids else 0
-        sel = st.selectbox("Saved shared seasons", ids, index=default_idx, format_func=lambda i: labels[i])
+        sel = st.selectbox("Official & saved schedules", ids, index=default_idx, format_func=lambda i: labels[i])
         chosen = next(s for s in saved if s["season_id"] == sel)
         st.caption(
             f"v{chosen.get('version', 1)} · saved by {chosen.get('saved_by') or 'unknown'} · "
@@ -1629,7 +2030,7 @@ def _render_sidebar_shared_seasons() -> None:
             except (StorageError, Exception) as exc:
                 st.error(f"Load failed: {exc}")
         if b2.button("Make Active", width="stretch", key="shared_active_btn",
-                     help="New sessions open the active shared season automatically."):
+                     help="New sessions open the Prevailing Official Schedule automatically."):
             try:
                 storage.set_active_season_id(sel)
                 st.rerun()
@@ -1638,15 +2039,15 @@ def _render_sidebar_shared_seasons() -> None:
     else:
         st.caption("No shared seasons saved yet.")
 
-    with st.expander("Save Shared Season"):
+    with st.expander("Save Current Schedule"):
         cfg_now: SeasonConfig = st.session_state["season_config"]
         default_name = st.session_state.get("loaded_shared_season") or cfg_now.season_label
         name = st.text_input("Season name", value=str(default_name), key="shared_save_name")
         note = st.text_input("Note (optional)", value="", key="shared_save_note",
                              placeholder="e.g. Rainout reschedule for Oct 10")
-        make_active = st.checkbox("Make this the active shared season", value=True, key="shared_save_active")
+        make_active = st.checkbox("Make this the Prevailing Official Schedule (Active)", value=True, key="shared_save_active")
         st.caption("Saving over an existing season keeps the previous version as a backup (rainout history).")
-        if st.button("Save Shared Season", type="primary", width="stretch", key="shared_save_btn"):
+        if st.button("Save Schedule", type="primary", width="stretch", key="shared_save_btn"):
             try:
                 sid = storage.slugify_season_id(name)
                 meta = storage.save_season_state(

@@ -438,29 +438,45 @@ def test_assistant_answers_revb_rules():
         assert "prefer" in rain_text
 
 
-def _assert_about_tab(at) -> None:
-    """About the Scheduler renders Cody's approved text, constraints, Quick Links, and Ask the Scheduler chat."""
-    headers = [h.value for h in at.header] + [h.value for h in at.subheader]
-    assert "About the Bellaire Little League Scheduler" in headers, headers
-    for sub in ["What You Can Do Here", "Constraints & Rules We Handle", "Quick Links", "Ask the Scheduler"]:
-        assert sub in headers, f"Missing About subheading {sub!r} in {headers}"
+def _all_text(at) -> str:
+    parts = [m.value for m in at.markdown] + [c.value for c in at.caption]
+    for d in at.dataframe:
+        try:
+            parts.append(d.value.to_string())
+        except Exception:
+            pass
+    return "\n".join(str(x) for x in parts)
 
-    md = "\n".join(m.value for m in at.markdown)
-    assert "Draft Tab Text" not in md
+
+def _assert_about_tab(at) -> None:
+    """About the Scheduler: Quick Links first, red same-size headings, constraints as two-column tables."""
+    text = _all_text(at)
+    assert "About the Bellaire Little League Scheduler" in text, text[:2000]
+    for sub in ["What You Can Do Here", "Constraints &amp; Rules We Handle", "Quick Links"]:
+        assert sub in text or sub.replace("&amp;", "&") in text, f"Missing About heading {sub!r}"
+    assert 'class="about-heading"' in text and "color:#D4202E" in text, "About headings should be league red"
+    assert text.index("Quick Links") < text.index("About the Bellaire Little League Scheduler"), "Quick Links should be the first row"
+
+    assert "Draft Tab Text" not in text
     for snippet in [
         "and all of the other desired constraints in one place.",
-        "**Create a Season Schedule:**",
-        "Utilize \u201cAsk the Scheduler\u201d interactive chat window:",
-        "**Hard Constraints (Always Enforced)**",
-        "**No field overlaps:**",
-        "**Rainout history lock:**",
-        "**Soft Preferences (Optimized, Never Block a Schedule)**",
-        "**Multi-team coach avoidance:**",
-        "**Minimal-disruption rainouts (practices over games):**",
-        "**Ordered Flex Rules (Fallback Only)**",
-        "**Step-by-step relaxation:**",
+        "Create a Season Schedule",
+        "Ask the Scheduler",
+        "Hard Constraints (Always Enforced)",
+        "No field overlaps",
+        "Rainout history lock",
+        "Soft Preferences (Optimized, Never Block a Schedule)",
+        "Multi-team coach avoidance",
+        "Minimal-disruption rainouts (practices over games)",
+        "Ordered Flex Rules (Fallback Only)",
+        "Step-by-step relaxation",
     ]:
-        assert snippet in md, f"About tab missing text: {snippet!r}"
+        assert snippet in text, f"About tab missing text: {snippet!r}"
+    assert "**Create a Season Schedule:**" not in text, "About bullet lists should now be tables"
+
+    tables = text.count('<table class="about-table">')
+    assert tables >= 5, f"Expected About two-column tables, found {tables}"
+    assert '<th>Item</th><th>Description</th>' in text
 
     link_labels = [getattr(b, "label", None) for b in at.get("link_button")]
     for label in [
@@ -470,9 +486,18 @@ def _assert_about_tab(at) -> None:
     ]:
         assert label in link_labels, f"Missing Quick Link {label!r} in {link_labels}"
 
+
+def _assert_ask_the_scheduler_sidebar(at) -> None:
+    text = _all_text(at)
+    assert "Ask the Scheduler" in text, "Ask the Scheduler wiki card missing from the sidebar"
     chat_inputs = [t.label or "" for t in at.text_input]
     assert any("Ask a question" in lbl for lbl in chat_inputs), f"Ask the Scheduler chat input missing: {chat_inputs}"
-    assert any("Ask Assistant" in (b.label or "") for b in at.button), "Ask Assistant button missing"
+    labels = [b.label or "" for b in at.button]
+    assert "Ask" in labels, f"Ask button missing: {labels}"
+    assert "Which fields are tightest?" in labels, f"Starter question missing: {labels}"
+    assert "Generate Schedule" in labels and "Run Capacity Check" in labels, labels
+    expanders = [getattr(e, "label", "") for e in at.expander]
+    assert any("Field Closure / Rainout Simulator" in (x or "") for x in expanders), expanders
 
 
 def test_streamlit_app_renders_all_v2_tabs():
@@ -494,6 +519,7 @@ def test_streamlit_app_renders_all_v2_tabs():
         assert "What-If & Q&A" not in tab_labels, f"Standalone What-If tab should be consolidated into About the Scheduler: {tab_labels}"
         assert tab_labels.index("About the Scheduler") == tab_labels.index("Dashboard") + 1, tab_labels
         _assert_about_tab(at)
+        _assert_ask_the_scheduler_sidebar(at)
 
 
 if __name__ == "__main__":

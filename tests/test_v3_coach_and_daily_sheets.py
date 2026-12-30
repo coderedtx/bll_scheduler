@@ -284,13 +284,12 @@ def test_streamlit_app_renders_daily_field_sheets_and_coach_editor():
             ]:
                 assert expected in tab_labels, f"Missing tab {expected!r} in {tab_labels}"
             assert "What-If & Q&A" not in tab_labels, tab_labels
-            headers = [h.value for h in at.header] + [h.value for h in at.subheader]
-            assert "About the Bellaire Little League Scheduler" in headers, headers
-            assert "Ask the Scheduler" in headers, headers
-            md = "\n".join(m.value for m in at.markdown)
-            assert "**Create a Season Schedule:**" in md
-            assert "Constraints & Rules We Handle" in headers
-            assert "**Rainout history lock:**" in md
+            md = "\n".join([m.value for m in at.markdown] + [d.value.to_string() for d in at.dataframe])
+            assert "About the Bellaire Little League Scheduler" in md, md[:1500]
+            assert "Ask the Scheduler" in md, "Ask the Scheduler wiki card missing"
+            assert "Create a Season Schedule" in md
+            assert "Constraints &amp; Rules We Handle" in md
+            assert "Rainout history lock" in md
             link_labels = [getattr(b, "label", None) for b in at.get("link_button")]
             assert "Scheduling App Shared Folder (Google Drive)" in link_labels, link_labels
             assert any("Ask a question" in (t.label or "") for t in at.text_input)
