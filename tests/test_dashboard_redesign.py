@@ -129,9 +129,8 @@ def test_sidebar_chat_starters_conversation_and_clear(monkeypatch):
 
     assert not at.exception, [e.value for e in at.exception]
     initial = starters()
-    assert any("ask-scheduler-sub" in m.value for m in at.sidebar.markdown)
     assert len(initial) == 3
-    assert [e.label for e in at.sidebar.expander] == ["AI Key Setup (Gemini / Grok / OpenAI)"]
+    assert not at.sidebar.expander
 
     at.sidebar.button(key="ask_starter_0").click().run()
     assert not at.exception, [e.value for e in at.exception]
@@ -139,7 +138,7 @@ def test_sidebar_chat_starters_conversation_and_clear(monkeypatch):
     assert [m["role"] for m in history] == ["user", "assistant"]
     assert history[0]["content"] == initial[0]
     assert starters() == []
-    assert any('<div class="ask-scheduler-mode">Mode: <b>Built-in assistant (no API key needed)</b>' in m.value for m in at.sidebar.markdown)
+    assert any('<div class="ask-scheduler-mode">Local mode</div>' in m.value for m in at.sidebar.markdown)
 
     at.sidebar.button(key="ask_scheduler_clear").click().run()
     assert not at.exception, [e.value for e in at.exception]
@@ -162,6 +161,6 @@ def test_sidebar_chat_starters_conversation_and_clear(monkeypatch):
     at.sidebar.button(key="ask_scheduler_apply_key").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert at.session_state["ask_scheduler_api_key"] == "AIza-test-key"
-    assert any('<div class="ask-scheduler-mode">Mode: <b>Live AI (GEMINI / ' in m.value for m in at.sidebar.markdown)
+    assert any('<div class="ask-scheduler-mode">Gemini</div>' in m.value for m in at.sidebar.markdown)
     at.sidebar.button(key="ask_scheduler_clear_key").click().run()
     assert at.session_state["ask_scheduler_api_key"] == ""

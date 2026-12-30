@@ -493,16 +493,17 @@ def _assert_ask_the_scheduler_sidebar(at) -> None:
     sidebar = at.sidebar
     chat_inputs = [t for t in sidebar.text_input if t.key == "whatif_prompt_input"]
     assert len(chat_inputs) == 1, "Ask the Scheduler chat input missing from the sidebar"
-    assert chat_inputs[0].placeholder == "e.g. What is the rule on third meetings?"
+    assert chat_inputs[0].placeholder == "Ask about schedules, rules, or rainouts…"
     labels = [b.label or "" for b in at.button]
-    assert at.button(key="ask_scheduler_send").label == "Ask"
+    assert at.button(key="ask_scheduler_send").label == "Send"
     assert "Generate Schedule" in labels and "Run Capacity Check" in labels, labels
     starters = [b for b in sidebar.button if str(b.key or "").startswith("ask_starter_")]
     assert len(starters) == 3
     expanders = [getattr(e, "label", "") for e in sidebar.expander]
     assert not any("Field Closure / Rainout Simulator" in (x or "") for x in expanders), expanders
-    assert any("AI Key Setup" in (x or "") for x in expanders), expanders
+    assert not any("AI Key Setup" in (x or "") for x in expanders), expanders
     assert not any(b.key == "whatif_sim_btn" for b in sidebar.button)
+    assert any(p.proto.popover.label == "AI Key" for p in sidebar.get("popover"))
 
 
 def test_streamlit_app_renders_all_v2_tabs():

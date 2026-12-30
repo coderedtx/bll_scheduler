@@ -181,71 +181,156 @@ def _inject_brand_css(primary_color: str) -> None:
             padding: 0 !important;
         }}
         .ask-scheduler-sub p, .bll-sidebar-note p {{ margin: 0 !important; line-height: 1.35 !important; }}
-        /* Ask the Scheduler wiki card. */
+        /* Ask the Scheduler: minimal chat window. */
         .st-key-ask_the_scheduler_card {{
             border-top: 5px solid {color} !important;
             background: linear-gradient(180deg, rgba(212, 32, 46, 0.07) 0%, rgba(255, 255, 255, 0) 70%);
             border-radius: 12px;
             margin-top: 0.15rem;
         }}
-        /* Give Ask the Scheduler another 2 cm of breathing room and lower the account footer. */
+        /* The conversation pane uses the extra 2 cm opened above the account footer. */
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
-            padding-top: 26px !important;
-            padding-bottom: 26px !important;
+            padding: 10px 9px 10px 9px !important;
+            gap: 6px !important;
         }}
-        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stForm"] {{
-            margin-top: 12px !important;
-            margin-bottom: 12px !important;
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_header {{
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 2px !important;
+            padding: 0 0 7px 2px !important;
+            border-bottom: 1px solid #eeeeee;
+            min-height: 34px;
         }}
-        [data-testid="stSidebar"] .st-key-ask_starter_0 {{
-            margin-top: 12px !important;
-        }}
-        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stExpander"] {{
-            margin-top: 9px !important;
+        .st-key-ask_scheduler_header > :first-child {{
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
         }}
         .ask-scheduler-title {{
-            font-size: 1.12rem;
-            font-weight: 800;
-            color: {color};
+            font-size: 0.98rem;
+            font-weight: 600;
+            color: #303030;
             line-height: 1.2;
+            white-space: nowrap;
         }}
-        .ask-scheduler-sub {{
-            font-size: 0.80rem;
-            color: #555;
-            margin-top: 2px;
+        .st-key-ask_scheduler_key {{
+            flex: 0 0 auto !important;
+            width: auto !important;
+            margin-left: auto;
         }}
-        .st-key-ask_the_scheduler_card .stButton > button {{
-            border-color: {color};
-            color: {color};
-            border-radius: 999px;
-            padding: 0.15rem 0.7rem;
-            min-height: 2rem;
-            font-size: 0.83rem;
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_key button,
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_clear button {{
+            background: transparent !important;
+            border: 0 !important;
+            box-shadow: none !important;
+            color: #777777 !important;
+            min-height: 26px !important;
+            height: 26px !important;
+            padding: 0 3px !important;
+            border-radius: 6px !important;
+            gap: 0 !important;
         }}
-        .st-key-ask_the_scheduler_card .stButton > button[kind="primary"] {{
-            color: white;
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_key button:hover,
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_clear button:hover:not(:disabled) {{
+            background: #f3f3f3 !important;
+            color: #333333 !important;
         }}
-        /* Preserve the sidebar card height and account-footer position without the removed simulator. */
-        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
-            box-sizing: border-box;
-            min-height: 619px !important;
-            flex-shrink: 0 !important;
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_key button p {{
+            font-size: 0.68rem !important;
+            color: inherit !important;
+            margin: 0 !important;
+            white-space: nowrap;
         }}
-        [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-ask_the_scheduler_card) {{
-            flex-shrink: 0 !important;
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_key button svg {{
+            display: none !important;
         }}
-        /* Keep the full-width, readable conversation introduced with the simplified chat. */
-        [data-testid="stSidebar"] .st-key-ask_scheduler_conversation {{
+        .st-key-ask_the_scheduler_card .st-key-ask_scheduler_clear,
+        .st-key-ask_the_scheduler_card .st-key-ask_scheduler_send {{
+            flex: 0 0 28px !important;
+            width: 28px !important;
+            min-width: 28px !important;
+        }}
+        .st-key-ask_scheduler_clear button,
+        .st-key-ask_scheduler_send button {{
+            width: 28px !important;
+            min-width: 28px !important;
+            padding: 0 !important;
+            justify-content: center !important;
+            gap: 0 !important;
+        }}
+        .st-key-ask_scheduler_clear button [data-testid="stMarkdownContainer"],
+        .st-key-ask_scheduler_send button [data-testid="stMarkdownContainer"] {{
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+            clip-path: inset(50%) !important;
+            white-space: nowrap !important;
+        }}
+        .st-key-ask_scheduler_clear button [data-testid="stIconMaterial"],
+        .st-key-ask_scheduler_send button [data-testid="stIconMaterial"] {{
+            font-size: 18px !important;
+            margin: 0 !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_clear button:disabled {{
+            opacity: 0.4;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation,
+        .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation {{
+            flex: 0 0 479px !important;
+            height: 479px !important;
+            min-height: 479px !important;
+            max-height: 479px !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
             padding: 4px 3px 4px 2px !important;
             gap: 12px !important;
             border: 0 !important;
             scrollbar-width: thin;
+            scrollbar-color: #d5d5d5 transparent;
             overscroll-behavior: contain;
         }}
         .st-key-ask_scheduler_conversation > * {{
             flex-shrink: 0 !important;
+        }}
+        .ask-scheduler-welcome {{
+            font-size: 0.88rem;
+            line-height: 1.5;
+            color: #444444;
+            margin: 6px 0 0 0;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_scheduler_conversation [class*="st-key-ask_starter_"] button {{
+            background: #ffffff !important;
+            border: 1px solid #e6e6e6 !important;
+            border-radius: 10px !important;
+            color: #4a4a4a !important;
+            min-height: 40px !important;
+            height: auto !important;
+            padding: 8px 10px !important;
+            justify-content: flex-start !important;
+            text-align: left !important;
+            box-shadow: none !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_scheduler_conversation [class*="st-key-ask_starter_"] button:hover {{
+            background: #f6f6f5 !important;
+            border-color: #cccccc !important;
+            color: #222222 !important;
+        }}
+        .st-key-ask_scheduler_conversation [class*="st-key-ask_starter_"] button > div,
+        .st-key-ask_scheduler_conversation [class*="st-key-ask_starter_"] button [data-testid="stMarkdownContainer"] {{
+            width: 100%;
+            justify-content: flex-start;
+            text-align: left;
+        }}
+        .st-key-ask_scheduler_conversation [class*="st-key-ask_starter_"] button p {{
+            font-size: 0.82rem !important;
+            line-height: 1.4 !important;
+            text-align: left !important;
+            white-space: normal !important;
+            margin: 0 !important;
         }}
         [class*="st-key-ask_scheduler_msg_user_"] {{
             width: fit-content !important;
@@ -299,6 +384,86 @@ def _inject_brand_css(primary_color: str) -> None:
             max-width: 100%;
             overflow-x: auto;
         }}
+        .st-key-ask_the_scheduler_card .ask-scheduler-mode {{
+            font-size: 0.68rem !important;
+            line-height: 1.2 !important;
+            color: #858585;
+            margin: 0 !important;
+            padding: 0 2px !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stForm"],
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card.st-key-ask_the_scheduler_card form {{
+            margin: 0 !important;
+        }}
+        .st-key-ask_the_scheduler_card [data-testid="stForm"] {{
+            margin: 0 !important;
+            padding: 0 !important;
+        }}
+        .st-key-ask_the_scheduler_card [data-testid="stForm"] [data-testid="stVerticalBlock"]:not(.st-key-ask_scheduler_composer) {{
+            gap: 0 !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_composer {{
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 2px !important;
+            padding: 3px 3px 3px 6px !important;
+            border: 1px solid #dedede;
+            border-radius: 18px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        }}
+        .st-key-ask_scheduler_composer:focus-within {{
+            border-color: #b5b5b5;
+        }}
+        .st-key-ask_scheduler_composer > .st-key-whatif_prompt_input {{
+            flex: 1 1 0 !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }}
+        .st-key-ask_scheduler_composer [data-testid="stTextInputRootElement"],
+        .st-key-ask_scheduler_composer [data-baseweb="input"],
+        .st-key-ask_scheduler_composer [data-baseweb="base-input"] {{
+            background: transparent !important;
+            border: 0 !important;
+            box-shadow: none !important;
+            min-height: 30px !important;
+        }}
+        .st-key-ask_scheduler_composer input {{
+            padding: 0 !important;
+            height: 30px !important;
+            min-height: 30px !important;
+            font-size: 0.80rem !important;
+            background: transparent !important;
+            text-overflow: ellipsis;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_send button {{
+            height: 28px !important;
+            min-height: 28px !important;
+            border-radius: 50% !important;
+            background: #f3f2f0 !important;
+            border: 0 !important;
+            color: #444444 !important;
+            box-shadow: none !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_send button:hover {{
+            background: #e8e7e4 !important;
+            color: #D4202E !important;
+        }}
+
+        /* Keep Streamlit's default negative Markdown margins from collapsing chat labels. */
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stMarkdownContainer"]:has(.ask-scheduler-title),
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stMarkdownContainer"]:has(.ask-scheduler-mode),
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stMarkdownContainer"]:has(.ask-scheduler-welcome),
+        [data-testid="stSidebar"] .st-key-ask_scheduler_conversation [data-testid="stMarkdownContainer"] {{
+            margin-bottom: 0 !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_scheduler_header [data-testid="stLayoutWrapper"]:has(.st-key-ask_scheduler_key) {{
+            margin-left: auto;
+            flex: 0 0 auto !important;
+            width: auto !important;
+        }}
         .st-key-ask_scheduler_conversation [class*="st-key-ask_scheduler_msg_"] {{
             overflow-wrap: anywhere;
             word-break: normal;
@@ -316,10 +481,43 @@ def _inject_brand_css(primary_color: str) -> None:
             padding: 3px !important;
             overflow-wrap: anywhere;
         }}
+        .st-key-ask_scheduler_composer input::placeholder {{
+            font-size: 0.70rem;
+            letter-spacing: -0.15px;
+            color: #777777;
+            opacity: 1;
+        }}
         [data-testid="stSidebar"] [data-testid="stLayoutWrapper"]:has(> .st-key-ask_scheduler_scroll),
         [data-testid="stSidebar"] .st-key-ask_scheduler_scroll {{
             display: none !important;
         }}
+
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .ask-scheduler-mode {{
+            border-top: 1px solid #eeeeee;
+            padding-top: 6px !important;
+        }}
+        .st-key-ask_scheduler_composer input::placeholder {{
+            font-size: 0.71rem !important;
+            letter-spacing: -0.1px !important;
+        }}
+
+
+        [data-testid="stSidebar"] div:has(> .st-key-ask_the_scheduler_card) {{
+            width: calc(100% + 20px) !important;
+            max-width: none !important;
+            margin-left: -10px !important;
+            margin-right: -10px !important;
+            flex-shrink: 0 !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
+            width: 100% !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card > div:has(> .st-key-ask_scheduler_conversation) {{
+            height: 479px !important;
+            min-height: 479px !important;
+            flex: 0 0 479px !important;
+        }}
+
         /* Standardized Dashboard top row. */
         .st-key-dash_top_row {{
             container-type: inline-size;

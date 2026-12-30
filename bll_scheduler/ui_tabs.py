@@ -304,43 +304,58 @@ def render_assistant_tab(
         st.session_state["whatif_chat_history"] = []
 
     with st.container(border=True, key="ask_the_scheduler_card"):
-        st.markdown(
-            '<div class="ask-scheduler-head">'
-            '<div class="ask-scheduler-title">&#9918; Ask the Scheduler</div>'
-            '<div class="ask-scheduler-sub">Your schedule wiki: ask about the schedule, rules, tight spots, '
-            "what-ifs, or who changed what.</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        if llm_status["configured"]:
-            _mode_note = (
-                f"Mode: <b>Live AI ({llm_status['provider'].upper()} / {llm_status['model']})</b> · "
-                f"Guidelines <b>{cur_gl['version_label']}</b> + run summary, capacity, rules &amp; audit log."
+        with st.container(key="ask_scheduler_header", horizontal=True, vertical_alignment="center", gap="small"):
+            st.markdown('<div class="ask-scheduler-title">Ask the Scheduler</div>', unsafe_allow_html=True)
+            with st.container(key="ask_scheduler_key", width="content"):
+                with st.popover("AI Key", type="tertiary", help="Optional AI key for this session", width="content"):
+                    st.markdown(
+                        "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
+                        "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
+                        "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
+                        unsafe_allow_html=True,
+                    )
+                    pasted_key = st.text_input(
+                        "Session API key",
+                        value=session_api_key,
+                        type="password",
+                        placeholder="AIza... / AQ.... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
+                        key="ask_scheduler_api_key_input",
+                    )
+                    kc1, kc2 = st.columns(2)
+                    if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
+                        st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
+                        st.rerun()
+                    if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
+                        st.session_state["ask_scheduler_api_key"] = ""
+                        st.rerun()
+            st.button(
+                "New chat",
+                key="ask_scheduler_clear",
+                icon=":material/edit_square:",
+                help="Clear conversation and start a new chat",
+                type="tertiary",
+                on_click=_clear,
+                disabled=not st.session_state["whatif_chat_history"],
+                width="content",
             )
-        else:
-            _mode_note = (
-                "Mode: <b>Built-in assistant (no API key needed)</b> · "
-                f"Guidelines <b>{cur_gl['version_label']}</b>, "
-                "schedule stats, run summary, capacity check, and audit log."
-            )
-        st.markdown(f'<div class="ask-scheduler-mode">{_mode_note}</div>', unsafe_allow_html=True)
 
         history = st.session_state["whatif_chat_history"]
-        if not history:
-            division = next((d for d in cfg.divisions if str(getattr(d, "code", "")) == "TX"), None)
-            if division is not None or not cfg.divisions:
-                division_question = "Summarize TX's schedule rules" if division is not None else "Summarize the schedule rules"
+        with st.container(key="ask_scheduler_conversation", height=486 if compact else 520, border=False, autoscroll=False):
+            if not history:
+                st.markdown('<div class="ask-scheduler-welcome">How can I help with your schedule?</div>', unsafe_allow_html=True)
+                division = next((d for d in cfg.divisions if str(getattr(d, "code", "")) == "TX"), None)
+                if division is not None or not cfg.divisions:
+                    division_question = "Summarize TX's schedule rules" if division is not None else "Summarize the schedule rules"
+                else:
+                    division_question = f"Summarize schedule rules for {cfg.divisions[0].code}"
+                starters = [
+                    "Why are any divisions tight?",
+                    "Which flex rules bent in this schedule?",
+                    division_question,
+                ]
+                for i, q in enumerate(starters):
+                    st.button(q, key=f"ask_starter_{i}", width="stretch", on_click=_answer, args=(q,))
             else:
-                division_question = f"Summarize schedule rules for {cfg.divisions[0].code}"
-            starters = [
-                "Why are any divisions tight?",
-                "Which flex rules bent in this schedule?",
-                division_question,
-            ]
-            for i, q in enumerate(starters):
-                st.button(q, key=f"ask_starter_{i}", width="stretch", on_click=_answer, args=(q,))
-        else:
-            with st.container(key="ask_scheduler_conversation", height=214 if compact else 520, border=False, autoscroll=False):
                 for i, msg in enumerate(history):
                     role = "user" if msg["role"] == "user" else "assistant"
                     with st.container(key=f"ask_scheduler_msg_{role}_{i}", border=False):
@@ -376,38 +391,31 @@ def render_assistant_tab(
                     import streamlit.components.v1 as components
                     components.html(script, height=0)
 
-        with st.form("whatif_chat_form", clear_on_submit=True, border=False):
-            st.text_input(
-                "Ask a question",
-                placeholder="e.g. What is the rule on third meetings?",
-                key="whatif_prompt_input",
-                label_visibility="collapsed",
-            )
-            c_ask, c_clr = st.columns([3, 2])
-            c_ask.form_submit_button("Ask", key="ask_scheduler_send", type="primary", width="stretch", on_click=_submit)
-            c_clr.form_submit_button("Clear", key="ask_scheduler_clear", width="stretch", on_click=_clear)
+        provider_names = {"gemini": "Gemini", "xai": "Grok", "openai": "OpenAI"}
+        mode = provider_names.get(llm_status.get("provider"), "Local mode") if llm_status["configured"] else "Local mode"
+        if history:
+            last = history[-1]
+            if str(last.get("mode", "")).startswith("local") and last.get("provider") == llm_status.get("provider"):
+                mode = "Local mode"
+        st.markdown(f'<div class="ask-scheduler-mode">{mode}</div>', unsafe_allow_html=True)
 
-        with st.expander("AI Key Setup (Gemini / Grok / OpenAI)"):
-            st.markdown(
-                "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
-                "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
-                "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
-                unsafe_allow_html=True,
-            )
-            pasted_key = st.text_input(
-                "Session API key",
-                value=session_api_key,
-                type="password",
-                placeholder="AIza... / AQ.... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
-                key="ask_scheduler_api_key_input",
-            )
-            kc1, kc2 = st.columns(2)
-            if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
-                st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
-                st.rerun()
-            if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
-                st.session_state["ask_scheduler_api_key"] = ""
-                st.rerun()
+        with st.form("whatif_chat_form", clear_on_submit=True, border=False):
+            with st.container(key="ask_scheduler_composer", horizontal=True, vertical_alignment="center", gap="small"):
+                st.text_input(
+                    "Ask a question",
+                    placeholder="Ask about schedules, rules, or rainouts…",
+                    key="whatif_prompt_input",
+                    label_visibility="collapsed",
+                )
+                st.form_submit_button(
+                    "Send",
+                    key="ask_scheduler_send",
+                    icon=":material/arrow_upward:",
+                    help="Send",
+                    type="tertiary",
+                    on_click=_submit,
+                    width="content",
+                )
 
 
 # Backward-compatible alias for the former standalone "What-If & Q&A" tab renderer.

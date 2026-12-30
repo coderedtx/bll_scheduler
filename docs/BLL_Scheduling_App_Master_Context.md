@@ -278,4 +278,4 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 - **Dashboard:** **Capacity & Run Notes** is about 2 cm taller (maximum height increased from 145px to 220px). The full **Configured Divisions Overview** table remains visible above the fold at 1440×900.
 
 ### December 30, 2026 — Restored Ask the Scheduler Card Formatting
-- **Ask the Scheduler:** Restored the branded card formatting from `c95a91a`, including the red top border, gradient background, branded header and subtitle, outlined starter buttons, Ask/Clear form, and AI Key Setup expander. The simplified chat behavior remains: no inline Rainout What-If Simulator, and starter questions appear only when the conversation is empty. The extra sidebar spacing and 220px Capacity & Run Notes box are preserved.
+- **Ask the Scheduler:** Uses the minimal Claude-like chat pane from `9881d5a`, with only the outer card background, outline, red top border, and rounded corners from `c95a91a`. The extra sidebar spacing and 220px Capacity & Run Notes box are preserved.
