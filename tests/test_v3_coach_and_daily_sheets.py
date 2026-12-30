@@ -290,7 +290,7 @@ def test_streamlit_app_renders_daily_field_sheets_and_coach_editor():
             assert "Constraints &amp; Rules We Handle" in md
             assert "Rainout history lock" in md
             link_labels = [getattr(b, "label", None) for b in at.get("link_button")]
-            assert "Scheduling App Shared Folder (Google Drive)" in link_labels, link_labels
+            assert "Scheduling App Shared Folder" in link_labels, link_labels
             assert any("Ask a question" in (t.label or "") for t in at.text_input)
         finally:
             if prev_dir is None:

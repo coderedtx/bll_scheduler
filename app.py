@@ -2285,6 +2285,38 @@ def _inject_brand_css(primary_color: str) -> None:
         html body #stMain#stMain [data-testid='stMainBlockContainer'] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card,.st-key-admin_reset_pw_card,.st-key-admin_active_card,.st-key-admin_delete_card) [data-testid='stForm'] [data-testid='stVerticalBlock'] {{
             gap: 4px !important;
         }}
+        /* Daily Field Sheets: one framed card per field, Dashboard ribbon styling. */
+        html body [data-testid="stMainBlockContainer"] [class*="st-key-daily_field_frame_"] {{
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+            padding: 10px 14px 12px 14px !important;
+            margin-bottom: 6px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [class*="st-key-daily_field_frame_"] [data-testid="stVerticalBlock"] {{
+            gap: 8px !important;
+        }}
+        .bll-field-frame-head {{
+            display: flex;
+            align-items: baseline;
+            gap: 14px;
+            flex-wrap: wrap;
+            line-height: 1.4;
+        }}
+        .bll-field-frame-title {{
+            font-family: "Oswald", "Arial Narrow", sans-serif;
+            font-weight: 500;
+            font-size: 1.35rem;
+            letter-spacing: 0.02em;
+            color: #1f1f1f;
+        }}
+        .bll-field-frame-date {{
+            font-size: 0.95rem;
+            color: #4b5563;
+        }}
+        .bll-daily-all-pdf-spacer {{ height: 6px; }}
         </style>
         """,
         unsafe_allow_html=True,

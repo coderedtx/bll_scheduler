@@ -9,6 +9,7 @@ Streamlit UI tab renderers for v2 features:
 
 from __future__ import annotations
 
+import html
 import json
 from functools import lru_cache
 import math
@@ -716,7 +717,9 @@ def render_daily_field_sheets_tab(
         st.info("Generate a schedule first to view and print Daily Field Sheets.")
         return
 
-    active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
+    from .field_sheet_pdf import SHEET_EVENT_TYPES
+
+    active = sched_df[sched_df["Type"].isin(list(SHEET_EVENT_TYPES))].copy()
     if active.empty:
         st.info("No scheduled games or practices found.")
         return
@@ -747,7 +750,7 @@ def render_daily_field_sheets_tab(
     )
     type_choice = f3.selectbox(
         "Event Type",
-        ["All", "Games Only", "Practices Only"],
+        ["All", "Games Only", "Practices Only", "Scrimmages Only"],
         index=0,
         key="daily_sheet_event_type",
     )
@@ -782,11 +785,11 @@ def render_daily_field_sheets_tab(
         sel_dates = [d for d in avail_dates if start_d <= d <= end_d]
         date_slug = f"{start_d.isoformat()}_to_{end_d.isoformat()}"
 
-    ev_types = (
-        ["Game"]
-        if type_choice == "Games Only"
-        else (["Practice"] if type_choice == "Practices Only" else ["Game", "Practice"])
-    )
+    ev_types = {
+        "Games Only": ["Game"],
+        "Practices Only": ["Practice"],
+        "Scrimmages Only": ["Scrimmage"],
+    }.get(type_choice, list(SHEET_EVENT_TYPES))
 
     sheet_df = build_daily_field_sheet_df(
         sched_df,
@@ -800,45 +803,92 @@ def render_daily_field_sheets_tab(
         st.info("No events match the selected date(s), field(s), and event type.")
         return
 
-    tight_count = int(sheet_df["Tight Turnaround"].sum())
-    active_field_count = int(sheet_df["Field"].nunique())
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Scheduled Events", len(sheet_df))
-    m2.metric("Active Fields", active_field_count)
+    from . import field_sheet_pdf as fsp
+    from . import storage
+
+    rows = fsp.build_field_sheet_rows(
+        sched_df,
+        cfg,
+        dates=sel_dates,
+        fields=sel_fields,
+        event_types=ev_types,
+    )
+    if rows.empty:
+        st.info("No events match the selected date(s), field(s), and event type.")
+        return
+
+    try:
+        branding = storage.get_league_branding(fallback_league_name=str(getattr(cfg, "league_name", "") or ""))
+    except Exception:
+        branding = {}
+    league_name = str(branding.get("league_name") or getattr(cfg, "league_name", "") or "")
+    brand_color = str(branding.get("brand_color") or getattr(cfg, "primary_color", "") or "")
+
+    tight_count = int(rows["Tight Turnaround"].sum())
+    sheets = fsp.iter_field_sheets(rows)
+    m1, m2, m3, m4 = st.columns([1, 1, 1.3, 1.3])
+    m1.metric("Scheduled Events", len(rows))
+    m2.metric("Active Fields", int(rows["Field"].nunique()))
     m3.metric("Tight Turnarounds (< 15 min)", tight_count)
+    with m4:
+        st.markdown('<div class="bll-daily-all-pdf-spacer"></div>', unsafe_allow_html=True)
+        st.download_button(
+            "Export All Fields (PDF)",
+            data=fsp.export_all_field_sheets_pdf(
+                rows, cfg, league_name=league_name, brand_color=brand_color
+            ),
+            file_name=f"Daily_Field_Sheets_{date_slug}.pdf",
+            mime="application/pdf",
+            width="stretch",
+            key="daily_sheet_dl_all_pdf",
+        )
 
     if tight_count > 0:
-        st.warning(
+        st.caption(
             f"{tight_count} turnaround(s) have less than 15 minutes between consecutive events on the same field."
         )
 
-    for (dt_str, fld), grp in sheet_df.groupby(["Date", "Field"], sort=True):
-        day_lbl = str(grp["Day"].iloc[0])
-        st.markdown(f"#### {fld} Field — {day_lbl}, {dt_str} ({len(grp)} event(s))")
-        show_cols = [
-            "Start",
-            "End",
-            "Duration (min)",
-            "Gap to Next (min)",
-            "Event Type",
-            "Division",
-            "Home / Away (or Teams)",
-            "Notes / Umpire",
-        ]
-        disp = grp[show_cols].copy()
-        disp["Gap to Next (min)"] = grp.apply(
-            lambda r: (
-                "—"
-                if pd.isna(r["Gap to Next (min)"])
-                else (
-                    f"⚠️ {int(r['Gap to Next (min)'])} min"
-                    if bool(r["Tight Turnaround"])
-                    else f"{int(r['Gap to Next (min)'])} min"
-                )
-            ),
-            axis=1,
-        )
-        st.dataframe(disp, width="stretch", hide_index=True)
+    for idx, (iso_date, fld, disp) in enumerate(sheets):
+        slug = f"{fsp.safe_filename_part(fld)}_{iso_date}"
+        with st.container(border=True, key=f"daily_field_frame_{idx}_{slug}"):
+            h_left, h_right = st.columns([3.2, 1.1], vertical_alignment="center")
+            date_lbl = fsp.format_sheet_date(iso_date)
+            title = fld if fld.lower().endswith("field") else f"{fld} Field"
+            h_left.markdown(
+                f'<div class="bll-field-frame-head">'
+                f'<span class="bll-field-frame-title">{html.escape(title)}</span>'
+                f'<span class="bll-field-frame-date">{html.escape(date_lbl)}</span>'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+            h_right.download_button(
+                f"Export {fld} PDF",
+                data=fsp.export_field_sheet_pdf(
+                    rows, cfg, iso_date, fld, league_name=league_name, brand_color=brand_color
+                ),
+                file_name=f"Daily_Field_Sheet_{slug}.pdf",
+                mime="application/pdf",
+                width="stretch",
+                key=f"daily_field_pdf_{idx}_{slug}",
+            )
+            st.dataframe(
+                disp,
+                width="stretch",
+                hide_index=True,
+                row_height=26,
+                column_config={
+                    "Time": st.column_config.TextColumn("Time", width="medium"),
+                    "Division": st.column_config.TextColumn("Division", width="small"),
+                    "Type": st.column_config.TextColumn("Type", width="small"),
+                    "Home Team": st.column_config.TextColumn("Home Team", width="medium"),
+                    "Away Team": st.column_config.TextColumn("Away Team", width="medium"),
+                    "Attending Umpires": st.column_config.TextColumn("Attending Umpires", width="medium"),
+                },
+            )
+            grp = rows[(rows["Date"] == iso_date) & (rows["Field"] == fld)]
+            notes = fsp.tight_turnaround_notes(grp)
+            if notes:
+                st.caption("Tight turnaround: " + "; ".join(notes))
 
     st.divider()
     csv_export_df = sheet_df.drop(columns=["Tight Turnaround"], errors="ignore")
@@ -857,7 +907,6 @@ def render_daily_field_sheets_tab(
         data=html_bytes,
         file_name=f"BLL_Daily_Field_Sheet_{date_slug}.html",
         mime="text/html",
-        type="primary",
         width="stretch",
         key="daily_sheet_dl_html",
     )
@@ -1001,10 +1050,9 @@ def render_about_tab(
             unsafe_allow_html=True,
         )
         with st.container(key="about_quick_links_row"):
-            q1, q2, q3 = st.columns(3, gap=None)
+            q1, q2 = st.columns(2, gap=None)
             q1.link_button("BLL Scheduling Guidelines", ABOUT_GUIDELINES_URL, width="stretch")
-            q2.link_button("Season Configuration Spreadsheet", ABOUT_SPREADSHEET_URL, width="stretch")
-            q3.link_button("Scheduling App Shared Folder", ABOUT_SHARED_FOLDER_URL, width="stretch")
+            q2.link_button("Scheduling App Shared Folder", ABOUT_SHARED_FOLDER_URL, width="stretch")
 
     _about_heading("About the Bellaire Little League Scheduler")
     st.markdown(ABOUT_INTRO)

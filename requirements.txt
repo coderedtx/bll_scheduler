@@ -2,3 +2,4 @@ streamlit
 pandas
 openpyxl
 ortools>=9.10
+reportlab>=4.0
