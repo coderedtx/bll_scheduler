@@ -514,10 +514,20 @@ def test_streamlit_app_renders_all_v2_tabs():
         at.run()
         assert not at.exception, f"AppTest raised exceptions: {at.exception}"
         tab_labels = [t.label for t in at.tabs]
-        for expected in ["Dashboard", "About the Scheduler", "Season Inputs", "Schedule Explorer", "Rainout Rescheduler", "Guidelines", "Audit Log", "Admin"]:
-            assert expected in tab_labels, f"Missing tab {expected!r} in {tab_labels}"
-        assert "What-If & Q&A" not in tab_labels, f"Standalone What-If tab should be consolidated into About the Scheduler: {tab_labels}"
-        assert tab_labels.index("About the Scheduler") == tab_labels.index("Dashboard") + 1, tab_labels
+        top_expected = [
+            "Dashboard",
+            "Season Inputs",
+            "Schedule Explorer",
+            "Daily Field Sheets",
+            "About the Scheduler",
+            "Audit Log",
+            "Admin",
+        ]
+        top_positions = [tab_labels.index(lbl) for lbl in top_expected]
+        assert top_positions == sorted(top_positions), f"Unexpected top-level tab order: {tab_labels}"
+        assert "Guidelines" not in tab_labels, f"Guidelines should be inside About the Scheduler: {tab_labels}"
+        assert "Rainout Rescheduler" in tab_labels, f"Rainout Rescheduler sub-tab should exist inside Schedule Explorer: {tab_labels}"
+        assert "What-If & Q&A" not in tab_labels, f"Standalone What-If tab should not exist: {tab_labels}"
         _assert_about_tab(at)
         _assert_ask_the_scheduler_sidebar(at)
 

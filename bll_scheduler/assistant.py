@@ -2,7 +2,7 @@
 Interactive What-If & Master Guidelines Assistant for the BLL Scheduler.
 
 Operates cleanly in two modes:
-  1. Live LLM mode (when XAI_API_KEY or OPENAI_API_KEY is set in env):
+  1. Live LLM mode (when GEMINI_API_KEY, XAI_API_KEY, or OPENAI_API_KEY is set in env or supplied):
      calls the OpenAI-compatible chat completions endpoint with the active
      Master Guidelines, SeasonConfig summary, Schedule summary, and any
      deterministic what-if simulation results injected into context.
@@ -19,6 +19,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -39,22 +40,59 @@ _STOPWORDS = {
 }
 
 
-def is_llm_configured() -> Dict[str, Any]:
-    """Return whether an external LLM API key is configured in environment variables."""
-    if os.environ.get("XAI_API_KEY", "").strip():
+def _infer_provider_from_key(api_key: str) -> str:
+    """Infer LLM provider from an API key prefix."""
+    k = (api_key or "").strip()
+    if k.startswith("AIza"):
+        return "gemini"
+    if k.startswith("xai-"):
+        return "xai"
+    if k.startswith("sk-"):
+        return "openai"
+    return "gemini"
+
+
+def _provider_config(provider: str) -> Dict[str, Any]:
+    if provider == "gemini":
+        model = (
+            os.environ.get("BLL_GEMINI_MODEL", "").strip()
+            or os.environ.get("BLL_LLM_MODEL", "").strip()
+            or "gemini-2.5-flash"
+        )
+        return {
+            "configured": True,
+            "provider": "gemini",
+            "model": model,
+            "endpoint": f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        }
+    if provider == "xai":
+        model = os.environ.get("BLL_LLM_MODEL", "grok-3-mini").strip() or "grok-3-mini"
         return {
             "configured": True,
             "provider": "xai",
-            "model": os.environ.get("BLL_LLM_MODEL", "grok-3-mini").strip() or "grok-3-mini",
+            "model": model,
             "endpoint": "https://api.x.ai/v1/chat/completions",
         }
+    model = os.environ.get("BLL_LLM_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+    return {
+        "configured": True,
+        "provider": "openai",
+        "model": model,
+        "endpoint": "https://api.openai.com/v1/chat/completions",
+    }
+
+
+def is_llm_configured(api_key_override: Optional[str] = None) -> Dict[str, Any]:
+    """Return whether an external LLM API key is configured in env vars or an explicit session override."""
+    override = (api_key_override or "").strip()
+    if override:
+        return _provider_config(_infer_provider_from_key(override))
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        return _provider_config("gemini")
+    if os.environ.get("XAI_API_KEY", "").strip():
+        return _provider_config("xai")
     if os.environ.get("OPENAI_API_KEY", "").strip():
-        return {
-            "configured": True,
-            "provider": "openai",
-            "model": os.environ.get("BLL_LLM_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini",
-            "endpoint": "https://api.openai.com/v1/chat/completions",
-        }
+        return _provider_config("openai")
     return {"configured": False, "provider": "local", "model": "deterministic-local", "endpoint": ""}
 
 
@@ -587,13 +625,14 @@ def answer_question(
     run_summary: Optional[str] = None,
     capacity_report: Any = None,
     audit_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    api_key_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Answer a user question via Live LLM if configured, otherwise Deterministic Local Mode."""
     gl = guidelines or get_current_guidelines()
     extra_context = build_extra_context(
         config, run_summary=run_summary, capacity_report=capacity_report, audit_entries=audit_entries
     )
-    llm = is_llm_configured()
+    llm = is_llm_configured(api_key_override=api_key_override)
     if not llm["configured"]:
         return answer_local(question, config, schedule_df=schedule_df, guidelines=gl, extra_context=extra_context)
 
@@ -610,21 +649,52 @@ def answer_question(
             messages.append({"role": m["role"], "content": str(m["content"])})
     messages.append({"role": "user", "content": str(question)})
 
-    api_key = (
-        os.environ.get("XAI_API_KEY", "").strip()
-        if llm["provider"] == "xai"
-        else os.environ.get("OPENAI_API_KEY", "").strip()
-    )
-    req = urllib.request.Request(
-        llm["endpoint"],
-        data=json.dumps({"model": llm["model"], "messages": messages, "temperature": 0.2}).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
-    )
+    override = (api_key_override or "").strip()
+    if override:
+        api_key = override
+    elif llm["provider"] == "gemini":
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    elif llm["provider"] == "xai":
+        api_key = os.environ.get("XAI_API_KEY", "").strip()
+    else:
+        api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        text = data["choices"][0]["message"]["content"]
+        if llm["provider"] == "gemini":
+            contents: List[Dict[str, Any]] = []
+            for m in list(chat_history or [])[-6:]:
+                if m.get("role") in ("user", "assistant") and m.get("content"):
+                    g_role = "model" if m["role"] == "assistant" else "user"
+                    contents.append({"role": g_role, "parts": [{"text": str(m["content"])}]})
+            contents.append({"role": "user", "parts": [{"text": str(question)}]})
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "generationConfig": {"temperature": 0.2},
+            }
+            url = f"{llm['endpoint']}?key={urllib.parse.quote(api_key, safe='')}"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+            text = "".join(str(p.get("text") or "") for p in parts).strip()
+            if not text:
+                raise ValueError("Gemini returned an empty response")
+        else:
+            req = urllib.request.Request(
+                llm["endpoint"],
+                data=json.dumps({"model": llm["model"], "messages": messages, "temperature": 0.2}).encode("utf-8"),
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            text = data["choices"][0]["message"]["content"]
         return {
             "mode": f"llm_{llm['provider']}",
             "model": llm["model"],

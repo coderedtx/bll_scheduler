@@ -89,6 +89,45 @@ If the embedded frame stays blank, the browser is blocking it because of framing
 
 ---
 
+## 5. Connect the cloud solve engine (GitHub Actions)
+
+A full Spring season solve needs more memory than the Render Starter instance (512 MB) has. With the cloud solve engine connected, clicking **Generate Schedule** sends the season inputs to a GitHub Actions runner (4 CPU, 16 GB RAM), waits for the solve, and loads the finished schedule back into the Dashboard. Schedulers do not need a GitHub account and never see GitHub. Private repositories include 2,000 free Actions minutes per month, and one solve uses roughly 3-5 minutes.
+
+One-time setup (about a minute):
+
+1. Sign in to GitHub as the owner of `coderedtx/bll_scheduler` and open **Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> Generate new token**.
+2. Name it `BLL Scheduler cloud engine`. Set **Expiration** (up to 1 year; GitHub emails a reminder before it expires).
+3. Under **Repository access**, choose **Only select repositories** and pick `coderedtx/bll_scheduler`.
+4. Under **Permissions -> Repository permissions**, set **Actions** to **Read and write** and **Contents** to **Read and write**. Leave everything else as is.
+5. Click **Generate token** and copy the token (it starts with `github_pat_`). GitHub shows it only once.
+6. In Render, open the `bll-scheduler` service -> **Environment** and add:
+   - `BLL_GITHUB_TOKEN` = the token from step 5
+   - `BLL_GITHUB_REPO` = `coderedtx/bll_scheduler`
+7. Save. Render redeploys. On the Dashboard, open **Solve Options**: it should say **Active engine: Cloud Engine**.
+
+Optional settings:
+
+- `BLL_SOLVE_MODE` = `auto` (default: cloud when the token and repo are set, otherwise the web server), `remote`, or `local`.
+- `BLL_GITHUB_WORKFLOW` (default `solve_schedule.yml`) and `BLL_GITHUB_REF` (default `main`).
+
+In **Solve Options**, **Run locally on web server** forces a solve on the Render instance, and **Load Recent Cloud Solve** reloads a finished cloud solve if the browser was closed while it was running.
+
+When the token expires, generate a new one with the same permissions and replace `BLL_GITHUB_TOKEN` in Render. Until then, check **Run locally on web server** only for small seasons, because a full Spring solve can exceed Starter memory.
+
+The workflow lives in `.github/workflows/solve_schedule.yml`. Job inputs are stored briefly on the `solve-jobs` branch under `jobs/<job_id>/config.json` and removed after the run. Results are kept as workflow artifacts for 7 days.
+
+---
+
+
+## 6. Optional: Enable conversational AI in Ask the Scheduler (`GEMINI_API_KEY`)
+
+**Ask the Scheduler** works out of the box with no API key. To enable full conversational AI for all users at **$0/month**, create a free Google AI Studio API key under a league Google Workspace account and add it to your Render environment variables:
+
+1. Sign into [Google AI Studio](https://aistudio.google.com/) with a league account and click **Get API key → Create API key**.
+2. In Render → **Environment**, add:
+   - `GEMINI_API_KEY` = your `AIza...` key (uses `gemini-2.5-flash` by default; override with `BLL_GEMINI_MODEL` if desired).
+3. *(Alternatives)* You can also set `XAI_API_KEY` (Grok) or `OPENAI_API_KEY` (OpenAI), or paste any of the three keys directly into the **AI Key Setup** expander inside **Ask the Scheduler** for a single session.
+
 ## Local development
 
 Run without sign-in on your own laptop:

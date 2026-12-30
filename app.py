@@ -8,6 +8,7 @@ Run with:
 from __future__ import annotations
 
 import logging
+import os
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
@@ -116,55 +117,85 @@ def _inject_brand_css(primary_color: str) -> None:
         .bll-header {{
             border-left: 5px solid {color};
             padding-left: 14px;
-            margin-bottom: 8px;
+            margin-bottom: 4px;
         }}
-        /* Compact top margin on every tab (~0.8 inch below the browser edge). */
-        [data-testid="stMainBlockContainer"], .main .block-container, .block-container {{
-            padding-top: 3.4rem !important;
-        }}
+        /* Compact top margin on every tab (pulled up ~3/4 inch to reclaim vertical space). */
         [data-testid="stHeader"] {{
-            background: transparent;
+            background: transparent !important;
+            height: 1.75rem !important;
+            min-height: 1.75rem !important;
+        }}
+        [data-testid="stMainBlockContainer"], .main .block-container, .block-container {{
+            padding-top: 0.75rem !important;
+            padding-bottom: 1.5rem !important;
         }}
         .bll-header h2 {{
             padding-top: 0 !important;
+            margin-bottom: 0 !important;
+            font-size: 1.6rem !important;
+            line-height: 1.2 !important;
         }}
-        /* Keep the script logo at its natural proportions. */
+        /* Keep logos at natural proportions. */
         [data-testid="stImage"] img {{
             height: auto !important;
             object-fit: contain;
         }}
-        /* Tighter left sidebar. */
+        /* Tighter left sidebar pulled up cleanly. */
+        [data-testid="stSidebarHeader"] {{
+            height: 1.5rem !important;
+            min-height: 1.5rem !important;
+            padding: 0.15rem 0.5rem 0 0.5rem !important;
+        }}
+        [data-testid="stSidebarContent"] {{
+            padding-top: 0 !important;
+        }}
         [data-testid="stSidebarUserContent"], [data-testid="stSidebar"] .block-container {{
-            padding-top: 0.8rem !important;
+            padding-top: 0.1rem !important;
         }}
         [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{
             gap: 0.45rem !important;
         }}
         [data-testid="stSidebar"] hr {{
-            margin: 0.3rem 0 !important;
+            margin: 0.25rem 0 !important;
         }}
         [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {{
-            padding: 0.1rem 0 !important;
+            padding: 0.1rem 0 0.2rem 0 !important;
             margin: 0 !important;
+            line-height: 1.25 !important;
         }}
         [data-testid="stSidebar"] [data-testid="stImage"] {{
             margin-bottom: 0 !important;
         }}
+        /* Compact, evenly spaced sidebar descriptions. */
+        .bll-sidebar-note, .ask-scheduler-sub, .ask-scheduler-mode {{
+            font-size: 0.78rem !important;
+            line-height: 1.38 !important;
+            color: #5f6368;
+            margin: 0.15rem 0 0.35rem 0 !important;
+            padding: 0 !important;
+        }}
+        .bll-sidebar-note b {{ color: #3c4043; }}
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> .bll-sidebar-note),
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(.ask-scheduler-sub) {{
+            margin: 0 !important;
+            padding: 0 !important;
+        }}
+        .ask-scheduler-sub p, .bll-sidebar-note p {{ margin: 0 !important; line-height: 1.35 !important; }}
         /* Ask the Scheduler wiki card. */
         .st-key-ask_the_scheduler_card {{
             border-top: 5px solid {color} !important;
             background: linear-gradient(180deg, rgba(212, 32, 46, 0.07) 0%, rgba(255, 255, 255, 0) 70%);
             border-radius: 12px;
-            margin-top: 0.3rem;
+            margin-top: 0.15rem;
         }}
         .ask-scheduler-title {{
-            font-size: 1.15rem;
+            font-size: 1.12rem;
             font-weight: 800;
             color: {color};
             line-height: 1.2;
         }}
         .ask-scheduler-sub {{
-            font-size: 0.82rem;
+            font-size: 0.80rem;
             color: #555;
             margin-top: 2px;
         }}
@@ -174,44 +205,85 @@ def _inject_brand_css(primary_color: str) -> None:
             border-radius: 999px;
             padding: 0.15rem 0.7rem;
             min-height: 2rem;
-            font-size: 0.85rem;
+            font-size: 0.83rem;
         }}
         .st-key-ask_the_scheduler_card .stButton > button[kind="primary"] {{
             color: white;
         }}
-        .st-key-capacity_plain_english {{
-            border-left: 5px solid {color};
-            background: rgba(212, 32, 46, 0.05);
+        /* Compact Dashboard top row: status cards + action buttons sharing thicker-left-red rounded outline. */
+        .st-key-dash_top_row .stButton > button,
+        .st-key-dash_top_row [data-testid="stPopover"] button {{
+            border: 1px solid rgba(212, 32, 46, 0.35) !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            min-height: 2.55rem !important;
+            padding: 0.3rem 0.75rem !important;
+        }}
+        .st-key-dash_top_row .stButton > button[kind="primary"] {{
+            border: 1px solid {color} !important;
+            border-left: 5px solid #8F111B !important;
+            border-radius: 10px !important;
+            background-color: {color} !important;
+            color: #ffffff !important;
+        }}
+        .status-card-compact {{
+            border: 1px solid rgba(212, 32, 46, 0.32);
+            border-left: 4px solid {color};
             border-radius: 10px;
+            padding: 5px 10px;
+            background: rgba(212, 32, 46, 0.03);
+            line-height: 1.25;
+            width: fit-content;
+            max-width: 100%;
         }}
-        .status-strip {{
-            display: flex;
-            gap: 12px;
-            flex-wrap: wrap;
-            margin: 0.25rem 0 0.6rem 0;
-        }}
-        .status-card {{
-            flex: 1 1 320px;
-            border: 1px solid rgba(128,128,128,0.25);
-            border-left: 5px solid {color};
-            border-radius: 10px;
-            padding: 8px 12px;
-            background: rgba(128,128,128,0.05);
-        }}
-        .status-card .status-label {{
-            font-size: 0.78rem;
+        .status-card-compact .status-label {{
+            font-size: 0.68rem;
             text-transform: uppercase;
             letter-spacing: 0.04em;
             color: #666;
             font-weight: 700;
         }}
-        .status-card .status-main {{
-            font-size: 1.02rem;
+        .status-card-compact .status-main {{
+            font-size: 0.90rem;
             font-weight: 700;
+            color: #1f1f1f;
         }}
-        .status-card .status-sub {{
-            font-size: 0.85rem;
+        .status-card-compact .status-sub {{
+            font-size: 0.75rem;
             color: #555;
+        }}
+        /* Scrollable compact Capacity & Run Notes box so Configured Divisions Overview stays visible above the fold. */
+        .st-key-capacity_plain_english {{
+            border-left: 5px solid {color} !important;
+            background: rgba(212, 32, 46, 0.04);
+            border-radius: 10px;
+            max-height: 145px !important;
+            overflow-y: auto !important;
+            padding: 8px 12px !important;
+            scrollbar-width: thin;
+            scrollbar-color: {color} rgba(0, 0, 0, 0.08);
+        }}
+        .st-key-capacity_plain_english::-webkit-scrollbar {{
+            width: 8px;
+        }}
+        .st-key-capacity_plain_english::-webkit-scrollbar-thumb {{
+            background: rgba(212, 32, 46, 0.45);
+            border-radius: 6px;
+        }}
+        .st-key-capacity_plain_english::-webkit-scrollbar-track {{
+            background: rgba(0, 0, 0, 0.05);
+            border-radius: 6px;
+        }}
+        .st-key-capacity_plain_english p,
+        .st-key-capacity_plain_english li {{
+            font-size: 0.85rem !important;
+            line-height: 1.35 !important;
+            margin-bottom: 0.15rem !important;
+        }}
+        .st-key-capacity_plain_english ul {{
+            margin: 0.15rem 0 0.2rem 0 !important;
+            padding-left: 1.2rem !important;
         }}
         .about-table {{
             border-collapse: collapse;
@@ -239,8 +311,6 @@ def _inject_brand_css(primary_color: str) -> None:
         """,
         unsafe_allow_html=True,
     )
-
-
 
 def _render_capacity_panel(report, show_ok: bool = False) -> None:
     """Color-coded Capacity Check lines (Impossible / Tight / OK)."""
@@ -293,78 +363,86 @@ def _display_logo_path(logo_path: Optional[str]) -> Optional[Path]:
     return path if path.exists() else None
 
 
+def _render_load_season_config_panel() -> None:
+    """Excel workbook uploader and built-in preset loader (lives on Season Inputs tab)."""
+    st.subheader("Load Season Config")
+    st.markdown(
+        "<div class='bll-sidebar-note'>Upload a Season Configuration Excel workbook (.xlsx) or load a built-in preset.</div>",
+        unsafe_allow_html=True,
+    )
+    uploaded = st.file_uploader(
+        "Upload Excel Workbook (.xlsx)",
+        type=["xlsx"],
+        help="Supports both exported generic workbooks and legacy BLL Season Configuration Templates.",
+        key="season_inputs_xlsx_uploader",
+    )
+    if uploaded is not None:
+        file_key = f"{uploaded.name}:{uploaded.size}"
+        if st.session_state.get("_last_upload_key") != file_key:
+            try:
+                loaded = load_from_workbook(uploaded)
+                st.session_state["season_config"] = loaded
+                st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
+                st.session_state["_last_upload_key"] = file_key
+                st.session_state["schedule_df"] = None
+                st.session_state["solve_result"] = None
+                st.session_state["rainout_preview"] = None
+                _log_audit(
+                    "workbook_uploaded",
+                    f"Uploaded workbook '{uploaded.name}' ({loaded.season_label}, {len(loaded.divisions)} divisions).",
+                    {"filename": uploaded.name, "season_label": loaded.season_label, "divisions": len(loaded.divisions)},
+                )
+                st.success(f"Loaded {loaded.season_label} ({len(loaded.divisions)} divisions)")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Workbook load failed: {exc}")
+
+    p1, p2 = st.columns([2.2, 1], vertical_alignment="bottom")
+    preset_choice = p1.selectbox(
+        "Or load a built-in preset",
+        [
+            "— Select Preset —",
+            "BLL Fall 2026 Template",
+            "BLL Sept 11 Benchmark (38 teams + Flex)",
+            "Generic Spring League Sample (12 teams)",
+        ],
+        key="season_inputs_preset_select",
+    )
+    if p2.button("Load Preset", width="stretch", key="season_inputs_load_preset_btn") and preset_choice != "— Select Preset —":
+        if "Fall 2026 Template" in preset_choice:
+            st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
+        elif "Sept 11" in preset_choice:
+            st.session_state["season_config"] = load_bll_sept11_benchmark(repo_root=REPO_ROOT)
+        else:
+            st.session_state["season_config"] = load_generic_spring_sample()
+        st.session_state["config_source"] = preset_choice
+        st.session_state["schedule_df"] = None
+        st.session_state["solve_result"] = None
+        st.session_state["rainout_preview"] = None
+        st.rerun()
+
+
 def _render_sidebar() -> None:
+    import html
+
     cfg: SeasonConfig = st.session_state["season_config"]
     with st.sidebar:
         logo_path = _display_logo_path(cfg.logo_path)
         if logo_path is not None:
-            lc1, lc2, lc3 = st.columns([1, 1.1, 1])
+            lc1, lc2, lc3 = st.columns([1.1, 1.0, 1.1])
             lc2.image(str(logo_path), width="stretch")
 
         st.markdown(f"### {cfg.league_name}")
-        st.caption(f"Active Config: **{cfg.season_label}** ({st.session_state.get('config_source', 'Custom')})")
-        st.divider()
-        _render_sidebar_account()
-        cur_gl = guidelines.get_current_guidelines()
-        st.caption(f"Master Guidelines: **{cur_gl['version_label']}**")
-        st.link_button("Open Guidelines (Google Drive)", cur_gl["drive_doc_url"], width="stretch")
-        st.divider()
-        _render_sidebar_shared_seasons()
-
+        src = html.escape(str(st.session_state.get("config_source", "Custom")))
+        lbl = html.escape(str(cfg.season_label))
+        st.markdown(
+            f"<div class='bll-sidebar-note'>Active Config: <b>{lbl}</b> ({src})</div>",
+            unsafe_allow_html=True,
+        )
         st.divider()
         _render_sidebar_ask_scheduler(cfg)
-
         st.divider()
-        st.subheader("1. Load Season Config")
-        uploaded = st.file_uploader(
-            "Upload Excel Workbook (.xlsx)",
-            type=["xlsx"],
-            help="Supports both exported generic workbooks and legacy BLL Season Configuration Templates.",
-        )
-        if uploaded is not None:
-            file_key = f"{uploaded.name}:{uploaded.size}"
-            if st.session_state.get("_last_upload_key") != file_key:
-                try:
-                    loaded = load_from_workbook(uploaded)
-                    st.session_state["season_config"] = loaded
-                    st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
-                    st.session_state["_last_upload_key"] = file_key
-                    st.session_state["schedule_df"] = None
-                    st.session_state["solve_result"] = None
-                    st.session_state["rainout_preview"] = None
-                    _log_audit(
-                        "workbook_uploaded",
-                        f"Uploaded workbook '{uploaded.name}' ({loaded.season_label}, {len(loaded.divisions)} divisions).",
-                        {"filename": uploaded.name, "season_label": loaded.season_label, "divisions": len(loaded.divisions)},
-                    )
-                    st.success(f"Loaded {loaded.season_label} ({len(loaded.divisions)} divisions)")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"Workbook load failed: {exc}")
-
-        preset_choice = st.selectbox(
-            "Or load a built-in preset",
-            [
-                "— Select Preset —",
-                "BLL Fall 2026 Template",
-                "BLL Sept 11 Benchmark (38 teams + Flex)",
-                "Generic Spring League Sample (12 teams)",
-            ],
-        )
-        if st.button("Load Preset", width="stretch") and preset_choice != "— Select Preset —":
-            if "Fall 2026 Template" in preset_choice:
-                st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
-            elif "Sept 11" in preset_choice:
-                st.session_state["season_config"] = load_bll_sept11_benchmark(repo_root=REPO_ROOT)
-            else:
-                st.session_state["season_config"] = load_generic_spring_sample()
-            st.session_state["config_source"] = preset_choice
-            st.session_state["schedule_df"] = None
-            st.session_state["solve_result"] = None
-            st.session_state["rainout_preview"] = None
-            st.rerun()
-
-
+        _render_sidebar_account()
 
 def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str, Any]) -> None:
     """Highlight at the top of the Dashboard: a plain-English recap of the active schedule."""
@@ -539,6 +617,149 @@ def _render_sidebar_ask_scheduler(cfg: SeasonConfig) -> None:
     )
 
 
+def _remote_engine_info() -> Dict[str, Any]:
+    try:
+        from bll_scheduler import remote_solver
+
+        return remote_solver.is_remote_solver_configured()
+    except Exception:
+        return {"configured": False, "reason": ""}
+
+
+def _store_solved_result(cfg_now: SeasonConfig, res: Any, engine: str) -> None:
+    from datetime import datetime, timezone
+
+    st.session_state["solve_result"] = res
+    st.session_state["schedule_df"] = res.schedule_df
+    st.session_state["rainout_preview"] = None
+    st.session_state["last_solve_info"] = {
+        "season_label": cfg_now.season_label,
+        "solved_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "solve_seconds": float(res.solve_seconds),
+        "engine": engine,
+    }
+    st.session_state.pop("capacity_report_manual", None)
+    _log_audit(
+        "schedule_generated",
+        f"Generated schedule for {cfg_now.season_label} in {res.solve_seconds:.1f}s ({len(res.schedule_df)} rows) on the {engine}.",
+        {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df), "engine": engine},
+    )
+    st.session_state["_solve_flash"] = f"Solved in {res.solve_seconds:.1f}s!"
+
+
+def _run_remote_generate_schedule(polish_sec: float) -> None:
+    """Send the solve to the cloud engine, wait for it, and load the result."""
+    import time
+
+    from bll_scheduler import remote_solver
+
+    cfg_now: SeasonConfig = st.session_state["season_config"]
+    errs = cfg_now.validate()
+    if errs:
+        st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
+        return
+
+    max_wait_sec = float(os.environ.get("BLL_REMOTE_SOLVE_TIMEOUT_SEC", "1800") or 1800)
+    with st.status("Submitting job\u2026", expanded=True) as status:
+        try:
+            status.write("Submitting job\u2026")
+            sub = remote_solver.submit_remote_solve(
+                cfg_now,
+                stage_time_limit_sec=120.0,
+                polish_time_limit_sec=float(polish_sec),
+                submitted_by=_user_label(_current_user()),
+            )
+            st.session_state["remote_pending_job"] = sub
+            status.update(label="Solving schedule on cloud engine\u2026")
+            status.write("Solving schedule on cloud engine\u2026 This usually takes a few minutes.")
+            run_id = sub.get("run_id")
+            started = time.time()
+            final: Dict[str, Any] = {}
+            while True:
+                if not run_id:
+                    found = remote_solver.find_workflow_run(sub["job_id"], sub.get("dispatched_at"))
+                    if found:
+                        run_id = found["run_id"]
+                if run_id:
+                    final = remote_solver.get_workflow_run_status(run_id)
+                    if final.get("status") == "completed":
+                        break
+                if time.time() - started > max_wait_sec:
+                    status.update(label="The cloud solve is taking longer than expected.", state="error")
+                    st.warning(
+                        "The solve is still running. Use **Load Recent Cloud Solve** in Solve Options "
+                        "to load it once it finishes."
+                    )
+                    return
+                time.sleep(5)
+
+            status.update(label="Loading results\u2026")
+            status.write("Loading results\u2026")
+            try:
+                loaded = remote_solver.download_remote_solve_result(run_id, sub["job_id"], cfg_now)
+            except Exception as exc:
+                status.update(label="Cloud solve did not finish successfully.", state="error")
+                st.error(f"Cloud solve did not finish successfully: {exc}")
+                return
+            res = loaded["solve_result"]
+            _store_solved_result(cfg_now, res, "Cloud Engine")
+            st.session_state.pop("remote_pending_job", None)
+            status.update(label="Schedule loaded.", state="complete", expanded=False)
+        except Exception as exc:
+            status.update(label="Cloud solve failed.", state="error")
+            st.error(f"Cloud solve failed: {exc}")
+            return
+    st.rerun()
+
+
+def _render_recent_cloud_solves() -> None:
+    from bll_scheduler import remote_solver
+
+    if st.button("Load Recent Cloud Solve", key="recent_cloud_btn", width="stretch"):
+        st.session_state["show_recent_cloud"] = not st.session_state.get("show_recent_cloud", False)
+    if not st.session_state.get("show_recent_cloud"):
+        return
+    try:
+        runs = remote_solver.list_recent_remote_runs(limit=5)
+    except Exception as exc:
+        st.caption(f"Could not list recent cloud solves: {exc}")
+        return
+    if not runs:
+        st.caption("No recent cloud solves found.")
+        return
+    for run in runs:
+        when = run.get("created_at", "")
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            when = (
+                datetime.fromisoformat(when.replace("Z", "+00:00"))
+                .astimezone(ZoneInfo("America/New_York"))
+                .strftime("%b %d, %I:%M %p ET")
+            )
+        except Exception:
+            pass
+        state = run.get("conclusion") or run.get("status") or ""
+        label = (run.get("job_id") or "")[-8:]
+        c1, c2 = st.columns([2.2, 1])
+        c1.caption(f"{when} \u00b7 {state} \u00b7 {label}")
+        if run.get("status") == "completed" and run.get("conclusion") == "success":
+            if c2.button("Load", key=f"load_cloud_{run['run_id']}"):
+                try:
+                    loaded = remote_solver.download_remote_solve_result(run["run_id"], run["job_id"])
+                    snap = loaded.get("config")
+                    if snap is not None:
+                        st.session_state["season_config"] = snap
+                        st.session_state["config_source"] = f"Cloud solve ({snap.season_label})"
+                    cfg_loaded = st.session_state["season_config"]
+                    _store_solved_result(cfg_loaded, loaded["solve_result"], "Cloud Engine")
+                    st.session_state["show_recent_cloud"] = False
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not load that cloud solve: {exc}")
+
+
 def _run_generate_schedule(polish_sec: float) -> None:
     cfg_now: SeasonConfig = st.session_state["season_config"]
     errs = cfg_now.validate()
@@ -554,67 +775,10 @@ def _run_generate_schedule(polish_sec: float) -> None:
                 stage_time_limit_sec=120.0,
                 polish_time_limit_sec=float(polish_sec),
             )
-            st.session_state["solve_result"] = res
-            st.session_state["schedule_df"] = res.schedule_df
-            st.session_state["rainout_preview"] = None
-            st.session_state["last_solve_info"] = {
-                "season_label": cfg_now.season_label,
-                "solved_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-                "solve_seconds": float(res.solve_seconds),
-            }
-            st.session_state.pop("capacity_report_manual", None)
-            _log_audit(
-                "schedule_generated",
-                f"Generated schedule for {cfg_now.season_label} in {res.solve_seconds:.1f}s ({len(res.schedule_df)} rows).",
-                {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df)},
-            )
-            st.session_state["_solve_flash"] = f"Solved in {res.solve_seconds:.1f}s!"
+            _store_solved_result(cfg_now, res, "Local Server")
             st.rerun()
         except Exception as exc:
             st.error(f"Solver error: {exc}")
-
-
-def _render_dashboard_actions(cfg: SeasonConfig) -> None:
-    """Primary actions side by side, with the plain-English capacity description underneath."""
-    b1, b2, b3, _spacer = st.columns([1.3, 1.3, 1.2, 4])
-    run_cap = b1.button("Run Capacity Check", key="dash_capacity_btn", width="stretch")
-    gen = b2.button("Generate Schedule", type="primary", key="dash_generate_btn", width="stretch")
-    with b3.popover("Solve Options", width="stretch"):
-        polish_sec = st.slider(
-            "Fairness Polish Time (sec)",
-            min_value=5,
-            max_value=60,
-            value=int(st.session_state.get("polish_seconds", 20)),
-            step=5,
-            key="polish_seconds",
-            help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
-        )
-    if run_cap:
-        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
-    if gen:
-        _run_generate_schedule(float(st.session_state.get("polish_seconds", polish_sec)))
-
-    report = _current_capacity_report(cfg)
-    manual = st.session_state.get("capacity_report_manual")
-    with st.container(border=True, key="capacity_plain_english"):
-        st.markdown("**Capacity & Run Notes**")
-        if report is None:
-            st.markdown("The capacity check could not be calculated for the current inputs.")
-        else:
-            st.markdown(report.summary_line())
-            flagged = [f for f in report.findings if f.severity in ("Impossible", "Tight")]
-            if flagged:
-                order = {"Impossible": 0, "Tight": 1}
-                lines = []
-                for f in sorted(flagged, key=lambda f: order.get(f.severity, 2))[:6]:
-                    lines.append(f"- **{f.severity}:** {f.message}" + (f" *Suggested fix:* {f.suggestion}" if f.suggestion else ""))
-                st.markdown("\n".join(lines))
-                if len(flagged) > 6:
-                    st.caption(f"{len(flagged) - 6} more flagged item(s) in the full Capacity Check below.")
-        if manual is None:
-            st.caption("Click **Run Capacity Check** to list every item, including the OK checks.")
-    if manual is not None:
-        _render_capacity_panel(manual, show_ok=True)
 
 
 def _saved_season_meta(season_id: Optional[str]) -> Dict[str, Any]:
@@ -629,8 +793,7 @@ def _saved_season_meta(season_id: Optional[str]) -> Dict[str, Any]:
     return {}
 
 
-def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> None:
-    """Last Solved Schedule and Prevailing Official Schedule, replacing the old KPI summary row."""
+def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     import html
 
     sched_df = st.session_state.get("schedule_df")
@@ -648,7 +811,7 @@ def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> No
         if not when and loaded:
             meta = _saved_season_meta(loaded)
             when = meta.get("saved_at")
-            source = f"loaded from saved schedule '{loaded}'"
+            source = f"loaded '{loaded}'"
         bits = []
         if when:
             bits.append(("solved " if not source else "saved ") + _fmt_local_time(when))
@@ -656,16 +819,16 @@ def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> No
             bits.append(source)
         if runtime is not None:
             try:
-                bits.append(f"runtime {float(runtime):.1f}s")
+                bits.append(f"{float(runtime):.1f}s")
             except Exception:
                 pass
         hard = len((ver or {}).get("hard_failures") or [])
-        bits.append("0 hard-rule violations" if hard == 0 else f"{hard} hard-rule violation(s)")
+        bits.append("0 hard-rule violations" if hard == 0 else f"{hard} violation(s)")
         last_main = html.escape(str(info.get("season_label") or cfg.season_label))
         last_sub = html.escape(" · ".join(bits))
     else:
         last_main = "Not solved yet"
-        last_sub = "Click <b>Generate Schedule</b> above to build this season's schedule."
+        last_sub = "Click <b>Generate Schedule</b>"
 
     try:
         active = storage.get_active_season_id()
@@ -675,7 +838,9 @@ def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> No
     if active:
         meta = _saved_season_meta(active)
         official_main = html.escape(str(meta.get("season_label") or active))
-        bits = [f"saved as '{active}'", f"v{meta.get('version', 1)}", f"saved by {meta.get('saved_by') or 'unknown'}"]
+        bits = [f"saved as '{active}'", f"v{meta.get('version', 1)}"]
+        if meta.get("saved_by"):
+            bits.append(f"by {meta.get('saved_by')}")
         if meta.get("saved_at"):
             bits.append(_fmt_local_time(meta.get("saved_at")))
         official_sub = html.escape(" · ".join(bits))
@@ -690,32 +855,105 @@ def _render_status_strip(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> No
             if m:
                 url = m.group(0)
         if url:
-            official_sub += f' · <a href="{html.escape(url)}" target="_blank">Open master schedule</a>'
+            official_sub += f' · <a href="{html.escape(url)}" target="_blank">Master link</a>'
         if st.session_state.get("loaded_shared_season") == active:
-            official_sub += " · currently loaded"
+            official_sub += " · loaded"
         else:
             official_action = active
     else:
-        official_main = "None marked Active yet"
-        official_sub = "Save a schedule from <b>Official &amp; Saved Schedules</b> in the left sidebar and mark it Active."
+        official_main = "None marked Active"
+        official_sub = "Save &amp; mark Active in <b>Season Inputs</b>"
 
-    st.markdown(
-        '<div class="status-strip">'
-        f'<div class="status-card"><div class="status-label">Last Solved Schedule</div>'
-        f'<div class="status-main">{last_main}</div><div class="status-sub">{last_sub}</div></div>'
-        f'<div class="status-card"><div class="status-label">Prevailing Official Schedule</div>'
-        f'<div class="status-main">{official_main}</div><div class="status-sub">{official_sub}</div></div>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
-    if official_action:
-        if st.button(f"Load Prevailing Official Schedule ({official_action})", key="dash_load_official_btn"):
-            try:
-                _apply_shared_season(official_action)
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Load failed: {exc}")
+    return {
+        "last_main": last_main,
+        "last_sub": last_sub,
+        "official_main": official_main,
+        "official_sub": official_sub,
+        "official_action": official_action,
+    }
 
+
+def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] = None) -> None:
+    """Single compact top row: Last Solved, Prevailing Official, Run Capacity Check, Generate Schedule, Solve Options;
+    followed by a compact scrollable Capacity & Run Notes box."""
+    status = _status_cards_content(cfg, ver)
+    with st.container(key="dash_top_row"):
+        c_last, c_off, c_cap, c_gen, c_opt = st.columns([1.45, 1.55, 1.15, 1.2, 0.95], vertical_alignment="center")
+        c_last.markdown(
+            f'<div class="status-card-compact"><div class="status-label">Last Solved Schedule</div>'
+            f'<div class="status-main">{status["last_main"]}</div>'
+            f'<div class="status-sub">{status["last_sub"]}</div></div>',
+            unsafe_allow_html=True,
+        )
+        c_off.markdown(
+            f'<div class="status-card-compact"><div class="status-label">Prevailing Official Schedule</div>'
+            f'<div class="status-main">{status["official_main"]}</div>'
+            f'<div class="status-sub">{status["official_sub"]}</div></div>',
+            unsafe_allow_html=True,
+        )
+        run_cap = c_cap.button("Run Capacity Check", key="dash_capacity_btn", width="stretch")
+        gen = c_gen.button("Generate Schedule", type="primary", key="dash_generate_btn", width="stretch")
+        remote_info = _remote_engine_info()
+        remote_ready = bool(remote_info.get("configured"))
+        with c_opt.popover("Solve Options", width="stretch"):
+            polish_sec = st.slider(
+                "Fairness Tuning Time (sec)",
+                min_value=5,
+                max_value=60,
+                value=int(st.session_state.get("polish_seconds", 20)),
+                step=5,
+                key="polish_seconds",
+                help="Core Stages 1-3 prove exact optima automatically; Stage 4 polishes H/A and early/late balance.",
+            )
+            run_locally = False
+            if remote_ready:
+                run_locally = st.checkbox(
+                    "Run locally on web server",
+                    value=bool(st.session_state.get("solve_run_locally", False)),
+                    key="solve_run_locally",
+                    help="By default, Generate Schedule uses the cloud engine. Check this to solve on this web server instead.",
+                )
+                st.caption("Active engine: **Local Server**" if run_locally else "Active engine: **Cloud Engine**")
+                _render_recent_cloud_solves()
+            else:
+                st.caption("Active engine: **Local Server**")
+
+        if status["official_action"]:
+            if st.button(f"Load Prevailing Official Schedule ({status['official_action']})", key="dash_load_official_btn"):
+                try:
+                    _apply_shared_season(status["official_action"])
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Load failed: {exc}")
+
+    if run_cap:
+        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
+    if gen:
+        polish_now = float(st.session_state.get("polish_seconds", polish_sec))
+        if remote_ready and not run_locally:
+            _run_remote_generate_schedule(polish_now)
+        else:
+            _run_generate_schedule(polish_now)
+
+    report = _current_capacity_report(cfg)
+    manual = st.session_state.get("capacity_report_manual")
+    with st.container(border=True, key="capacity_plain_english"):
+        st.markdown("**Capacity & Run Notes**")
+        if report is None:
+            st.markdown("The capacity check could not be calculated for the current inputs.")
+        else:
+            st.markdown(report.summary_line())
+            flagged = [f for f in report.findings if f.severity in ("Impossible", "Tight")]
+            if flagged:
+                order = {"Impossible": 0, "Tight": 1}
+                lines = []
+                for f in sorted(flagged, key=lambda f: order.get(f.severity, 2)):
+                    lines.append(f"- **{f.severity}:** {f.message}" + (f" *Suggested fix:* {f.suggestion}" if f.suggestion else ""))
+                st.markdown("\n".join(lines))
+        if manual is None:
+            st.caption("Click **Run Capacity Check** to list every item, including the OK checks.")
+    if manual is not None:
+        _render_capacity_panel(manual, show_ok=True)
 
 def _render_divisions_overview(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
     solved = _scheduled_counts_by_division(cfg, sched_df)
@@ -762,7 +1000,7 @@ def _render_dashboard_tab() -> None:
     if has_schedule:
         ver = verify_schedule_independent(sched_df, cfg)
 
-    _render_dashboard_actions(cfg)
+    _render_dashboard_actions(cfg, ver)
     flash = st.session_state.pop("_solve_flash", None)
     if flash:
         st.success(flash)
@@ -770,7 +1008,6 @@ def _render_dashboard_tab() -> None:
     if has_schedule:
         _render_run_summary(cfg, sched_df, ver)
 
-    _render_status_strip(cfg, ver)
     _render_divisions_overview(cfg, sched_df if has_schedule else None)
 
     if not has_schedule:
@@ -831,6 +1068,14 @@ def _render_dashboard_tab() -> None:
 
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
+    col_cfg_load, col_cfg_saved = st.columns(2)
+    with col_cfg_load:
+        with st.container(border=True):
+            _render_load_season_config_panel()
+    with col_cfg_saved:
+        with st.container(border=True):
+            _render_sidebar_shared_seasons(show_divider=False)
+
     st.subheader("Season Inputs — Direct Configuration Editor")
     if st.button("Run Capacity Check", key="inputs_capacity_btn"):
         st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
@@ -1456,6 +1701,14 @@ def _soft_flex_from_editor(df, cfg):
 
 
 def _render_schedule_explorer_tab() -> None:
+    exp_view, exp_rainout = st.tabs(["Schedule View & Exports", "Rainout Rescheduler"])
+    with exp_view:
+        _render_schedule_explorer_view()
+    with exp_rainout:
+        _render_rainout_tab()
+
+
+def _render_schedule_explorer_view() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
     if sched_df is None or sched_df.empty:
@@ -1836,16 +2089,16 @@ def _user_label(user: Dict[str, Any]) -> str:
 
 
 def _login_card_header(subtitle: str) -> None:
-    logo = _display_logo_path("assets/bellaire_logo.png") or (REPO_ROOT / "assets" / "bellaire_logo.png")
-    c1, c2, c3 = st.columns([1, 1.4, 1])
-    with c2:
-        if logo.exists():
-            lc1, lc2, lc3 = st.columns([1, 1.2, 1])
-            lc2.image(str(logo), width="stretch")
+    seal = REPO_ROOT / "assets" / "bellaire_seal_logo.png"
+    left, center, _right = st.columns([1, 1.4, 1], vertical_alignment="top")
+    with left:
+        if seal.exists():
+            st.image(str(seal), width=124)
+    with center:
         st.markdown(
             f"""
-            <div style="text-align:center; margin-bottom: 8px;">
-              <div style="height:5px; background:{BELLAIRE_RED}; border-radius:3px; margin: 6px 0 14px 0;"></div>
+            <div style="text-align:center; margin-top: 8px; margin-bottom: 10px;">
+              <div style="height:5px; background:{BELLAIRE_RED}; border-radius:3px; margin: 0 0 12px 0;"></div>
               <h2 style="margin:0; color:#1f1f1f;">Bellaire Little League</h2>
               <p style="margin:2px 0 0 0; color:{BELLAIRE_RED}; font-weight:600;">Scheduling Engine</p>
               <p style="margin:6px 0 0 0; color:#666;">{subtitle}</p>
@@ -1993,12 +2246,15 @@ def _render_sidebar_account() -> None:
         st.session_state["_logged_out"] = True
         st.session_state["_clear_session_cookie"] = True
         st.rerun()
-    st.divider()
 
 
-def _render_sidebar_shared_seasons() -> None:
+def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
     st.subheader("Official & Saved Schedules")
-    st.caption("The **Active** schedule is the league's Prevailing Official Schedule and opens automatically for everyone. Other saved schedules are drafts or past seasons.")
+    st.markdown(
+        "<div class='bll-sidebar-note'>The <b>Active</b> schedule is the league's Prevailing Official Schedule "
+        "and opens automatically for everyone. Other saved schedules are drafts or past seasons.</div>",
+        unsafe_allow_html=True,
+    )
     if st.session_state.get("_shared_autoload_error"):
         st.warning(f"Could not auto-load the active shared season: {st.session_state['_shared_autoload_error']}")
     try:
@@ -2068,7 +2324,8 @@ def _render_sidebar_shared_seasons() -> None:
                 st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
             except Exception as exc:
                 st.error(f"Save failed: {exc}")
-    st.divider()
+    if show_divider:
+        st.divider()
 
 
 def _render_admin_tab() -> None:
@@ -2260,12 +2517,10 @@ def main() -> None:
     is_admin = _current_user().get("role") == "admin"
     labels = [
         "Dashboard",
-        "About the Scheduler",
         "Season Inputs",
         "Schedule Explorer",
         "Daily Field Sheets",
-        "Rainout Rescheduler",
-        "Guidelines",
+        "About the Scheduler",
         "Audit Log",
     ]
     if is_admin:
@@ -2274,21 +2529,22 @@ def main() -> None:
     with tabs[0]:
         _render_dashboard_tab()
     with tabs[1]:
-        ui_tabs.render_about_tab(cfg, st.session_state.get("schedule_df"))
-    with tabs[2]:
         _render_season_inputs_tab()
-    with tabs[3]:
+    with tabs[2]:
         _render_schedule_explorer_tab()
-    with tabs[4]:
+    with tabs[3]:
         ui_tabs.render_daily_field_sheets_tab(cfg, st.session_state.get("schedule_df"))
+    with tabs[4]:
+        ui_tabs.render_about_tab(
+            cfg,
+            st.session_state.get("schedule_df"),
+            user=_current_user(),
+            log_audit=_log_audit,
+        )
     with tabs[5]:
-        _render_rainout_tab()
-    with tabs[6]:
-        ui_tabs.render_guidelines_tab(_current_user(), _log_audit)
-    with tabs[7]:
         ui_tabs.render_audit_tab(_active_season_id(), _current_user())
     if is_admin:
-        with tabs[8]:
+        with tabs[6]:
             _render_admin_tab()
 
 

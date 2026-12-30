@@ -1,0 +1,119 @@
+name: Solve Schedule (cloud engine)
+
+# Runs a full-season solve on a GitHub-hosted Linux runner (4 CPU / 16 GB RAM)
+# on behalf of the web app. The app writes the season config to the solve-jobs
+# branch, dispatches this workflow, then downloads the result artifact.
+
+run-name: bll-solve-${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Job id (config lives at jobs/<job_id>/config.json on solve-jobs)"
+        required: true
+        type: string
+      stage_time_limit_sec:
+        description: "Per-stage solver time limit in seconds"
+        required: false
+        default: "120"
+        type: string
+      polish_time_limit_sec:
+        description: "Fairness polish time limit in seconds"
+        required: false
+        default: "30"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bll-solve-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  solve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOB_ID: ${{ inputs.job_id }}
+      STAGE_LIMIT: ${{ inputs.stage_time_limit_sec }}
+      POLISH_LIMIT: ${{ inputs.polish_time_limit_sec }}
+      BLL_SOLVER_WORKERS: "4"
+    steps:
+      - name: Validate job id
+        shell: bash
+        run: |
+          if [[ ! "$JOB_ID" =~ ^[A-Za-z0-9_-]{1,80}$ ]]; then
+            echo "Invalid job_id" >&2
+            exit 1
+          fi
+
+      - name: Check out solver code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch job config from solve-jobs
+        shell: bash
+        run: |
+          mkdir -p job
+          git fetch --depth=1 origin solve-jobs
+          git show "origin/solve-jobs:jobs/${JOB_ID}/config.json" > job/config.json
+          test -s job/config.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run solver
+        id: solve
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -m bll_scheduler.remote_runner \
+            --config job/config.json \
+            --out-dir out \
+            --job-id "$JOB_ID" \
+            --stage-time-limit "${STAGE_LIMIT:-120}" \
+            --polish-time-limit "${POLISH_LIMIT:-30}"
+
+      - name: Upload solve result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bll-solve-${{ inputs.job_id }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Clean up job config on solve-jobs
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch --depth=1 origin solve-jobs || exit 0
+            git checkout -q -B solve-jobs-cleanup FETCH_HEAD || exit 0
+            if [ ! -e "jobs/${JOB_ID}/config.json" ]; then
+              exit 0
+            fi
+            git rm -q -r "jobs/${JOB_ID}" || exit 0
+            git commit -q -m "Remove solved job ${JOB_ID} config" || exit 0
+            if git push -q origin HEAD:solve-jobs; then
+              exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          exit 0
+
+      - name: Fail if solver failed
+        if: steps.solve.outcome != 'success'
+        run: exit 1

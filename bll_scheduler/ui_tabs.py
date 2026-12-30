@@ -160,9 +160,12 @@ def render_rainout_notifications_panel(
     )
 
 
-def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn) -> None:
-    """Render the Versioned & Historized Master Guidelines tab."""
-    st.subheader("Master Scheduling Guidelines (Versioned & Historized)")
+def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bool = False) -> None:
+    """Render the Versioned & Historized Master Guidelines section."""
+    if embedded:
+        _about_heading("Master Scheduling Guidelines (Versioned & Historized)")
+    else:
+        st.subheader("Master Scheduling Guidelines (Versioned & Historized)")
     versions = guidelines.list_guideline_versions()
     current = guidelines.get_current_guidelines()
 
@@ -191,7 +194,7 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn) -> None:
         file_name=f"{chosen['version_id']}.md",
         mime="text/markdown",
     )
-    with st.expander("Read Full Guidelines Document", expanded=True):
+    with st.expander("Read Full Guidelines Document", expanded=not embedded):
         st.markdown(chosen["content_md"])
 
     if user.get("role") == "admin":
@@ -231,7 +234,8 @@ def render_assistant_tab(
     compact: bool = False,
 ) -> None:
     """Render the Ask the Scheduler wiki card (Q&A chat, read-only what-if simulator, optional AI setup)."""
-    llm_status = assistant.is_llm_configured()
+    session_api_key = str(st.session_state.get("ask_scheduler_api_key", "") or "").strip()
+    llm_status = assistant.is_llm_configured(api_key_override=session_api_key)
     cur_gl = guidelines.get_current_guidelines()
 
     def _answer(prompt: str) -> None:
@@ -242,6 +246,7 @@ def render_assistant_tab(
             cfg,
             schedule_df=sched_df,
             guidelines=cur_gl,
+            api_key_override=session_api_key,
             chat_history=history[:-1],
             run_summary=run_summary,
             capacity_report=capacity_report,
@@ -257,20 +262,22 @@ def render_assistant_tab(
             '<div class="ask-scheduler-head">'
             '<div class="ask-scheduler-title">&#9918; Ask the Scheduler</div>'
             '<div class="ask-scheduler-sub">Your schedule wiki: ask about the schedule, rules, tight spots, '
-            'what-ifs, or who changed what.</div>'
+            "what-ifs, or who changed what.</div>"
             "</div>",
             unsafe_allow_html=True,
         )
         if llm_status["configured"]:
-            st.caption(
-                f"Mode: **Live AI ({llm_status['provider'].upper()} / {llm_status['model']})** · "
-                f"Guidelines **{cur_gl['version_label']}** + run summary, capacity, rules & audit log."
+            _mode_note = (
+                f"Mode: <b>Live AI ({llm_status['provider'].upper()} / {llm_status['model']})</b> · "
+                f"Guidelines <b>{cur_gl['version_label']}</b> + run summary, capacity, rules &amp; audit log."
             )
         else:
-            st.caption(
-                f"Mode: **Built-in assistant (no API key needed)** · Guidelines **{cur_gl['version_label']}**, "
+            _mode_note = (
+                "Mode: <b>Built-in assistant (no API key needed)</b> · "
+                f"Guidelines <b>{cur_gl['version_label']}</b>, "
                 "schedule stats, run summary, capacity check, and audit log."
             )
+        st.markdown(f'<div class="ask-scheduler-mode">{_mode_note}</div>', unsafe_allow_html=True)
 
         # One-click starter questions
         all_fields: List[str] = []
@@ -351,14 +358,27 @@ def render_assistant_tab(
             if st.session_state.get("whatif_last_sim") is not None:
                 st.markdown(st.session_state["whatif_last_sim"]["summary_markdown"])
 
-        with st.expander("Optional: enable full conversational AI (LLM API key)"):
+        with st.expander("AI Key Setup (Gemini / Grok / OpenAI)"):
             st.markdown(
-                "Ask the Scheduler works out of the box with no API key for rule lookups, team/field stats, "
-                "run summary and capacity questions, audit history, and read-only field-closure simulations. "
-                "For full natural-language AI chat, an admin can create an API key at **console.x.ai** (or OpenAI) "
-                "and set XAI_API_KEY (or OPENAI_API_KEY) in the app server environment variables. "
-                "Users never see the key or need their own accounts."
+                "<div class='bll-sidebar-note'>Ask the Scheduler works out of the box with no key. "
+                "For full conversational AI, an admin can set <b>GEMINI_API_KEY</b> (free via Google AI Studio), "
+                "<b>XAI_API_KEY</b>, or <b>OPENAI_API_KEY</b> on the server — or paste a key below for this session.</div>",
+                unsafe_allow_html=True,
             )
+            pasted_key = st.text_input(
+                "Session API key",
+                value=session_api_key,
+                type="password",
+                placeholder="AIza... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
+                key="ask_scheduler_api_key_input",
+            )
+            kc1, kc2 = st.columns(2)
+            if kc1.button("Apply Key", key="ask_scheduler_apply_key", width="stretch"):
+                st.session_state["ask_scheduler_api_key"] = pasted_key.strip()
+                st.rerun()
+            if kc2.button("Clear Key", key="ask_scheduler_clear_key", width="stretch"):
+                st.session_state["ask_scheduler_api_key"] = ""
+                st.rerun()
 
 
 # Backward-compatible alias for the former standalone "What-If & Q&A" tab renderer.
@@ -626,6 +646,7 @@ ABOUT_INTRO = (
 ABOUT_FEATURES: List[tuple] = [
     ("Capacity Check:", "Before solving, the app counts each league's open days, game slots, and practice slots against its targets and reports Impossible, Tight, or OK in plain English, so you can spot targets that cannot fit before the solver runs."),
     ("Create a Season Schedule:", "Use the Season Configuration Spreadsheet or the native interface in the app to populate the season parameters, then watch the app work."),
+    ("Cloud Solve Engine:", "When the cloud engine is connected, clicking Generate Schedule solves the season on a larger cloud computer and loads the finished schedule back into the Dashboard automatically, so the web server never runs out of memory. Solve Options shows which engine is active and can reload a recent cloud solve if the browser was closed mid-solve."),
     ("Dashboard Run Summary:", "At the top of the Dashboard, read a plain-English summary of the current schedule, including tight spots, missed targets, and any flexible rules used, and copy or download it to share."),
     ("Dashboard & Rules Report:", "Review the active season at a glance and verify how the schedule performs against every hard rule and soft preference, including any flex rules used to make a tight season fit."),
     ("Schedule Explorer & Exports:", "Filter the schedule by division, team, field, week, date range, or event type, then export that exact filtered view to calendar files (.ics for Google, Outlook, and Apple Calendar) or .csv / Excel."),
@@ -732,7 +753,12 @@ def _about_table(items: List[tuple]) -> None:
     )
 
 
-def render_about_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
+def render_about_tab(
+    cfg: SeasonConfig,
+    sched_df: Optional[pd.DataFrame],
+    user: Optional[Dict[str, Any]] = None,
+    log_audit: Optional[AuditFn] = None,
+) -> None:
     """Render the About the Scheduler tab: Quick Links first, then overview and constraints as tables."""
     st.markdown(
         f'<p style="margin:0 0 0.25rem 0; font-weight:700; color:{ABOUT_RED};">Quick Links</p>',
@@ -758,6 +784,10 @@ def render_about_tab(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> Non
     _about_table(ABOUT_FLEX_RULES)
     _about_group_label("Soft and Flex Rules Tab (Optional)")
     _about_table(ABOUT_SOFT_FLEX_TAB)
+
+    if user is not None and log_audit is not None:
+        st.divider()
+        render_guidelines_tab(user, log_audit, embedded=True)
 
     st.caption(
         "Questions about the schedule, rules, constraints, or audit trail? Use **Ask the Scheduler** in the left sidebar."
