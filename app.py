@@ -1636,6 +1636,601 @@ def _inject_brand_css(primary_color: str) -> None:
             background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
             background-color: #ffffff !important;
         }}
+        /* Admin tab only: compact layout that fits on one screen. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stVerticalBlock"] {{
+            gap: 6px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope {{
+            gap: 10px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope :is(.st-key-admin_branding_card, .st-key-admin_users_card, .st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card) {{
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            background-color: #ffffff !important;
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+            padding: 8px 12px !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(h3, h4) {{
+            margin: 0 !important;
+            padding: 0 !important;
+            font-size: 0.96rem !important;
+            font-weight: 700 !important;
+            line-height: 1.4 !important;
+            color: #1f1f1f !important;
+            text-align: left !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stMarkdownContainer"],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stCaptionContainer"] {{
+            margin: 0 !important;
+            padding: 0 !important;
+            line-height: 1.4 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stMarkdownContainer"] p {{
+            margin: 0 !important;
+            line-height: 1.4 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.st-key-admin_branding_card, .st-key-admin_users_card) > [data-testid="stLayoutWrapper"]:has(.st-key-admin_users_table),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_users_card .st-key-admin_users_table {{
+            margin-top: 2px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_users_card [data-testid="stDataFrame"] {{
+            border: 1px solid {color} !important;
+            border-radius: 6px !important;
+            overflow: hidden !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stWidgetLabel"] {{
+            margin: 0 0 2px 0 !important;
+            padding: 0 !important;
+            min-height: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stWidgetLabel"] p {{
+            font-size: 0.8rem !important;
+            line-height: 1.35 !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is([data-testid="stTextInputRootElement"], [data-testid="stTextInputRootElement"] input, [data-baseweb="select"] > div) {{
+            min-height: 30px !important;
+            height: 30px !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stTextInputRootElement"] input {{
+            padding-top: 2px !important;
+            padding-bottom: 2px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stForm"] {{
+            padding: 0 !important;
+            border: 0 !important;
+            background: transparent !important;
+            box-shadow: none !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.stButton > button, [data-testid="stFormSubmitButton"] > button) {{
+            min-height: 30px !important;
+            height: 30px !important;
+            padding: 2px 10px !important;
+            white-space: nowrap !important;
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 7px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.stButton > button, [data-testid="stFormSubmitButton"] > button):not([kind="primary"]):not([kind="primaryFormSubmit"]) {{
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope button p {{
+            font-size: 0.8rem !important;
+            line-height: 1.2 !important;
+            white-space: nowrap !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_brand_identity > [data-testid="stElementContainer"]:has(.st-key-admin_brand_league_name),
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_brand_identity > .st-key-admin_brand_league_name {{
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_brand_identity > [data-testid="stElementContainer"]:has(.st-key-admin_brand_color),
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_brand_identity > .st-key-admin_brand_color {{
+            flex: 0 0 auto !important;
+            width: auto !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card [data-testid="stColorPicker"] button {{
+            width: 48px !important;
+            min-height: 30px !important;
+            height: 30px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_brand_actions > * {{
+            flex: 1 1 0 !important;
+            min-width: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card :is(.st-key-admin_league_logo_controls, .st-key-admin_corner_icon_controls) > * {{
+            flex: 0 0 auto !important;
+            width: auto !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card :is(.st-key-admin_league_logo_controls, .st-key-admin_corner_icon_controls) > :is([data-testid="stElementContainer"]:has([data-testid="stFileUploader"]), [class*="st-key-admin_league_logo_upload_"], [class*="st-key-admin_corner_icon_upload_"]) {{
+            flex: 1 1 0 !important;
+            min-width: 0 !important;
+            width: auto !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card [data-testid="stFileUploader"] {{
+            width: 100% !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card [data-testid="stFileUploaderDropzone"] {{
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 6px !important;
+            min-height: 40px !important;
+            padding: 3px 6px !important;
+            box-sizing: border-box !important;
+            border: 1px dashed {color} !important;
+            background: rgba(255,255,255,0.65) !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card [data-testid="stFileUploaderDropzone"] button {{
+            min-height: 28px !important;
+            height: 28px !important;
+            padding: 2px 8px !important;
+            border: 1px solid {color} !important;
+            background: #ffffff !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card [data-testid="stFileUploaderDropzoneInstructions"] {{
+            display: none !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_branding_card :is(.st-key-admin_clear_league_logo, .st-key-admin_clear_corner_icon) button {{
+            padding-left: 7px !important;
+            padding-right: 7px !important;
+        }}
+        .st-key-admin_tab_scope .bll-admin-thumb {{
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }}
+        .st-key-admin_tab_scope .bll-admin-thumb img {{
+            width: 40px;
+            height: 40px;
+            object-fit: contain;
+            display: block;
+        }}
+        .st-key-admin_tab_scope .bll-admin-thumb-empty {{
+            font-size: 0.75rem;
+            color: #64748b;
+            border: 1px dashed {color};
+            border-radius: 6px;
+            box-sizing: border-box;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope [data-testid="stCheckbox"] {{
+            min-height: 0 !important;
+        }}
+        @media (min-width: 641px) {{
+            html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-admin_add_user_card) {{
+                align-items: stretch !important;
+            }}
+            html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-admin_add_user_card) > [data-testid="stColumn"],
+            html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-admin_add_user_card) > [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+            html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope [data-testid="stLayoutWrapper"]:has(> :is(.st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card)) {{
+                display: flex !important;
+                flex-direction: column !important;
+                flex: 1 1 auto !important;
+            }}
+            html body [data-testid="stMainBlockContainer"] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card) {{
+                flex: 1 1 auto !important;
+            }}
+        }}
+
+        /* Admin finishing adjustments. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope {{
+            gap: 10px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stCaptionContainer"],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stCaptionContainer"] *,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stMarkdownContainer"] p {{
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.stButton, [data-testid='stFormSubmitButton']) button {{
+            min-height: 30px !important;
+            height: 30px !important;
+            padding: 2px 10px !important;
+            white-space: nowrap !important;
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 7px !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.stButton, [data-testid='stFormSubmitButton']) button:not([kind="primary"]):not([kind="primaryFormSubmit"]) {{
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            color: {color} !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.st-key-admin_clear_league_logo, .st-key-admin_clear_corner_icon) button {{
+            padding-left: 7px !important;
+            padding-right: 7px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.st-key-admin_brand_identity, .st-key-admin_brand_actions, .st-key-admin_league_logo_controls, .st-key-admin_corner_icon_controls) {{
+            gap: 8px !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            min-height: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid='stHorizontalBlock'] {{
+            gap: 8px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stColorPicker"] [data-testid="stColorPickerBlock"] {{
+            width: 46px !important;
+            height: 30px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stSelectbox"] > div,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stSelectbox"] > div > div,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stSelectbox"] > div > div > div {{
+            min-height: 30px !important;
+            height: 30px !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stSelectbox"] input,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid="stSelectbox"] button {{
+            height: 28px !important;
+            min-height: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope [data-testid='stDataFrame'] {{
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope :is(.st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card) [data-testid="stVerticalBlock"] {{
+            gap: 5px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope .st-key-admin_branding_card > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {{
+            align-items: stretch !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope .st-key-admin_branding_card [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {{
+            height: 100% !important;
+            justify-content: center !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] .st-key-admin_tab_scope .st-key-admin_branding_card {{
+            padding-top: 7px !important;
+            padding-bottom: 7px !important;
+        }}
+
+        /* About the Scheduler: Quick Links match Dashboard top-row tiles. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row {{
+            container-type: inline-size;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stHorizontalBlock"] {{
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            gap: 0.5cm !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stColumn"] {{
+            --dash-tile-width: min(max(185px, calc((100cqw + 29px - 64px) * 0.950 / 6.300)), calc((100cqw + 29px - 2cm) / 5));
+            flex: 0 0 var(--dash-tile-width) !important;
+            width: var(--dash-tile-width) !important;
+            min-width: 0 !important;
+            max-width: var(--dash-tile-width) !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stElementContainer"],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] {{
+            width: 100% !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] a,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] a:hover,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] a:active,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] a:focus {{
+            box-sizing: border-box !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: var(--dash-tile-width) !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            height: 64px !important;
+            min-height: 64px !important;
+            max-height: 64px !important;
+            margin: 0 !important;
+            padding: 5px 7px !important;
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+            color: #1f1f1f !important;
+            font-family: inherit;
+            font-size: 0.88rem !important;
+            font-weight: 400 !important;
+            line-height: 1.2 !important;
+            text-align: center !important;
+            text-decoration: none !important;
+            filter: none !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)) .st-key-about_quick_links_row.st-key-about_quick_links_row.st-key-about_quick_links_row [data-testid="stLinkButton"] a :is(div, span, p) {{
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            font-family: inherit !important;
+            font-size: 0.88rem !important;
+            font-weight: 400 !important;
+            color: #1f1f1f !important;
+            line-height: 1.2 !important;
+            text-align: center !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+            text-decoration: none !important;
+        }}
+
+        /* Shared design system, based on the Dashboard. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h1,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h2,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h3,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h4,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h5,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-subsection-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-about-group,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-minor-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-audit-diffs-heading,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-quick-links-title {{
+            font-family: "Oswald", sans-serif !important;
+            font-weight: 500 !important;
+            letter-spacing: 0.01em !important;
+            line-height: 1.3 !important;
+            margin-top: 0 !important;
+            margin-bottom: 6px !important;
+            padding: 0 !important;
+            color: #1f1f1f !important;
+            text-align: left !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h1,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h2,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h3 {{
+            font-size: 1.75rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .about-heading {{
+            font-size: 1.75rem !important;
+            margin-top: 0.9rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h4 {{
+            font-size: 1.5rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-minor-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-about-group,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-subsection-title {{
+            font-size: 1.25rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] summary p,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] summary [data-testid='stMarkdownContainer'] {{
+            font-family: "Oswald", sans-serif !important;
+            font-weight: 500 !important;
+            letter-spacing: 0.01em !important;
+            font-size: 1.5rem !important;
+            line-height: 1.3 !important;
+            color: #1f1f1f !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .bll-quick-links-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stElementContainer'] .bll-audit-diffs-heading {{
+            font-family: "Oswald", sans-serif !important;
+            font-size: 1.5rem !important;
+            font-weight: 500 !important;
+            letter-spacing: 0.01em !important;
+            line-height: 1.3 !important;
+            color: #1f1f1f !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h1 code,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h2 code,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h3 code,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) h4 code {{
+            font-family: inherit !important;
+            font-size: inherit !important;
+            font-weight: inherit !important;
+            color: inherit !important;
+            background: transparent !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stElementContainer']:has(+ [data-testid='stElementContainer'] [data-testid='stCaptionContainer']) > [data-testid='stHeading'] :is(h1,h2,h3,h4) {{
+            margin-bottom: 6px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) :is(.st-key-season_template_download_card, .st-key-season_config_load_card, .st-key-builder_official_saved_card, .st-key-builder_saved_select_card, .st-key-builder_saved_actions_card, .st-key-builder_saved_save_card, .st-key-builder_calendar_card, .st-key-daily_sheets_card, .st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-about_quick_links_card, .st-key-audit_rollover_card, .st-key-admin_add_user_card, .st-key-admin_reset_pw_card, .st-key-admin_active_card, .st-key-admin_delete_card, .st-key-capacity_plain_english, .st-key-schedule_run_summary, [data-testid='stExpander'], [data-testid='stForm']:not(.st-key-admin_tab_scope [data-testid='stForm'])) {{
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 8px !important;
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            background-color: #ffffff !important;
+            box-shadow: none !important;
+
+            box-sizing: border-box !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) :is(.stButton button, .stDownloadButton button, [data-testid='stDownloadButton'] button, [data-testid='stFormSubmitButton'] button, [data-testid='stLinkButton'] > a, [data-testid='stPopover'] button, [data-testid='stFileUploaderDropzone'] button) {{
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 8px !important;
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            background-color: #ffffff !important;
+            box-shadow: none !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) :is([data-testid='stTextInputRootElement'], [data-testid='stDateInputField'], [data-testid='stNumberInputContainer'], [data-testid='stTextAreaRootElement'], [data-testid='stSelectbox'] [role='group'], [data-testid='stMultiSelect'] [role='group']:has(> [data-testid='stMultiSelectTagsContainer']), [data-testid='stTimeInput'] [data-testid='stTimeInputField'], [data-testid='stFileUploaderDropzone']) {{
+            border: 1px solid {color} !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 8px !important;
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            background-color: #ffffff !important;
+            box-shadow: none !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stTextInputRootElement'] input,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stNumberInputContainer'] input,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stTextAreaRootElement'] textarea {{
+            background: transparent !important;
+            background-color: transparent !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] details,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] summary {{
+            border-color: {color} !important;
+            background: transparent !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_cap_maximum_events_per_team_per_week,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-si_optional_max_events_team_week,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
+            background: linear-gradient(90deg, #EAF7EE 0%, #EAF7EE 100%) !important;
+            background-color: #EAF7EE !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope [data-testid="stColorPicker"] [data-testid="stWidgetLabel"] {{
+            background: linear-gradient(90deg, #EAF7EE 0%, #EAF7EE 100%) !important;
+            background-color: #EAF7EE !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button:is([kind='primary'],[kind='primaryFormSubmit']) p,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button[data-testid='stBaseButton-primary'] p,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button[data-testid='stBaseButton-primaryFormSubmit'] p {{
+            color: #B81D29 !important;
+            font-weight: 700 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button:is([kind='secondary'],[kind='secondaryFormSubmit']),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button:is([kind='secondary'],[kind='secondaryFormSubmit']) p {{
+            color: #1f1f1f !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) button:disabled {{
+            opacity: 0.55 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope :is(h3,h4) {{
+            font-size: 1.5rem !important;
+            line-height: 1.3 !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope .bll-minor-title {{
+            font-size: 1rem !important;
+            line-height: 1.3 !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_clear_league_logo,.st-key-admin_clear_corner_icon) button {{
+            padding-left: 7px !important;
+            padding-right: 7px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope form [data-testid='stHorizontalBlock'] {{
+            align-items: flex-start !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-admin_branding_card .st-key-admin_brand_identity [data-testid='stColorPicker'] button {{
+            padding: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card {{
+            gap: 8px !important;
+        }}
+        html body [data-testid='stSidebar'] .ask-scheduler-title {{
+            font-family: "Oswald", sans-serif !important;
+            font-weight: 500 !important;
+            letter-spacing: 0.01em !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] h3#configured-divisions-overview {{
+            line-height: 1.3 !important;
+            margin-bottom: 6px !important;
+        }}
+
+        /* Final shared typography and compact Admin adjustments. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) :is(.st-key-season_template_download_card,.st-key-season_config_load_card,.st-key-builder_official_saved_card,.st-key-builder_saved_select_card,.st-key-builder_saved_actions_card,.st-key-builder_saved_save_card,.st-key-builder_calendar_card,.st-key-daily_sheets_card,.st-key-audit_log_card,.st-key-audit_rollover_card,.st-key-about_quick_links_card,.st-key-admin_tab_scope,.st-key-schedule_run_summary,.st-key-capacity_plain_english,[data-testid='stExpander']) :is(h2,h3,h4):not(.bll-minor-title),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) :is(h4),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] summary p,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) [data-testid='stExpander'] summary [data-testid='stMarkdownContainer'],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-quick-links-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) [data-testid='stElementContainer'] .bll-audit-diffs-heading.bll-audit-diffs-heading,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-subsection-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-about-group {{
+            font-size: 1.25rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) :is(h1,h2,h3,h4,h5),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-quick-links-title,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-about-group,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .bll-audit-diffs-heading {{
+            line-height: 1.4 !important;
+            padding-top: 1px !important;
+            padding-bottom: 1px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) [data-testid='stMarkdownContainer']:has(> :is(h1,h2,h3,h4,h5)),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) [data-testid='stMarkdownContainer']:has(> div > :is(h1,h2,h3,h4,h5)) {{
+            margin-bottom: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) :is(h1,h2,h3,h4):not(.bll-minor-title) {{
+            margin-bottom: 6px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .about-heading {{
+            margin-top: 0.75rem !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(h3,h4) {{
+            font-size: 1.25rem !important;
+            line-height: 1.4 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .bll-minor-title {{
+            font-size: 1rem !important;
+            line-height: 1.3 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_branding_card,.st-key-admin_users_card) {{
+            gap: 4px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-audit_rollover_card .st-key-audit_rollover_btn button {{
+            padding-left: 6px !important;
+            padding-right: 6px !important;
+            width: 100% !important;
+        }}
+
+
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .st-key-admin_branding_card {{
+            display: grid !important;
+            grid-template-columns: max-content minmax(0, 1fr) !important;
+            align-items: center !important;
+            column-gap: 12px !important;
+            row-gap: 8px !important;
+            padding-top: 10px !important;
+            padding-bottom: 10px !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .st-key-admin_branding_card > :nth-child(3) {{
+            grid-column: 1 / -1 !important;
+            width: 100% !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .st-key-admin_branding_card [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {{
+            justify-content: flex-start !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .st-key-admin_users_card {{
+            gap: 6px !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card [data-testid="stMarkdown"],
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card [data-testid="stMarkdownContainer"]:has(.bll-quick-links-title) {{
+            margin: 0 !important;
+            padding: 0 !important;
+            height: auto !important;
+            min-height: 0 !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card .bll-quick-links-title {{
+            display: block !important;
+            margin: 0 !important;
+            padding: 0 0 2px 0 !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-about_quick_links_card .st-key-about_quick_links_row {{
+            margin-top: 2px !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel']:not(:has(.st-key-dash_top_row, #configured-divisions-overview, .st-key-capacity_plain_english)):not(:first-of-type):not(:first-of-type):not(:first-of-type):not(:first-of-type) .st-key-audit_rollover_card {{
+            padding-left: 10px !important;
+            padding-right: 10px !important;
+        }}
+
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel'] .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope {{
+            gap: 5px !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel'] .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope .st-key-admin_branding_card {{
+            row-gap: 5px !important;
+            padding-top: 8px !important;
+            padding-bottom: 8px !important;
+        }}
+        html body [data-testid='stMainBlockContainer'] [data-testid='stTabs'] [role='tabpanel'] .st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope.st-key-admin_tab_scope :is(.st-key-admin_add_user_card,.st-key-admin_reset_pw_card,.st-key-admin_active_card,.st-key-admin_delete_card) {{
+            padding-top: 6px !important;
+            padding-bottom: 6px !important;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -2893,7 +3488,7 @@ def _render_season_inputs_tab() -> None:
                 "per-league Special Events (e.g. Moms Weekend — one row per league with its own standings toggle), "
                 "and Rice Day."
             )
-            st.markdown("**Pre-Season Scrimmages (optional) (0–3 per team)**")
+            st.markdown('<h4 class="bll-subsection-title">Pre-Season Scrimmages (optional) (0–3 per team)</h4>', unsafe_allow_html=True)
             div_codes_list = [d.code for d in cfg.divisions]
             scrim_by_code = {sr.league.upper(): sr for sr in (cfg.scrimmages or [])}
             scrim_rows = []
@@ -2918,7 +3513,7 @@ def _render_season_inputs_tab() -> None:
                 key="season_inputs_scrimmages_editor",
              optional_columns=list(scrim_df.columns) )
 
-            st.markdown("**Special Events (optional) (one row per league per event)**")
+            st.markdown('<h4 class="bll-subsection-title">Special Events (optional) (one row per league per event)</h4>', unsafe_allow_html=True)
             se_rows = [
                 {
                     "Event Name": se.event_name,
@@ -2948,7 +3543,7 @@ def _render_season_inputs_tab() -> None:
                 key="season_inputs_special_events_editor",
              optional_columns=list(se_df.columns) )
 
-            st.markdown("**Rice Day (optional)**")
+            st.markdown('<h4 class="bll-subsection-title">Rice Day (optional)</h4>', unsafe_allow_html=True)
             rd = cfg.rice_day or RiceDayConfig()
             rc1, rc2, rc3 = st.columns(3)
             rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled")
@@ -3098,7 +3693,7 @@ def _render_season_inputs_tab() -> None:
             else:
                 st.caption("No multi-team coaches configured yet.")
 
-            st.markdown("**Add / Update Multi-Team Coach (optional)**")
+            st.markdown('<h4 class="bll-subsection-title">Add / Update Multi-Team Coach (optional)</h4>', unsafe_allow_html=True)
             new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input")
             new_coach_teams = st.multiselect(
                 "Assigned Teams (optional) (pick 2+)",
@@ -4284,11 +4879,14 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
 
 def _branding_preview(slot, caption_none: str) -> None:
     if slot is None:
-        st.caption(caption_none)
+        st.markdown(
+            f'<div class="bll-admin-thumb bll-admin-thumb-empty" title="{html.escape(caption_none, quote=True)}">'
+            f'{html.escape("None")}</div>',
+            unsafe_allow_html=True,
+        )
         return
     st.markdown(
-        f'<img src="{slot[0]}" alt="{html.escape(slot[1], quote=True)}" '
-        'style="height:64px; width:auto; max-width:100%; object-fit:contain; display:block; margin:2px 0 4px 0;" />',
+        f'<div class="bll-admin-thumb"><img src="{slot[0]}" alt="{html.escape(slot[1], quote=True)}" /></div>',
         unsafe_allow_html=True,
     )
 
@@ -4312,39 +4910,44 @@ def _render_admin_branding_card() -> None:
     nonce = int(st.session_state.get("_branding_upload_nonce", 0))
     with st.container(border=True, key="admin_branding_card"):
         st.subheader("League Branding")
-        st.caption(
-            "Set the league name, brand color, and logos once for the whole app. "
-            "Changes appear on the login page and on every tab."
-        )
-        c1, c2, c3 = st.columns(3, gap="medium")
+        st.caption("Applies to the login page and every tab once saved.")
+        c1, c2, c3 = st.columns([1.1, 1, 1], gap="small")
         with c1:
-            st.markdown("**League Name & Brand Color**")
-            name = st.text_input("League Name", value=b["league_name"], key="admin_brand_league_name")
-            color = st.color_picker("Brand Color", value=b["brand_color"], key="admin_brand_color")
-            st.caption("League Name appears on the login page, the upper-left sidebar, and the page header.")
-        with c2:
-            st.markdown("**Slot 1: League Logo**")
-            logo_file = st.file_uploader(
-                "League Logo (PNG, JPG, WEBP)",
-                type=["png", "jpg", "jpeg", "webp"],
-                key=f"admin_league_logo_upload_{nonce}",
-            )
-            _branding_preview(_branding_league_logo(b), "No league logo (hidden).")
-            clear_logo = st.button("Clear League Logo", key="admin_clear_league_logo")
-        with c3:
-            st.markdown("**Slot 2: Upper-Left Corner / App Icon (optional)**")
-            icon_file = st.file_uploader(
-                "Corner / App Icon (PNG, JPG, WEBP)",
-                type=["png", "jpg", "jpeg", "webp"],
-                key=f"admin_corner_icon_upload_{nonce}",
-            )
-            _branding_preview(_branding_corner_icon(b), "No upper-left icon.")
-            st.caption("Replaces the calendar icon in the upper-left of the login page and every tab. Leave blank to show no upper-left icon.")
-            clear_icon = st.button("Clear Corner Icon", key="admin_clear_corner_icon")
+            with st.container(horizontal=True, wrap=False, gap="small", key="admin_brand_identity"):
+                name = st.text_input(
+                    "League Name", value=b["league_name"], key="admin_brand_league_name",
+                    help="Appears on the login page, the upper-left sidebar, and the page header.",
+                )
+                color = st.color_picker("Brand Color", value=b["brand_color"], key="admin_brand_color")
+            with st.container(horizontal=True, wrap=False, gap="small", key="admin_brand_actions"):
+                save = st.button("Save Branding", type="primary", key="admin_save_branding", width="stretch")
+                reset = st.button("Reset", key="admin_reset_branding", width="stretch")
 
-        a1, a2, _ = st.columns([1, 1.4, 2.6], gap="small")
-        save = a1.button("Save Branding", type="primary", key="admin_save_branding", width="stretch")
-        reset = a2.button("Reset to Default BLL Branding", key="admin_reset_branding", width="stretch")
+        def logo_controls(slot, key, preview, none_text, label, help_text):
+            with st.container(horizontal=True, wrap=False, vertical_alignment="center", gap="small",
+                              key=f"admin_{key}_controls"):
+                _branding_preview(preview, none_text)
+                uploaded = st.file_uploader(
+                    label, type=["png", "jpg", "jpeg", "webp"],
+                    key=f"{slot}_{nonce}", label_visibility="collapsed", help=help_text,
+                )
+                clear = st.button("Clear", key=f"admin_clear_{key}")
+            return uploaded, clear
+
+        with c2:
+            st.markdown('<h5 class="bll-minor-title">League Logo</h5>', unsafe_allow_html=True)
+            logo_file, clear_logo = logo_controls(
+                "admin_league_logo_upload", "league_logo", _branding_league_logo(b),
+                "No league logo (hidden).", "League Logo", "PNG, JPG, or WEBP.",
+            )
+        with c3:
+            st.markdown('<h5 class="bll-minor-title">Upper-Left Corner Icon (optional)</h5>', unsafe_allow_html=True)
+            icon_file, clear_icon = logo_controls(
+                "admin_corner_icon_upload", "corner_icon", _branding_corner_icon(b),
+                "No upper-left icon.", "Corner / App Icon",
+                "PNG, JPG, or WEBP. Replaces the upper-left icon on the login page and every tab. "
+                "Leave cleared to show no upper-left icon.",
+            )
 
     who = _user_label(_current_user())
     try:
@@ -4405,99 +5008,106 @@ def _render_admin_tab() -> None:
     if me.get("role") != "admin":
         st.error("Admin access required.")
         return
+    with st.container(key="admin_tab_scope"):
+        _render_admin_tab_content(me)
+
+
+def _render_admin_tab_content(me: Dict[str, Any]) -> None:
     _render_admin_branding_card()
     with st.container(border=True, key="admin_users_card"):
         st.subheader("Admin — Authorized BLL Users")
-        st.caption(
-            "Manage the allowlist of authorized users (typically 5–8 BLL schedulers). "
-            "Passwords are stored only as salted PBKDF2-SHA256 hashes."
-        )
-    if me.get("auth_disabled"):
-        st.info("Authentication is disabled in this local session (BLL_AUTH_DISABLED=1). "
-                "Accounts managed here apply when the app runs with authentication enabled.")
+        st.caption("Users allowed to sign in. Passwords are stored only as salted PBKDF2-SHA256 hashes.")
+        if me.get("auth_disabled"):
+            st.info("Authentication is disabled in this local session (BLL_AUTH_DISABLED=1). "
+                    "Accounts managed here apply when the app runs with authentication enabled.")
 
-    users = auth.list_users()
-    if users:
-        st.dataframe(
-            pd.DataFrame([
-                {
-                    "Email": u["email"],
-                    "Name": u["name"],
-                    "Role": u["role"],
-                    "Active": u["active"],
-                    "Created (CPT)": audit.format_central_prevailing_time(u["created_at"]),
-                    "Last Login (CPT)": audit.format_central_prevailing_time(u["last_login_at"]) or "—",
-                }
-                for u in users
-            ]),
-            width="stretch",
-            hide_index=True,
-        )
-    else:
-        st.info("No user accounts yet.")
+        users = auth.list_users()
+        if users:
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "Email": u["email"],
+                        "Name": u["name"],
+                        "Role": u["role"],
+                        "Active": u["active"],
+                        "Created (CPT)": audit.format_central_prevailing_time(u["created_at"]),
+                        "Last Login (CPT)": audit.format_central_prevailing_time(u["last_login_at"]) or "—",
+                    }
+                    for u in users
+                ]),
+                width="stretch",
+                hide_index=True,
+                row_height=26,
+                key="admin_users_table",
+            )
+        else:
+            st.info("No user accounts yet.")
 
-    with st.expander("Add a New User", expanded=not users):
-        with st.form("admin_add_user", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            new_email = c1.text_input("Email")
-            new_name = c2.text_input("Name")
-            c3, c4 = st.columns(2)
-            new_pw = c3.text_input("Temporary Password", type="password",
-                                   help=f"At least {auth.MIN_PASSWORD_LENGTH} characters.")
-            new_role = c4.selectbox("Role", ["scheduler", "admin"])
-            if st.form_submit_button("Add User", type="primary"):
+    emails = [u["email"] for u in users]
+    col_add, col_reset, col_toggle, col_delete = st.columns(4, gap="small")
+    with col_add:
+        with st.container(border=True, key="admin_add_user_card"):
+            st.markdown("#### Add Authorized User")
+            with st.form("admin_add_user", clear_on_submit=True, border=False):
+                new_email = st.text_input("Email")
+                new_name = st.text_input("Name")
+                new_pw = st.text_input("Temporary Password", type="password",
+                                       help=f"Temporary password: at least {auth.MIN_PASSWORD_LENGTH} characters.")
+                new_role = st.selectbox("Role", ["scheduler", "admin"])
+                if st.form_submit_button("Add User", type="primary", width="stretch"):
+                    try:
+                        auth.create_user(new_email, new_name, new_pw, new_role)
+                        _log_audit("user_managed", f"Added user {auth.normalize_email(new_email)} ({new_role}).", {"op": "add", "target": auth.normalize_email(new_email), "role": new_role})
+                        st.success(f"Added {auth.normalize_email(new_email)} as {new_role}.")
+                        st.rerun()
+                    except AuthError as exc:
+                        st.error(str(exc))
+
+    if not users:
+        return
+
+    with col_reset:
+        with st.container(border=True, key="admin_reset_pw_card"):
+            st.markdown("#### Reset a Password")
+            with st.form("admin_reset_pw", clear_on_submit=True, border=False):
+                target = st.selectbox("User", emails, key="admin_reset_target")
+                pw = st.text_input("New Password", type="password")
+                if st.form_submit_button("Reset Password", width="stretch"):
+                    try:
+                        auth.reset_password(target, pw)
+                        _log_audit("user_managed", f"Reset password for {target}.", {"op": "reset_password", "target": target})
+                        st.success(f"Password reset for {target}.")
+                    except AuthError as exc:
+                        st.error(str(exc))
+
+    with col_toggle:
+        with st.container(border=True, key="admin_active_card"):
+            st.markdown("#### Activate / Deactivate")
+            target2 = st.selectbox("User", emails, key="admin_active_target")
+            rec = next(u for u in users if u["email"] == target2)
+            st.caption(f"Currently **{'active' if rec['active'] else 'inactive'}** · role **{rec['role']}**")
+            label = "Deactivate User" if rec["active"] else "Activate User"
+            if st.button(label, key="admin_active_btn", width="stretch"):
                 try:
-                    auth.create_user(new_email, new_name, new_pw, new_role)
-                    _log_audit("user_managed", f"Added user {auth.normalize_email(new_email)} ({new_role}).", {"op": "add", "target": auth.normalize_email(new_email), "role": new_role})
-                    st.success(f"Added {auth.normalize_email(new_email)} as {new_role}.")
+                    auth.set_user_active(target2, not rec["active"])
+                    _log_audit("user_managed", f"Set user {target2} active={not rec['active']}.", {"op": "toggle_active", "target": target2, "active": not rec["active"]})
                     st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
 
-    if not users:
-        return
-    emails = [u["email"] for u in users]
-
-    col_reset, col_toggle = st.columns(2)
-    with col_reset:
-        st.markdown("#### Reset a Password")
-        with st.form("admin_reset_pw", clear_on_submit=True):
-            target = st.selectbox("User", emails, key="admin_reset_target")
-            pw = st.text_input("New Password", type="password")
-            if st.form_submit_button("Reset Password"):
+    with col_delete:
+        with st.container(border=True, key="admin_delete_card"):
+            st.markdown("#### Remove a User")
+            target3 = st.selectbox("User", emails, key="admin_delete_target")
+            confirm = st.checkbox("Confirm removal", key="admin_delete_confirm")
+            if st.button("Remove User", key="admin_delete_btn", disabled=not confirm, width="stretch"):
                 try:
-                    auth.reset_password(target, pw)
-                    _log_audit("user_managed", f"Reset password for {target}.", {"op": "reset_password", "target": target})
-                    st.success(f"Password reset for {target}.")
+                    auth.delete_user(target3)
+                    _log_audit("user_managed", f"Removed user {target3}.", {"op": "delete", "target": target3})
+                    st.success(f"Removed {target3}.")
+                    st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
-
-    with col_toggle:
-        st.markdown("#### Activate / Deactivate")
-        target2 = st.selectbox("User", emails, key="admin_active_target")
-        rec = next(u for u in users if u["email"] == target2)
-        st.caption(f"Currently **{'active' if rec['active'] else 'inactive'}** · role **{rec['role']}**")
-        label = "Deactivate User" if rec["active"] else "Activate User"
-        if st.button(label, key="admin_active_btn"):
-            try:
-                auth.set_user_active(target2, not rec["active"])
-                _log_audit("user_managed", f"Set user {target2} active={not rec['active']}.", {"op": "toggle_active", "target": target2, "active": not rec["active"]})
-                st.rerun()
-            except AuthError as exc:
-                st.error(str(exc))
-
-    st.markdown("#### Remove a User")
-    r1, r2 = st.columns([2, 1])
-    target3 = r1.selectbox("User", emails, key="admin_delete_target")
-    confirm = r2.checkbox("Confirm removal", key="admin_delete_confirm")
-    if st.button("Remove User", key="admin_delete_btn", disabled=not confirm):
-        try:
-            auth.delete_user(target3)
-            _log_audit("user_managed", f"Removed user {target3}.", {"op": "delete", "target": target3})
-            st.success(f"Removed {target3}.")
-            st.rerun()
-        except AuthError as exc:
-            st.error(str(exc))
 
 
 def _page_icon():

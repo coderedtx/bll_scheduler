@@ -560,9 +560,9 @@ def _assert_about_tab(at) -> None:
 
     link_labels = [getattr(b, "label", None) for b in at.get("link_button")]
     for label in [
-        "BLL Scheduling Guidelines (Google Drive)",
-        "Season Configuration Spreadsheet (Google Drive)",
-        "Scheduling App Shared Folder (Google Drive)",
+        "BLL Scheduling Guidelines",
+        "Season Configuration Spreadsheet",
+        "Scheduling App Shared Folder",
     ]:
         assert label in link_labels, f"Missing Quick Link {label!r} in {link_labels}"
 

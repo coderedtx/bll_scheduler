@@ -140,8 +140,10 @@ def test_dynamic_league_name_propagates_to_sidebar_header_and_login(monkeypatch)
     assert "Brand Color (optional)" not in [w.label for w in at.color_picker]
     assert "League Branding" in [s.value for s in at.subheader]
     labels = [b.label for b in at.button]
-    for lab in ("Save Branding", "Reset to Default BLL Branding", "Clear League Logo", "Clear Corner Icon"):
-        assert lab in labels, lab
+    assert {"admin_save_branding": "Save Branding", "admin_reset_branding": "Reset",
+            "admin_clear_league_logo": "Clear", "admin_clear_corner_icon": "Clear"}.items() <= {
+            b.key: b.label for b in at.button
+        }.items()
     expanders = [e.label for e in at.expander]
     assert "1. Season Name & Dates" in expanders and "1. League Branding & Season Dates" not in expanders
 

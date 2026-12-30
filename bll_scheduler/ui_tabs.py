@@ -10,6 +10,7 @@ Streamlit UI tab renderers for v2 features:
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 import math
 import re
 import uuid
@@ -440,8 +441,28 @@ render_whatif_tab = render_assistant_tab
 AUDIT_TABLE_ROW_HEIGHT = 24
 
 
+@lru_cache(maxsize=1)
+def _audit_font():
+    from pathlib import Path
+    try:
+        from PIL import ImageFont
+        for candidate in (
+            "/usr/share/fonts/truetype/sand-box/custom/Source Sans Pro/SourceSansPro-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ):
+            if Path(candidate).exists():
+                return ImageFont.truetype(candidate, 14)
+    except Exception:
+        pass
+    return None
+
+
 def _audit_text_width(value: Any) -> float:
     """Estimate rendered text width at the Audit Log's 14px font size."""
+    font = _audit_font()
+    if font is not None:
+        return float(font.getlength(str(value)))
     width = 0.0
     for ch in str(value):
         if ch in "ilI.,:;!|' ":
@@ -572,21 +593,26 @@ def _render_audit_rollover_card(season_id: str, user: Dict[str, Any]) -> None:
 
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     """Render the Season-Scoped Audit Log tab."""
-    with st.container(border=True, key="audit_log_card"):
-        st.subheader(f"Season Audit Log — `{season_id}`")
-        st.caption("Tracks who changed the configuration, solved schedules, ran rainouts, published guidelines, or sent emails for this season.")
-
     entries = audit.load_audit_log(season_id, newest_first=True)
+    with st.container(border=True, key="audit_log_card"):
+        if entries:
+            audit_heading, f3 = st.columns([5, 1], gap="small", vertical_alignment="center")
+        else:
+            audit_heading = st.container(border=False, gap=None)
+        with audit_heading:
+            st.subheader("Season Audit Log — " + str(season_id))
+            st.caption("Tracks who changed the configuration, solved schedules, ran rainouts, published guidelines, or sent emails for this season.")
+
     if not entries:
         st.info("No audit entries recorded for this season yet. Actions you take (saving Season Inputs, generating schedules, applying rainouts, etc.) will appear here automatically.")
         if user.get("role") == "admin":
-            _, empty_right = st.columns([2, 3])
+            _, empty_right = st.columns([75, 25], gap="small")
             with empty_right:
                 _render_audit_rollover_card(season_id, user)
     else:
         users_avail = sorted({(e.get("user_name") or e.get("user_email") or "Unknown") for e in entries})
         actions_avail = sorted({str(e.get("action") or "") for e in entries})
-        f1, f2, f3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+        f1, f2 = st.columns([75, 25], gap="small", vertical_alignment="bottom")
         sel_users = f1.multiselect("Filter by User", users_avail, default=users_avail, key="audit_filter_users")
         sel_actions = f2.multiselect("Filter by Action", actions_avail, default=actions_avail, key="audit_filter_actions")
 
@@ -617,40 +643,43 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
         shared_rows = main_rows + detail_rows
 
         if user.get("role") == "admin":
-            _, body_right = st.columns([2, 3])
+            body_left, body_right = st.columns([75, 25], gap="small", vertical_alignment="top")
             with body_right:
                 _render_audit_rollover_card(season_id, user)
-        with st.container(key="audit_log_tables"):
-            st.html(
-                """<style>
-                .st-key-audit_log_tables .bll-audit-diffs-heading {
-                    font-family: "Source Sans", sans-serif !important;
-                    font-size: 14px !important;
-                    font-weight: 400 !important;
-                    color: rgba(47, 45, 43, 0.7) !important;
-                    line-height: 1.25 !important;
-                    letter-spacing: normal !important;
-                    margin: 0 !important;
-                    padding: 0 !important;
-                }
-                </style>"""
-            )
-            _render_audit_table(
-                main_rows,
-                ["Timestamp (CPT)", "User", "Action", "Summary"],
-                "audit_main_table",
-                shared_rows,
-            )
-            st.html('<div class="bll-audit-diffs-heading" role="heading" aria-level="4">Detailed Change Diffs</div>')
-            if detail_rows:
+        else:
+            body_left = st.container(key="audit_log_nonadmin")
+        with body_left:
+            with st.container(key="audit_log_tables"):
+                st.html(
+                    """<style>
+                    .st-key-audit_log_tables .bll-audit-diffs-heading {
+                        font-family: "Source Sans", sans-serif !important;
+                        font-size: 14px !important;
+                        font-weight: 400 !important;
+                        color: rgba(47, 45, 43, 0.7) !important;
+                        line-height: 1.25 !important;
+                        letter-spacing: normal !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                    }
+                    </style>"""
+                )
                 _render_audit_table(
-                    detail_rows,
-                    ["Timestamp (CPT)", "User", "Field", "Before", "After"],
-                    "audit_details_table",
+                    main_rows,
+                    ["Timestamp (CPT)", "User", "Action", "Summary"],
+                    "audit_main_table",
                     shared_rows,
                 )
-            else:
-                st.caption("No structured changes recorded for the selected audit entries.")
+                st.html('<div class="bll-audit-diffs-heading" role="heading" aria-level="4">Detailed Change Diffs</div>')
+                if detail_rows:
+                    _render_audit_table(
+                        detail_rows,
+                        ["Timestamp (CPT)", "User", "Field", "Before", "After"],
+                        "audit_details_table",
+                        shared_rows,
+                    )
+                else:
+                    st.caption("No structured changes recorded for the selected audit entries.")
 
     archives = audit.list_audit_archives(season_id)
     if archives:
@@ -936,7 +965,7 @@ def _about_group_label(text: str) -> None:
     import html
 
     st.markdown(
-        f'<p style="margin:0.55rem 0 0.2rem 0; font-weight:700; color:{ABOUT_RED};">{html.escape(text)}</p>',
+        f'<p class="bll-about-group" style="margin:0.55rem 0 0.2rem 0;">{html.escape(text)}</p>',
         unsafe_allow_html=True,
     )
 
@@ -968,13 +997,14 @@ def render_about_tab(
     """Render the About the Scheduler tab: Quick Links first, then overview and constraints as tables."""
     with st.container(border=True, key="about_quick_links_card"):
         st.markdown(
-            f'<p style="margin:0 0 0.35rem 0; font-weight:700; color:{ABOUT_RED};">Quick Links</p>',
+            '<p class="bll-quick-links-title" style="margin:0;">Quick Links</p>',
             unsafe_allow_html=True,
         )
-        q1, q2, q3 = st.columns(3, gap=None)
-        q1.link_button("BLL Scheduling Guidelines (Google Drive)", ABOUT_GUIDELINES_URL, width="stretch")
-        q2.link_button("Season Configuration Spreadsheet (Google Drive)", ABOUT_SPREADSHEET_URL, width="stretch")
-        q3.link_button("Scheduling App Shared Folder (Google Drive)", ABOUT_SHARED_FOLDER_URL, width="stretch")
+        with st.container(key="about_quick_links_row"):
+            q1, q2, q3 = st.columns(3, gap=None)
+            q1.link_button("BLL Scheduling Guidelines", ABOUT_GUIDELINES_URL, width="stretch")
+            q2.link_button("Season Configuration Spreadsheet", ABOUT_SPREADSHEET_URL, width="stretch")
+            q3.link_button("Scheduling App Shared Folder", ABOUT_SHARED_FOLDER_URL, width="stretch")
 
     _about_heading("About the Bellaire Little League Scheduler")
     st.markdown(ABOUT_INTRO)
