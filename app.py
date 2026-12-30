@@ -820,6 +820,12 @@ def _inject_brand_css(primary_color: str) -> None:
             margin-bottom: -15.35px !important;
             flex-shrink: 0;
         }}
+        html body [data-testid="stMainBlockContainer"] h3#configured-divisions-overview,
+        html body [data-testid="stMainBlockContainer"] .bll-header h2 {{
+            font-family: "Oswald", "Arial Narrow", sans-serif !important;
+            font-weight: 500 !important;
+            letter-spacing: 0.02em !important;
+        }}
         .about-table {{
             border-collapse: collapse;
             width: 100%;
