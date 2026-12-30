@@ -773,7 +773,10 @@ def _inject_brand_css(primary_color: str) -> None:
             border-left: 5px solid {color} !important;
             background: rgba(212, 32, 46, 0.04);
             border-radius: 10px;
-            max-height: 220px !important;
+            height: 296px !important;
+            min-height: 296px !important;
+            max-height: 296px !important;
+            flex-shrink: 0 !important;
             overflow-y: auto !important;
             padding: 8px 12px !important;
             scrollbar-width: thin;
@@ -799,6 +802,23 @@ def _inject_brand_css(primary_color: str) -> None:
         .st-key-capacity_plain_english ul {{
             margin: 0.15rem 0 0.2rem 0 !important;
             padding-left: 1.2rem !important;
+        }}
+        /* Configured Divisions Overview: align labels with its table and leave a 3mm gap. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stHeading"]:has(h3#configured-divisions-overview),
+        html body [data-testid="stMainBlockContainer"] [data-testid="stHeading"]:has(h3#configured-divisions-overview) [data-testid="stMarkdownContainer"],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stHeading"]:has(h3#configured-divisions-overview) [data-testid="stHeadingWithActionElements"],
+        html body [data-testid="stMainBlockContainer"] h3#configured-divisions-overview,
+        html body [data-testid="stMainBlockContainer"] [data-testid="stElementContainer"]:has(> [data-testid="stHeading"] h3#configured-divisions-overview) + [data-testid="stElementContainer"] [data-testid="stCaptionContainer"],
+        html body [data-testid="stMainBlockContainer"] [data-testid="stElementContainer"]:has(> [data-testid="stHeading"] h3#configured-divisions-overview) + [data-testid="stElementContainer"] [data-testid="stCaptionContainer"] p {{
+            text-align: left !important;
+            margin-left: 0 !important;
+            padding-left: 0 !important;
+            align-self: flex-start;
+            width: 100%;
+        }}
+        html body [data-testid="stMainBlockContainer"] [data-testid="stElementContainer"]:has(> [data-testid="stHeading"] h3#configured-divisions-overview) + [data-testid="stElementContainer"] {{
+            margin-bottom: -15.35px !important;
+            flex-shrink: 0;
         }}
         .about-table {{
             border-collapse: collapse;
