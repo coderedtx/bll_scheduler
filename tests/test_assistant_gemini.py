@@ -26,8 +26,8 @@ def test_gemini_detection_and_model_override(monkeypatch):
     cfg = assistant.is_llm_configured()
     assert cfg["configured"] is True
     assert cfg["provider"] == "gemini"
-    assert cfg["model"] == "gemini-2.5-flash"
-    assert "generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent" in cfg["endpoint"]
+    assert cfg["model"] == "gemini-3.5-flash-lite"
+    assert "generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent" in cfg["endpoint"]
 
     monkeypatch.setenv("BLL_GEMINI_MODEL", "gemini-2.5-pro")
     cfg2 = assistant.is_llm_configured()
@@ -40,6 +40,7 @@ def test_session_key_override_infers_provider(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
     assert assistant.is_llm_configured(api_key_override="AIza12345")["provider"] == "gemini"
+    assert assistant.is_llm_configured(api_key_override="AQ.Ab8test")["provider"] == "gemini"
     assert assistant.is_llm_configured(api_key_override="xai-12345")["provider"] == "xai"
     assert assistant.is_llm_configured(api_key_override="sk-12345")["provider"] == "openai"
 
@@ -74,7 +75,7 @@ def test_gemini_request_payload_and_response_parsing(monkeypatch):
         )
 
     assert ans["mode"] == "llm_gemini"
-    assert ans["model"] == "gemini-2.5-flash"
+    assert ans["model"] == "gemini-3.5-flash-lite"
     assert ans["answer"] == "Field 1 has 4 open slots."
     assert "key=AIza-secret-123" in captured["url"]
     assert "systemInstruction" in captured["body"]

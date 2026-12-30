@@ -318,7 +318,7 @@ def render_assistant_tab(
                         "Session API key",
                         value=session_api_key,
                         type="password",
-                        placeholder="AIza... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
+                        placeholder="AIza... / AQ.... (Gemini), xai-... (Grok), or sk-... (OpenAI)",
                         key="ask_scheduler_api_key_input",
                     )
                     kc1, kc2 = st.columns(2)

@@ -43,7 +43,7 @@ _STOPWORDS = {
 def _infer_provider_from_key(api_key: str) -> str:
     """Infer LLM provider from an API key prefix."""
     k = (api_key or "").strip()
-    if k.startswith("AIza"):
+    if k.startswith(("AIza", "AQ.")):
         return "gemini"
     if k.startswith("xai-"):
         return "xai"
@@ -57,7 +57,7 @@ def _provider_config(provider: str) -> Dict[str, Any]:
         model = (
             os.environ.get("BLL_GEMINI_MODEL", "").strip()
             or os.environ.get("BLL_LLM_MODEL", "").strip()
-            or "gemini-2.5-flash"
+            or "gemini-3.5-flash-lite"
         )
         return {
             "configured": True,
