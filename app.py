@@ -308,7 +308,7 @@ def _inject_brand_css(primary_color: str) -> None:
             border-radius: 12px;
             margin-top: 0.15rem;
         }}
-        /* The conversation pane uses the extra 2 cm opened above the account footer. */
+        /* Ask the Scheduler card spacing. */
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
             padding: 10px 9px 10px 9px !important;
             gap: 6px !important;
@@ -398,12 +398,11 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stSidebar"] .st-key-ask_scheduler_header .st-key-ask_scheduler_clear button:disabled {{
             opacity: 0.4;
         }}
-        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation,
-        .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation {{
-            flex: 0 0 455px !important;
-            height: 455px !important;
-            min-height: 455px !important;
-            max-height: 455px !important;
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation {{
+            flex: 1 1 0px !important;
+            height: 0px !important;
+            min-height: 120px !important;
+            max-height: none !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
             padding: 4px 3px 4px 2px !important;
@@ -633,10 +632,36 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
             width: 100% !important;
         }}
+        /* Give the conversation only the space left after branding, controls, and the account footer. */
+        [data-testid="stSidebarContent"]:has(.st-key-ask_scheduler_conversation) {{
+            display: flex !important;
+            flex-direction: column !important;
+        }}
+        [data-testid="stSidebarContent"]:has(.st-key-ask_scheduler_conversation) > [data-testid="stSidebarHeader"] {{
+            flex-shrink: 0 !important;
+        }}
+        [data-testid="stSidebarUserContent"]:has(.st-key-ask_scheduler_conversation) {{
+            padding-bottom: 20px !important;
+            box-sizing: border-box !important;
+        }}
+        [data-testid="stSidebarUserContent"]:has(.st-key-ask_scheduler_conversation),
+        [data-testid="stSidebarUserContent"]:has(.st-key-ask_scheduler_conversation) > div:has(> [data-testid="stVerticalBlock"] > div > .st-key-ask_the_scheduler_card),
+        [data-testid="stSidebarUserContent"]:has(.st-key-ask_scheduler_conversation) > div > [data-testid="stVerticalBlock"]:has(> div > .st-key-ask_the_scheduler_card),
+        [data-testid="stSidebar"] div:has(> .st-key-ask_the_scheduler_card),
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card,
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card > div:has(> .st-key-ask_scheduler_conversation) {{
-            height: 455px !important;
-            min-height: 455px !important;
-            flex: 0 0 455px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            flex: 1 1 0px !important;
+            height: 0px !important;
+            min-height: auto !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card > :not(:has(> .st-key-ask_scheduler_conversation)),
+        [data-testid="stSidebarUserContent"]:has(.st-key-ask_scheduler_conversation) > div > [data-testid="stVerticalBlock"]:has(> div > .st-key-ask_the_scheduler_card) > :not(:has(> .st-key-ask_the_scheduler_card)) {{
+            flex-shrink: 0 !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card > div:has(> .st-key-ask_scheduler_conversation) {{
+            min-height: 120px !important;
         }}
 
         /* Standardized Dashboard top row. */
