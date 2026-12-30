@@ -116,15 +116,21 @@ def _inject_brand_css(primary_color: str) -> None:
             font-family: 'Oswald', 'Arial Narrow', sans-serif !important;
             font-weight: 500 !important;
             font-size: 1.42rem !important;
-            line-height: 1.18 !important;
+            line-height: 1.3 !important;
             letter-spacing: 0.02em !important;
             text-align: center !important;
             color: #1f1f1f !important;
-            margin: 2px 0 3px 0 !important;
+            margin: 6px 0 6px 0 !important;
             padding: 0 !important;
         }}
         .bll-sidebar-brand-sub {{
             text-align: center !important;
+        }}
+        html body [data-testid="stSidebar"] .bll-sidebar-brand-sub {{
+            line-height: 1.4 !important;
+        }}
+        html body [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> .bll-sidebar-brand-title) {{
+            margin-bottom: 0 !important;
         }}
         /* Global override: NO heavy solid-red filled buttons anywhere — use soft ATS blush fill */
         .stButton > button[kind="primary"],
