@@ -778,7 +778,7 @@ def _inject_brand_css(primary_color: str) -> None:
             max-height: 296px !important;
             flex-shrink: 0 !important;
             overflow-y: auto !important;
-            padding: 8px 12px !important;
+            padding: 12px 16px !important;
             scrollbar-width: thin;
             scrollbar-color: {color} rgba(0, 0, 0, 0.08);
         }}
@@ -793,14 +793,35 @@ def _inject_brand_css(primary_color: str) -> None:
             background: rgba(0, 0, 0, 0.05);
             border-radius: 6px;
         }}
-        .st-key-capacity_plain_english p,
-        .st-key-capacity_plain_english li {{
-            font-size: 0.85rem !important;
-            line-height: 1.35 !important;
-            margin-bottom: 0.15rem !important;
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english {{
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 6px !important;
         }}
-        .st-key-capacity_plain_english ul {{
-            margin: 0.15rem 0 0.2rem 0 !important;
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english > * {{
+            flex: 0 0 auto !important;
+            height: auto !important;
+            min-height: max-content !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english :is([data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"], [data-testid="stMarkdown"], [data-testid="stMarkdown"] > div) {{
+            height: auto !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english p,
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english li {{
+            font-size: 0.85rem !important;
+            line-height: 1.45 !important;
+            margin: 0 !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english li + li {{
+            margin-top: 6px !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-capacity_plain_english ul {{
+            margin: 0 !important;
             padding-left: 1.2rem !important;
         }}
         /* Configured Divisions Overview: align labels with its table and leave a 3mm gap. */
