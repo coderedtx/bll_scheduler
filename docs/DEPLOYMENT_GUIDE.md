@@ -103,14 +103,14 @@ One-time setup (about a minute):
 6. In Render, open the `bll-scheduler` service -> **Environment** and add:
    - `BLL_GITHUB_TOKEN` = the token from step 5
    - `BLL_GITHUB_REPO` = `coderedtx/bll_scheduler`
-7. Save. Render redeploys. On the Dashboard, open **Solve Options**: it should say **Active engine: Cloud Engine**.
+7. Save. Render redeploys. On the Dashboard, open **Solve Details**: it should say **Active engine: Cloud Engine**.
 
 Optional settings:
 
 - `BLL_SOLVE_MODE` = `auto` (default: cloud when the token and repo are set, otherwise the web server), `remote`, or `local`.
 - `BLL_GITHUB_WORKFLOW` (default `solve_schedule.yml`) and `BLL_GITHUB_REF` (default `main`).
 
-In **Solve Options**, **Run locally on web server** forces a solve on the Render instance, and **Load Recent Cloud Solve** reloads a finished cloud solve if the browser was closed while it was running.
+In **Solve Details**, **Run locally on web server** forces a solve on the Render instance, and **Load Recent Cloud Solve** reloads a finished cloud solve if the browser was closed while it was running.
 
 When the token expires, generate a new one with the same permissions and replace `BLL_GITHUB_TOKEN` in Render. Until then, check **Run locally on web server** only for small seasons, because a full Spring solve can exceed Starter memory.
 

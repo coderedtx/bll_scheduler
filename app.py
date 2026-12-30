@@ -188,6 +188,21 @@ def _inject_brand_css(primary_color: str) -> None:
             border-radius: 12px;
             margin-top: 0.15rem;
         }}
+        /* Give Ask the Scheduler another 2 cm of breathing room and lower the account footer. */
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card {{
+            padding-top: 26px !important;
+            padding-bottom: 26px !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stForm"] {{
+            margin-top: 12px !important;
+            margin-bottom: 12px !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_starter_0 {{
+            margin-top: 12px !important;
+        }}
+        [data-testid="stSidebar"] .st-key-ask_the_scheduler_card [data-testid="stExpander"] {{
+            margin-top: 9px !important;
+        }}
         .ask-scheduler-title {{
             font-size: 1.12rem;
             font-weight: 800;
@@ -210,48 +225,149 @@ def _inject_brand_css(primary_color: str) -> None:
         .st-key-ask_the_scheduler_card .stButton > button[kind="primary"] {{
             color: white;
         }}
-        /* Compact Dashboard top row: status cards + action buttons sharing thicker-left-red rounded outline. */
-        .st-key-dash_top_row .stButton > button,
-        .st-key-dash_top_row [data-testid="stPopover"] button {{
-            border: 1px solid rgba(212, 32, 46, 0.35) !important;
-            border-left: 4px solid {color} !important;
-            border-radius: 10px !important;
-            font-weight: 600 !important;
-            min-height: 2.55rem !important;
-            padding: 0.3rem 0.75rem !important;
+        /* Standardized Dashboard top row. */
+        .st-key-dash_top_row {{
+            container-type: inline-size;
+            gap: 8px !important;
         }}
-        .st-key-dash_top_row .stButton > button[kind="primary"] {{
-            border: 1px solid {color} !important;
-            border-left: 5px solid #8F111B !important;
-            border-radius: 10px !important;
-            background-color: {color} !important;
-            color: #ffffff !important;
+        .st-key-dash_top_row [data-testid="stHorizontalBlock"] {{
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            gap: 0.5cm !important;
         }}
-        .status-card-compact {{
-            border: 1px solid rgba(212, 32, 46, 0.32);
-            border-left: 4px solid {color};
-            border-radius: 10px;
-            padding: 5px 10px;
-            background: rgba(212, 32, 46, 0.03);
-            line-height: 1.25;
-            width: fit-content;
-            max-width: 100%;
+        .st-key-dash_top_row [data-testid="stColumn"] {{
+            --dash-tile-width: min(max(185px, calc((100cqw - 64px) * 0.950 / 6.300)), calc((100cqw - 2cm) / 5));
+            flex: 0 0 var(--dash-tile-width) !important;
+            width: var(--dash-tile-width) !important;
+            min-width: 0 !important;
+            max-width: var(--dash-tile-width) !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }}
+        .st-key-dash_top_row [data-testid="stColumn"] [data-testid="stVerticalBlock"],
+        .st-key-dash_top_row [data-testid="stColumn"] [data-testid="stElementContainer"],
+        .st-key-dash_top_row [data-testid="stMarkdown"],
+        .st-key-dash_top_row [data-testid="stMarkdownContainer"],
+        .st-key-dash_top_row .stButton,
+        .st-key-dash_top_row [data-testid="stPopover"] {{
+            width: 100% !important;
+            margin: 0 !important;
+        }}
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button,
+        .st-key-dash_top_row .status-card-compact {{
+            box-sizing: border-box !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            width: var(--dash-tile-width) !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            height: 64px !important;
+            min-height: 64px !important;
+            max-height: 64px !important;
+            margin: 0 !important;
+            padding: 5px 7px !important;
+            background: #ffffff !important;
+            border: 1px solid #e6c6c9 !important;
+            border-left: 4px solid #D4202E !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+            color: #1f1f1f !important;
+            font-family: inherit;
+            font-size: 0.88rem !important;
+            font-weight: 400 !important;
+            line-height: 1.2 !important;
+            text-align: center !important;
+        }}
+        .status-card-compact .status-label,
+        .status-card-compact .status-main,
+        .status-card-compact .status-sub {{
+            display: block;
+            width: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            line-height: 1.35;
+            font-family: inherit;
         }}
         .status-card-compact .status-label {{
-            font-size: 0.68rem;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: #666;
-            font-weight: 700;
+            font-size: 0.70rem;
+            text-transform: none;
+            letter-spacing: 0;
+            color: #555555;
+            font-weight: 600;
         }}
         .status-card-compact .status-main {{
-            font-size: 0.90rem;
-            font-weight: 700;
+            font-size: 0.88rem;
+            font-weight: 400;
             color: #1f1f1f;
         }}
         .status-card-compact .status-sub {{
-            font-size: 0.75rem;
-            color: #555;
+            display: flex;
+            justify-content: center;
+            gap: 3px;
+            font-size: 0.70rem;
+            color: #555555;
+        }}
+        .status-card-compact .status-sub-text {{
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .status-card-compact .status-sub b {{ font-weight: inherit; }}
+        .status-card-compact .status-master-link {{ flex: 0 0 auto; white-space: nowrap; }}
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button p,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button p {{
+            font-family: inherit !important;
+            font-size: 0.88rem !important;
+            font-weight: 400 !important;
+            color: #1f1f1f !important;
+            line-height: 1.2 !important;
+            margin: 0 !important;
+            white-space: nowrap !important;
+        }}
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button:hover,
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button:active,
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button:focus,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button:hover,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button:focus {{
+            background: #ffffff !important;
+            border-color: #D4202E !important;
+            border-left: 4px solid #D4202E !important;
+            color: #1f1f1f !important;
+        }}
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn.stButton > button,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn.stButton > button:hover,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn.stButton > button:focus,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn.stButton > button p,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button p,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:hover p,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:focus p,
+        .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:active p {{
+            color: #D4202E !important;
+            font-weight: 700 !important;
+        }}
+        .st-key-dash_top_row .st-key-dash_generate_btn button {{
+            background: #ffffff !important;
+            filter: none !important;
+        }}
+        .st-key-dash_load_official_btn button {{
+            min-height: 1.8rem;
+            padding: 2px 10px;
+            font-size: 0.78rem;
+        }}
+        @container (max-width: 720px) {{
+            .st-key-dash_top_row [data-testid="stHorizontalBlock"] {{
+                flex-wrap: wrap !important;
+            }}
+            .st-key-dash_top_row [data-testid="stColumn"] {{
+                --dash-tile-width: min(185px, 100cqw);
+            }}
         }}
         /* Scrollable compact Capacity & Run Notes box so Configured Divisions Overview stays visible above the fold. */
         .st-key-capacity_plain_english {{
@@ -687,7 +803,7 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
                 if time.time() - started > max_wait_sec:
                     status.update(label="The cloud solve is taking longer than expected.", state="error")
                     st.warning(
-                        "The solve is still running. Use **Load Recent Cloud Solve** in Solve Options "
+                        "The solve is still running. Use **Load Recent Cloud Solve** in Solve Details "
                         "to load it once it finishes."
                     )
                     return
@@ -826,9 +942,20 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
         bits.append("0 hard-rule violations" if hard == 0 else f"{hard} violation(s)")
         last_main = html.escape(str(info.get("season_label") or cfg.season_label))
         last_sub = html.escape(" · ".join(bits))
+        compact_last = []
+        if runtime is not None:
+            try:
+                compact_last.append(f"{float(runtime):.1f}s")
+            except Exception:
+                pass
+        compact_last.append(bits[-1])
+        if hard == 0 and compact_last and len(compact_last) > 1:
+            compact_last[-1] = "0 violations"
+        last_compact = html.escape(" · ".join(compact_last))
     else:
         last_main = "Not solved yet"
         last_sub = "Click <b>Generate Schedule</b>"
+        last_compact = last_sub
 
     try:
         active = storage.get_active_season_id()
@@ -837,6 +964,7 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
     official_action = None
     if active:
         meta = _saved_season_meta(active)
+        official_compact_loaded = st.session_state.get("loaded_shared_season") == active
         official_main = html.escape(str(meta.get("season_label") or active))
         bits = [f"saved as '{active}'", f"v{meta.get('version', 1)}"]
         if meta.get("saved_by"):
@@ -862,11 +990,24 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
             official_action = active
     else:
         official_main = "None marked Active"
-        official_sub = "Save &amp; mark Active in <b>Season Inputs</b>"
+        official_sub = "Set Active in <b>Season Inputs</b>"
+
+    if active:
+        official_compact = html.escape(
+            f"Version {meta.get('version', 1)} · " + ("Loaded" if official_compact_loaded else "Not loaded")
+        )
+        if url:
+            official_compact = html.escape(
+                f"v{meta.get('version', 1)} · " + ("Loaded" if official_compact_loaded else "Not loaded")
+            ) + f' · <a href="{html.escape(url)}" target="_blank">Master link</a>'
+    else:
+        official_compact = official_sub
 
     return {
         "last_main": last_main,
         "last_sub": last_sub,
+        "last_compact": last_compact,
+        "official_compact": official_compact,
         "official_main": official_main,
         "official_sub": official_sub,
         "official_action": official_action,
@@ -874,28 +1015,41 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
 
 
 def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] = None) -> None:
-    """Single compact top row: Last Solved, Prevailing Official, Run Capacity Check, Generate Schedule, Solve Options;
+    """Single compact top row: Prevailing Official, Last Solved, Run Capacity Check, Generate Schedule, Solve Details;
     followed by a compact scrollable Capacity & Run Notes box."""
+    import html
+    import re
+
     status = _status_cards_content(cfg, ver)
+
+    def _card(label: str, main: str, sub: str, compact: str) -> str:
+        def plain(value: str) -> str:
+            return html.unescape(re.sub(r"<[^>]+>", "", value))
+
+        tooltip = html.escape(f"{label}: {plain(main)} — {plain(sub)}", quote=True)
+        link = ""
+        sub = compact
+        match = re.search(r" · (<a [^>]*>Master link</a>)", sub)
+        if match:
+            link = match.group(1)
+            sub = sub[:match.start()] + sub[match.end():]
+        link_html = f'<span class="status-master-link">· {link}</span>' if link else ""
+        return (
+            f'<div class="status-card-compact" title="{tooltip}">'
+            f'<div class="status-label">{label}</div>'
+            f'<div class="status-main">{main}</div>'
+            f'<div class="status-sub"><span class="status-sub-text">{sub}</span>{link_html}</div></div>'
+        )
+
     with st.container(key="dash_top_row"):
-        c_last, c_off, c_cap, c_gen, c_opt = st.columns([1.45, 1.55, 1.15, 1.2, 0.95], vertical_alignment="center")
-        c_last.markdown(
-            f'<div class="status-card-compact"><div class="status-label">Last Solved Schedule</div>'
-            f'<div class="status-main">{status["last_main"]}</div>'
-            f'<div class="status-sub">{status["last_sub"]}</div></div>',
-            unsafe_allow_html=True,
-        )
-        c_off.markdown(
-            f'<div class="status-card-compact"><div class="status-label">Prevailing Official Schedule</div>'
-            f'<div class="status-main">{status["official_main"]}</div>'
-            f'<div class="status-sub">{status["official_sub"]}</div></div>',
-            unsafe_allow_html=True,
-        )
+        c_off, c_last, c_cap, c_gen, c_opt = st.columns(5, vertical_alignment="center", gap=None)
+        c_off.markdown(_card("Prevailing Official Schedule", status["official_main"], status["official_sub"], status["official_compact"]), unsafe_allow_html=True)
+        c_last.markdown(_card("Last Solved Schedule", status["last_main"], status["last_sub"], status["last_compact"]), unsafe_allow_html=True)
         run_cap = c_cap.button("Run Capacity Check", key="dash_capacity_btn", width="stretch")
-        gen = c_gen.button("Generate Schedule", type="primary", key="dash_generate_btn", width="stretch")
+        gen = c_gen.button("Generate Schedule", type="secondary", key="dash_generate_btn", width="stretch")
         remote_info = _remote_engine_info()
         remote_ready = bool(remote_info.get("configured"))
-        with c_opt.popover("Solve Options", width="stretch"):
+        with c_opt.popover("Solve Details", width="stretch"):
             polish_sec = st.slider(
                 "Fairness Tuning Time (sec)",
                 min_value=5,

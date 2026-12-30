@@ -33,6 +33,27 @@ def test_dashboard_layout_before_and_after_solve():
         assert "Last Solved Schedule" in text and "Not solved yet" in text
         assert "Prevailing Official Schedule" in text
         assert "Official &amp; Saved Schedules" in [s.value for s in at.subheader] or "Official & Saved Schedules" in [s.value for s in at.subheader]
+        def find_row(node):
+            if getattr(node, "key", None) == "dash_top_row":
+                return node
+            for child in getattr(node, "children", {}).values():
+                found = find_row(child)
+                if found is not None:
+                    return found
+            return None
+
+        row = find_row(at.main)
+        assert row is not None
+        columns = list(list(row.children.values())[0].children.values())
+        assert len(columns) == 5
+        assert "Prevailing Official Schedule" in columns[0].markdown[0].value
+        assert "Last Solved Schedule" in columns[1].markdown[0].value
+        assert columns[2].button[0].label == "Run Capacity Check"
+        assert columns[3].button[0].label == "Generate Schedule"
+        assert columns[3].button[0].proto.type != "primary"
+        popovers = columns[4].get("popover")
+        assert len(popovers) == 1
+        assert popovers[0].proto.popover.label == "Solve Details"
         overview = at.dataframe[0].value
         cols = list(overview.columns)
         assert cols.index("Scheduled Games") == cols.index("Target Games") + 1, cols
