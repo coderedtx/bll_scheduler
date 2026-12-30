@@ -2652,3 +2652,252 @@ def load_generic_spring_sample() -> SeasonConfig:
 
 # Soft and Flex Rules tab (optional). Imported at the bottom so soft_flex can import config helpers.
 from .soft_flex import apply_soft_flex_rules, parse_soft_flex_sheet  # noqa: E402,F401
+
+
+# ---------------------------------------------------------------------------
+# Multi-section CSV export & import (lossless; Excel / Google Sheets friendly)
+# ---------------------------------------------------------------------------
+#
+# One .csv file holds every workbook tab as a section introduced by a marker row
+# ``#SECTION,<SHEET NAME>``. Each section lists the sheet rows exactly as the
+# structured .xlsx export writes them, so a CSV round-trip is as lossless as the
+# workbook round-trip. Loading rebuilds an in-memory workbook and reuses the
+# existing Excel loader.
+
+CSV_SECTION_MARKER = "#SECTION"
+
+# Friendly section aliases accepted on upload (normalized: upper, non-alnum -> _).
+_CSV_SECTION_ALIASES = {
+    "SEASON_SETTINGS": "Season Overview",
+    "SEASON_OVERVIEW": "Season Overview",
+    "DIVISIONS": "Divisions",
+    "TEAMS": "Teams",
+    "BLACKOUTS": "Blackouts",
+    "FLEX_RULES": "Flex Rules",
+    "COACH_ASSIGNMENTS": "Coach Conflicts",
+    "COACH_CONFLICTS": "Coach Conflicts",
+    "FIELDS": "Fields & Rules",
+    "FIELDS_RULES": "Fields & Rules",
+    "SCRIMMAGES_SPECIAL_EVENTS": SCRIMMAGE_SHEET,
+    "SCRIMMAGE_SPECIAL_GAMES": SCRIMMAGE_SHEET,
+    "DATE_WINDOW_RULES": "Date-Window Rules",
+    "SOFT_FLEX_RULES": "Soft and Flex Rules",
+    "SOFT_AND_FLEX_RULES": "Soft and Flex Rules",
+}
+
+
+def _csv_section_to_sheet(name: str) -> str:
+    key = re.sub(r"[^A-Z0-9]+", "_", str(name or "").strip().upper()).strip("_")
+    if key in _CSV_SECTION_ALIASES:
+        return _CSV_SECTION_ALIASES[key]
+    return str(name or "").strip()
+
+
+def _csv_cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.date().isoformat() if (value.hour, value.minute, value.second) == (0, 0, 0) else value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _workbook_bytes_to_csv_bytes(xlsx_bytes: bytes) -> bytes:
+    import csv
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\r\n")
+    for idx, ws in enumerate(wb.worksheets):
+        if idx:
+            writer.writerow([])
+        writer.writerow([CSV_SECTION_MARKER, ws.title])
+        rows = [[_csv_cell_text(v) for v in row] for row in ws.iter_rows(values_only=True)]
+        while rows and not any(c.strip() for c in rows[-1]):
+            rows.pop()
+        for row in rows:
+            while row and not row[-1].strip():
+                row.pop()
+            writer.writerow(row)
+    # UTF-8 BOM so Excel opens the file with the right encoding on double-click.
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def export_config_to_csv_bytes(cfg: SeasonConfig) -> bytes:
+    """Export any SeasonConfig to a multi-section .csv (lossless round-trip with load_config_from_csv_bytes)."""
+    return _workbook_bytes_to_csv_bytes(export_to_workbook(cfg))
+
+
+def _blank_template_workbook_bytes() -> bytes:
+    """Structured workbook with every tab and header row but no season data."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from .soft_flex import SOFT_FLEX_HEADERS, SOFT_FLEX_SHEET
+
+    wb = openpyxl.Workbook()
+    header_fill = PatternFill(start_color="ED2D3A", end_color="ED2D3A", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+
+    def _sheet(title: str, headers: Sequence[str], first: bool = False):
+        ws = wb.active if first else wb.create_sheet(title)
+        ws.title = title
+        ws.append(list(headers))
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="left", vertical="center")
+        ws.freeze_panes = "A2"
+        for i, h in enumerate(headers, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = min(max(len(str(h)) + 3, 12), 48)
+        return ws
+
+    ws_ov = _sheet("Season Overview", ["Field", "Value"], first=True)
+    for k in (
+        "League Name", "Season Label", "Practice Start", "Practice-Only End", "Games Start",
+        "Last Game", "Last Practice", "Spring Break Start", "Spring Break End", "Primary Color",
+        "Logo Path", "Max Events Per Week",
+    ):
+        ws_ov.append([k, ""])
+    _sheet("Divisions", [
+        "Code", "Name", "Target Games", "Target In-Season Practices",
+        "Allowed Days", "Game Fields", "Overflow Game Fields",
+        "Practice Fields", "Overflow Practice Fields",
+        "Weekday Game Times", "Weekend Game Times", "Practice Times",
+        "Game Duration (min)", "Practice Duration (min)", "Flex Practice Duration (min)",
+        "Early Times", "Late Times",
+        "Allow Solo Practices", "Max Consecutive Practices",
+        "Practice Start Override", "Practice-Only End Override",
+        "Games Start Override", "Last Game Override", "Last Practice Override",
+    ])
+    _sheet("Teams", ["Division", "Team Name"])
+    _sheet("Blackouts", ["Date", "Description", "Kind", "Divisions"])
+    ws_fl = _sheet("Flex Rules", ["Rule", "Enabled"])
+    for k in FlexConfig().to_dict().keys():
+        ws_fl.append([k, ""])
+    _sheet("Coach Conflicts", ["Coach Name", "Teams"])
+    _sheet(FIELDS_RULES_SHEET, list(FIELDS_RULES_HEADERS))
+    ws_ss = wb.create_sheet(SCRIMMAGE_SHEET)
+    ws_ss.append(["PRE-SEASON SCRIMMAGES"])
+    ws_ss.append(list(SCRIMMAGE_TABLE_HEADERS))
+    ws_ss.append([])
+    ws_ss.append(["RICE DAY"])
+    for label in ("Enable Rice Day?", "Start Date", "End Date", "No Games at Other Fields",
+                  "Start Time of First Game", "Minutes Between Games"):
+        ws_ss.append([label, ""])
+    ws_ss.append([])
+    ws_ss.append(["SPECIAL EVENTS"])
+    ws_ss.append(list(SPECIAL_EVENTS_HEADERS))
+    _sheet("Date-Window Rules", list(DATE_WINDOW_RULES_HEADERS))
+    ws_sf = wb.create_sheet(SOFT_FLEX_SHEET)
+    ws_sf.append(["SOFT AND FLEX RULES"])
+    ws_sf.append(["One rule per row. Leave a row's input cells blank to keep the scheduler's current behavior."])
+    ws_sf.append([])
+    ws_sf.append(list(SOFT_FLEX_HEADERS))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_blank_template_xlsx_bytes() -> bytes:
+    """Blank structured season configuration workbook (.xlsx) with headers only."""
+    return _blank_template_workbook_bytes()
+
+
+def build_blank_template_csv_bytes() -> bytes:
+    """Blank multi-section season configuration template (.csv) with headers only."""
+    return _workbook_bytes_to_csv_bytes(_blank_template_workbook_bytes())
+
+
+def _decode_csv_bytes(raw_bytes: Union[bytes, str]) -> str:
+    if isinstance(raw_bytes, str):
+        return raw_bytes.lstrip("\ufeff")
+    data = bytes(raw_bytes)
+    for enc in ("utf-8-sig", "utf-16", "cp1252", "latin-1"):
+        try:
+            if enc == "utf-16" and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+                continue
+            return data.decode(enc).lstrip("\ufeff")
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return data.decode("utf-8", errors="replace").lstrip("\ufeff")
+
+
+def parse_config_csv_sections(raw_bytes: Union[bytes, str]) -> Dict[str, List[List[str]]]:
+    """Split a multi-section config CSV into {sheet_name: rows}. Tolerates BOM, blank lines, trailing commas."""
+    import csv
+
+    text = _decode_csv_bytes(raw_bytes)
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+        delim = dialect.delimiter
+    except csv.Error:
+        delim = ","
+    rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+    sections: Dict[str, List[List[str]]] = {}
+    current: Optional[str] = None
+    for row in rows:
+        cells = [str(c).strip() if c is not None else "" for c in row]
+        while cells and cells[-1] == "":
+            cells.pop()
+        if cells and cells[0].lstrip("\ufeff").strip().upper().startswith(CSV_SECTION_MARKER):
+            name = cells[1] if len(cells) > 1 else cells[0].split(",", 1)[-1]
+            if cells[0].strip().upper() != CSV_SECTION_MARKER and "," in cells[0]:
+                name = cells[0].split(",", 1)[1]
+            current = _csv_section_to_sheet(name)
+            sections.setdefault(current, [])
+            continue
+        if current is None:
+            continue
+        sections[current].append(cells)
+    for name, sec in sections.items():
+        while sec and not any(sec[-1]):
+            sec.pop()
+    return sections
+
+
+def _csv_normalize_cell(value: str) -> Any:
+    """Blank -> None; Excel boolean exports TRUE/FALSE -> Yes/No (only for whole-cell booleans)."""
+    if value is None or value == "":
+        return None
+    low = str(value).strip().lower()
+    if low == "true":
+        return "Yes"
+    if low == "false":
+        return "No"
+    return value
+
+
+def load_config_from_csv_bytes(raw_bytes: Union[bytes, str], source_name: str = "uploaded.csv") -> SeasonConfig:
+    """Load a SeasonConfig from a multi-section .csv produced by export_config_to_csv_bytes (or edited in Excel)."""
+    import openpyxl
+
+    sections = parse_config_csv_sections(raw_bytes)
+    if not sections:
+        raise ValueError(
+            f"'{source_name}' is not a season configuration CSV: no '#SECTION,<name>' marker rows were found. "
+            "Download the CSV template from 'Download Season Configuration Template' to get the expected layout."
+        )
+    if not {"Season Overview", "Divisions"}.issubset(sections):
+        missing = sorted({"Season Overview", "Divisions"} - set(sections))
+        raise ValueError(
+            f"'{source_name}' is missing required section(s): " + ", ".join(missing)
+            + ". Expected sections such as #SECTION,Season Overview and #SECTION,Divisions."
+        )
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for sheet_name, rows in sections.items():
+        ws = wb.create_sheet(sheet_name[:31] or "Sheet")
+        for row in rows:
+            ws.append([_csv_normalize_cell(c) for c in row])
+    buf = io.BytesIO()
+    wb.save(buf)
+    try:
+        return load_from_workbook(buf.getvalue())
+    except Exception as exc:
+        raise ValueError(f"Could not read season configuration CSV '{source_name}': {exc}") from exc

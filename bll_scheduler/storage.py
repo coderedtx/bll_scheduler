@@ -298,6 +298,8 @@ def set_active_season_id(season_id: Optional[str]) -> None:
     if not (seasons_dir() / sid / "config.json").exists():
         raise StorageError(f"No saved season {season_id!r}.")
     _atomic_write_text(p, json.dumps({"active_season_id": sid, "updated_at": _now_iso()}, indent=2))
+    # Marking a season Active finalizes its configuration: keep it as a reusable template.
+    _archive_saved_season(sid)
 
 
 # ---------------------------------------------------------------------------
@@ -381,3 +383,198 @@ def save_game_spacing_rules(
     data["updated_by"] = str(updated_by or "")
     _atomic_write_text(game_spacing_rules_path(), json.dumps(_json_safe(data), indent=2))
     return data
+
+
+# ---------------------------------------------------------------------------
+# Season configuration template archive (SQLite on the persistent data disk)
+# ---------------------------------------------------------------------------
+
+TEMPLATE_DB_FILENAME = "bll_scheduler.db"
+
+
+def template_db_path() -> Path:
+    """SQLite database holding archived season configuration templates."""
+    return get_data_dir() / TEMPLATE_DB_FILENAME
+
+
+def _template_connect():
+    import sqlite3
+
+    path = template_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS template_archive (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            season_label TEXT NOT NULL,
+            archived_at TEXT NOT NULL,
+            archived_by TEXT NOT NULL DEFAULT '',
+            is_official INTEGER NOT NULL DEFAULT 1,
+            config_json TEXT NOT NULL,
+            xlsx_bytes BLOB,
+            csv_text TEXT
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_template_archive_label ON template_archive(season_label)")
+    return conn
+
+
+def _template_row_to_dict(row: Any, include_payload: bool = True) -> Dict[str, Any]:
+    out = {
+        "id": int(row["id"]),
+        "season_label": str(row["season_label"]),
+        "archived_at": str(row["archived_at"]),
+        "archived_by": str(row["archived_by"] or ""),
+        "is_official": bool(row["is_official"]),
+    }
+    if include_payload:
+        out["config_json"] = row["config_json"]
+        out["xlsx_bytes"] = bytes(row["xlsx_bytes"]) if row["xlsx_bytes"] is not None else None
+        out["csv_text"] = row["csv_text"]
+    return out
+
+
+def archive_season_template(
+    cfg: Union[SeasonConfig, Dict[str, Any], str],
+    archived_by: str = "",
+    is_official: bool = True,
+) -> Dict[str, Any]:
+    """Store a finalized season configuration snapshot (JSON + .xlsx + .csv) in the template archive.
+
+    If the newest archived snapshot for the same season label has identical configuration,
+    nothing new is written and that existing record is returned.
+    """
+    from .config import export_config_to_csv_bytes, export_to_workbook
+
+    season_cfg = _to_config(cfg)
+    label = str(season_cfg.season_label or "Season").strip() or "Season"
+    config_json = json.dumps(_json_safe(season_cfg.to_dict()), sort_keys=True)
+    try:
+        xlsx_bytes: Optional[bytes] = export_to_workbook(season_cfg)
+    except Exception:
+        xlsx_bytes = None
+    try:
+        csv_text: Optional[str] = export_config_to_csv_bytes(season_cfg).decode("utf-8-sig")
+    except Exception:
+        csv_text = None
+    conn = _template_connect()
+    try:
+        latest = conn.execute(
+            "SELECT * FROM template_archive WHERE season_label = ? ORDER BY archived_at DESC, id DESC LIMIT 1",
+            (label,),
+        ).fetchone()
+        if latest is not None and latest["config_json"] == config_json:
+            if is_official and not latest["is_official"]:
+                conn.execute("UPDATE template_archive SET is_official = 1 WHERE id = ?", (latest["id"],))
+                conn.commit()
+                latest = conn.execute("SELECT * FROM template_archive WHERE id = ?", (latest["id"],)).fetchone()
+            return _template_row_to_dict(latest)
+        cur = conn.execute(
+            "INSERT INTO template_archive (season_label, archived_at, archived_by, is_official, config_json, xlsx_bytes, csv_text) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (label, _now_iso(), str(archived_by or ""), 1 if is_official else 0, config_json, xlsx_bytes, csv_text),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM template_archive WHERE id = ?", (cur.lastrowid,)).fetchone()
+        return _template_row_to_dict(row)
+    finally:
+        conn.close()
+
+
+def list_archived_templates(limit: int = 6) -> List[Dict[str, Any]]:
+    """Newest archived template per season label, newest first (metadata only), at most ``limit``."""
+    limit = max(0, int(limit))
+    conn = _template_connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, season_label, archived_at, archived_by, is_official FROM template_archive "
+            "ORDER BY archived_at DESC, id DESC"
+        ).fetchall()
+    finally:
+        conn.close()
+    seen = set()
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        key = str(row["season_label"]).strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(_template_row_to_dict(row, include_payload=False))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def get_archived_template(template_id: int) -> Optional[Dict[str, Any]]:
+    """Full archived template record (config_json, xlsx_bytes, csv_text) or None."""
+    conn = _template_connect()
+    try:
+        row = conn.execute("SELECT * FROM template_archive WHERE id = ?", (int(template_id),)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    rec = _template_row_to_dict(row)
+    if rec["xlsx_bytes"] is None or rec["csv_text"] is None:
+        try:
+            from .config import export_config_to_csv_bytes, export_to_workbook
+            cfg = SeasonConfig.from_json(rec["config_json"])
+            if rec["xlsx_bytes"] is None:
+                rec["xlsx_bytes"] = export_to_workbook(cfg)
+            if rec["csv_text"] is None:
+                rec["csv_text"] = export_config_to_csv_bytes(cfg).decode("utf-8-sig")
+        except Exception:
+            pass
+    return rec
+
+
+def count_archived_templates() -> int:
+    conn = _template_connect()
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM template_archive").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def seed_default_archived_templates(
+    template_paths: Optional[List[Union[str, Path]]] = None,
+    archived_by: str = "built-in",
+    min_entries: int = 2,
+) -> List[Dict[str, Any]]:
+    """Idempotently archive historical configuration workbooks supplied by the caller.
+
+    Only runs while the archive holds fewer than ``min_entries`` rows. Paths are passed in
+    by the app so this module stays league-agnostic. Returns the records added.
+    """
+    from .config import load_from_workbook
+
+    if not template_paths or count_archived_templates() >= int(min_entries):
+        return []
+    added: List[Dict[str, Any]] = []
+    for p in template_paths:
+        path = Path(p)
+        if not path.is_file():
+            continue
+        try:
+            cfg = load_from_workbook(path)
+            added.append(archive_season_template(cfg, archived_by=archived_by, is_official=True))
+        except Exception:
+            continue
+    return added
+
+
+def _archive_saved_season(season_id: str, archived_by: str = "") -> None:
+    """Best-effort: archive the saved season's configuration as a finalized template."""
+    try:
+        state = load_season_state(season_id)
+        meta = state.get("metadata") or {}
+        archive_season_template(
+            state["config"],
+            archived_by=archived_by or str(meta.get("saved_by") or ""),
+            is_official=True,
+        )
+    except Exception:
+        pass

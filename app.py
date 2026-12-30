@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -773,24 +773,154 @@ def _display_logo_path(logo_path: Optional[str]) -> Optional[Path]:
     return path if path.exists() else None
 
 
+HISTORICAL_TEMPLATE_PATHS = [
+    REPO_ROOT / "inputs" / "Bellaire_Little_League_Season_Configuration_Template.xlsx",
+    REPO_ROOT / "inputs" / "Bellaire_Little_League_Spring_2027_Configuration.xlsx",
+]
+
+
+def _seed_template_archive() -> None:
+    try:
+        storage.seed_default_archived_templates(HISTORICAL_TEMPLATE_PATHS)
+    except Exception:
+        pass
+
+
+def _template_date_label(iso_text: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(iso_text).replace("Z", "+00:00"))
+        return f"{dt.strftime('%b')} {dt.day}, {dt.year}"
+    except Exception:
+        return str(iso_text or "")[:10]
+
+
+def _render_download_template_panel() -> None:
+    """Download Season Configuration Template: blank .xlsx/.csv plus archived final season templates."""
+    from bll_scheduler.config import build_blank_template_csv_bytes, build_blank_template_xlsx_bytes
+
+    st.subheader("Download Season Configuration Template")
+    st.markdown(
+        "<div class='bll-sidebar-note'>Start a new season from a <b>blank template</b> or from one of the "
+        "<b>last 6 previous season final templates</b> stored in the app database. "
+        "Fill it in, then upload it below as .xlsx or .csv.</div>",
+        unsafe_allow_html=True,
+    )
+    _seed_template_archive()
+    try:
+        archived = storage.list_archived_templates(limit=6)
+    except Exception as exc:
+        archived = []
+        st.caption(f"Template archive unavailable: {exc}")
+
+    options: List[str] = ["blank_xlsx", "blank_csv"] + [f"arch_{a['id']}" for a in archived]
+    labels: Dict[str, str] = {
+        "blank_xlsx": "Blank Template (.xlsx)",
+        "blank_csv": "Blank Template (.csv)",
+    }
+    for a in archived:
+        kind = "Final" if a.get("is_official") else "Saved"
+        labels[f"arch_{a['id']}"] = f"{a['season_label']} ({kind} · {_template_date_label(a['archived_at'])})"
+
+    choice = st.selectbox(
+        "Template",
+        options,
+        format_func=lambda k: labels.get(k, k),
+        key="season_template_choice",
+    )
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if choice == "blank_xlsx":
+        st.download_button(
+            "Download Template",
+            data=build_blank_template_xlsx_bytes(),
+            file_name="Season_Configuration_Blank_Template.xlsx",
+            mime=xlsx_mime,
+            type="primary",
+            width="stretch",
+            key="season_template_download_btn",
+        )
+    elif choice == "blank_csv":
+        st.download_button(
+            "Download Template",
+            data=build_blank_template_csv_bytes(),
+            file_name="Season_Configuration_Blank_Template.csv",
+            mime="text/csv",
+            type="primary",
+            width="stretch",
+            key="season_template_download_btn",
+        )
+    else:
+        rec = storage.get_archived_template(int(choice.split("_", 1)[1]))
+        if rec is None:
+            st.warning("That archived template is no longer available.")
+        else:
+            safe = "".join(ch if ch.isalnum() else "_" for ch in rec["season_label"]).strip("_") or "Season"
+            dx, dc = st.columns(2)
+            dx.download_button(
+                "Download Template (.xlsx)",
+                data=rec.get("xlsx_bytes") or b"",
+                file_name=f"{safe}_Final_Template.xlsx",
+                mime=xlsx_mime,
+                type="primary",
+                width="stretch",
+                key="season_template_download_xlsx_btn",
+                disabled=not rec.get("xlsx_bytes"),
+            )
+            csv_text = rec.get("csv_text") or ""
+            dc.download_button(
+                "Download Template (.csv)",
+                data=("\ufeff" + csv_text).encode("utf-8"),
+                file_name=f"{safe}_Final_Template.csv",
+                mime="text/csv",
+                width="stretch",
+                key="season_template_download_csv_btn",
+                disabled=not csv_text,
+            )
+            st.caption(
+                f"Archived {_template_date_label(rec['archived_at'])}"
+                + (f" by {rec['archived_by']}" if rec.get("archived_by") else "")
+            )
+    if not archived:
+        st.caption("No previous season final templates archived yet. Mark a saved schedule Active, or archive the current config below.")
+    with st.expander("Archive Current Config as Template"):
+        st.caption("Saves the configuration currently loaded in this session to the template archive.")
+        if st.button("Archive Current Config", key="season_template_archive_current_btn", width="stretch"):
+            try:
+                cur: SeasonConfig = st.session_state["season_config"]
+                rec = storage.archive_season_template(cur, archived_by=_user_label(_current_user()), is_official=False)
+                _log_audit(
+                    "template_archived",
+                    f"Archived season configuration template '{rec['season_label']}' (#{rec['id']}).",
+                    {"template_id": rec["id"], "season_label": rec["season_label"]},
+                )
+                st.success(f"Archived '{rec['season_label']}' as a template.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Archive failed: {exc}")
+
+
 def _render_load_season_config_panel() -> None:
-    """Excel workbook uploader and built-in preset loader (lives on Season Inputs tab)."""
+    """Season configuration uploader (.xlsx or .csv) and built-in preset loader (lives on Season Inputs tab)."""
+    from bll_scheduler.config import load_config_from_csv_bytes
+
     st.subheader("Load Season Config")
     st.markdown(
-        "<div class='bll-sidebar-note'>Upload a Season Configuration Excel workbook (.xlsx) or load a built-in preset.</div>",
+        "<div class='bll-sidebar-note'>Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv), or load a built-in preset.</div>",
         unsafe_allow_html=True,
     )
     uploaded = st.file_uploader(
-        "Upload Excel Workbook (.xlsx)",
-        type=["xlsx"],
-        help="Supports both exported generic workbooks and legacy BLL Season Configuration Templates.",
+        "Upload Season Config (.xlsx or .csv)",
+        type=["xlsx", "csv"],
+        help="Accepts exported generic workbooks, legacy BLL Season Configuration Templates (.xlsx), and multi-section .csv templates (including files edited and re-saved by Excel).",
         key="season_inputs_xlsx_uploader",
     )
     if uploaded is not None:
         file_key = f"{uploaded.name}:{uploaded.size}"
         if st.session_state.get("_last_upload_key") != file_key:
             try:
-                loaded = load_from_workbook(uploaded)
+                if str(uploaded.name).lower().endswith(".csv"):
+                    loaded = load_config_from_csv_bytes(uploaded.getvalue(), source_name=uploaded.name)
+                else:
+                    loaded = load_from_workbook(uploaded)
                 st.session_state["season_config"] = loaded
                 st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
                 st.session_state["_last_upload_key"] = file_key
@@ -1284,7 +1414,7 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
             official_action = active
     else:
         official_main = "None marked Active"
-        official_sub = "Set Active in <b>Season Inputs</b>"
+        official_sub = "Set Active in <b>Schedule Explorer</b>"
 
     if active:
         official_compact = html.escape(
@@ -1516,13 +1646,10 @@ def _render_dashboard_tab() -> None:
 
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
-    col_cfg_load, col_cfg_saved = st.columns(2)
-    with col_cfg_load:
-        with st.container(border=True):
-            _render_load_season_config_panel()
-    with col_cfg_saved:
-        with st.container(border=True):
-            _render_sidebar_shared_seasons(show_divider=False)
+    with st.container(border=True, key="season_template_download_card"):
+        _render_download_template_panel()
+    with st.container(border=True, key="season_config_load_card"):
+        _render_load_season_config_panel()
 
     st.subheader("Season Inputs — Direct Configuration Editor")
     if st.button("Run Capacity Check", key="inputs_capacity_btn"):
@@ -1541,11 +1668,11 @@ def _render_season_inputs_tab() -> None:
         primary_color = c3.color_picker("Brand Color", value=cfg.primary_color or "#ED2D3A")
 
         d1, d2, d3, d4, d5 = st.columns(5)
-        practice_start = d1.date_input("Practice Start", value=cfg.practice_start)
-        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end)
-        games_start = d3.date_input("Games Start", value=cfg.games_start)
-        last_game = d4.date_input("Last Game", value=cfg.last_game)
-        last_practice = d5.date_input("Last Practice", value=cfg.last_practice)
+        practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start")
+        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key="si_practice_only_end")
+        games_start = d3.date_input("Games Start", value=cfg.games_start, key="si_games_start")
+        last_game = d4.date_input("Last Game", value=cfg.last_game, key="si_last_game")
+        last_practice = d5.date_input("Last Practice", value=cfg.last_practice, key="si_last_practice")
 
         sb1, sb2, sb3 = st.columns([1, 1, 1])
         use_sb = sb1.checkbox("Include Spring Break Blackout", value=(cfg.spring_break_start is not None))
@@ -1564,6 +1691,8 @@ def _render_season_inputs_tab() -> None:
             if max_epw_on
             else None
         )
+
+    _render_autofit_panel(cfg)
 
     with st.expander("2. Divisions, Targets, Allowed Days, Fields & Time Windows", expanded=True):
         div_rows = []
@@ -2148,7 +2277,104 @@ def _soft_flex_from_editor(df, cfg):
 
 
 
+def _fmt_reco_date(d) -> str:
+    return f"{d.strftime('%a %b')} {d.day}, {d.year}" if isinstance(d, date) else "—"
+
+
+def _render_autofit_panel(cfg: SeasonConfig) -> None:
+    """Auto-Fit Season Dates: recommend the shortest date window that makes every target achievable."""
+    from bll_scheduler.date_autofit import apply_recommended_dates, autofit_season_dates
+
+    with st.expander("Auto-Fit Season Dates", expanded=False):
+        st.markdown(
+            "<div class='bll-sidebar-note'>Uses every parameter currently loaded (divisions, teams, fields, allowed days, "
+            "game and practice targets, blackouts, Soft &amp; Flex Rules, and time slots) to find the <b>shortest season "
+            "window</b> with no impossible capacity findings, plus a comfortable window with a rainout cushion.</div>",
+            unsafe_allow_html=True,
+        )
+        mode_label = st.radio(
+            "Anchor",
+            ["Anchor Start Date (solve for End Date)", "Anchor End Date (solve for Start Date)"],
+            horizontal=True,
+            key="autofit_anchor_mode",
+        )
+        mode = "start" if mode_label.startswith("Anchor Start") else "end"
+        a1, a2 = st.columns([1, 1])
+        anchor_default = cfg.practice_start if mode == "start" else cfg.last_game
+        anchor = a1.date_input(
+            "Season Start Date" if mode == "start" else "Season End Date",
+            value=anchor_default,
+            key=f"autofit_anchor_date_{mode}",
+        )
+        po_weeks = a2.number_input(
+            "Practice-only weeks (0 = keep current length)",
+            min_value=0, max_value=12, value=0, step=1,
+            key="autofit_po_weeks",
+        )
+        if st.button("Calculate Recommended Dates", type="primary", key="autofit_calc_btn"):
+            try:
+                st.session_state["autofit_result"] = autofit_season_dates(
+                    cfg,
+                    anchor_mode=mode,
+                    anchor_date=anchor if isinstance(anchor, date) else None,
+                    keep_practice_only_weeks=int(po_weeks) or None,
+                )
+            except Exception as exc:
+                st.session_state["autofit_result"] = None
+                st.error(f"Auto-Fit could not finish: {exc}")
+        res = st.session_state.get("autofit_result")
+        if not res:
+            return
+        if not res.get("feasible"):
+            st.warning(res.get("summary") or "No feasible date window found.")
+            for line in res.get("capacity_summary", {}).get("impossible_messages", [])[:5]:
+                st.caption(f"• {line}")
+            return
+        rows = [
+            ("Season Start (Practice Start)", res["recommended_season_start"]),
+            ("Practice-Only End", res["recommended_practice_only_end"]),
+            ("Regular Season Start (Games Start)", res["recommended_regular_season_start"]),
+            ("Minimum Achievable Season End", res["recommended_season_end"]),
+        ]
+        if res.get("anchor_mode") == "end":
+            rows.append(("Comfortable Season Start (rainout cushion)", res.get("comfortable_season_start")))
+        else:
+            rows.append(("Comfortable Season End (rainout cushion)", res.get("comfortable_season_end")))
+        st.success(res.get("summary", ""))
+        st.dataframe(
+            pd.DataFrame([{"Date": k, "Recommended": _fmt_reco_date(v)} for k, v in rows]),
+            hide_index=True,
+            width="stretch",
+        )
+        st.markdown(f"**Pacing constraint:** {res.get('pacing_constraint', '')}")
+        cap = res.get("capacity_summary", {})
+        st.caption(
+            f"Capacity at the recommended dates: {cap.get('impossible', 0)} impossible · {cap.get('tight', 0)} tight · "
+            f"{res.get('total_weeks')} weeks · {res.get('candidates_evaluated', 0)} candidate windows checked."
+        )
+        use_comfort = st.checkbox("Apply the comfortable dates (with rainout cushion) instead of the minimum", key="autofit_use_comfort")
+        if st.button("Apply Recommended Dates", key="autofit_apply_btn"):
+            try:
+                updated = apply_recommended_dates(cfg, res, use_comfortable=bool(use_comfort))
+                st.session_state["season_config"] = updated
+                st.session_state["config_source"] = "Auto-Fit Season Dates"
+                for k in ("si_practice_start", "si_practice_only_end", "si_games_start", "si_last_game", "si_last_practice"):
+                    st.session_state.pop(k, None)
+                _log_audit(
+                    "config_updated",
+                    f"Auto-Fit Season Dates applied to {updated.season_label}: "
+                    f"{updated.practice_start} to {updated.last_game}.",
+                    {"practice_start": updated.practice_start.isoformat(), "practice_only_end": updated.practice_only_end.isoformat(),
+                     "games_start": updated.games_start.isoformat(), "last_game": updated.last_game.isoformat()},
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not apply recommended dates: {exc}")
+
+
 def _render_schedule_explorer_tab() -> None:
+    with st.container(border=True, key="explorer_official_saved_card"):
+        _render_sidebar_shared_seasons(show_divider=False)
     exp_view, exp_rainout = st.tabs(["Schedule View & Exports", "Rainout Rescheduler"])
     with exp_view:
         _render_schedule_explorer_view()
@@ -2763,6 +2989,11 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                 )
                 if make_active:
                     storage.set_active_season_id(sid)
+                else:
+                    try:
+                        storage.archive_season_template(cfg_now, archived_by=_user_label(_current_user()), is_official=False)
+                    except Exception:
+                        pass
                 st.session_state["loaded_shared_season"] = sid
                 _log_audit(
                     "season_saved",
