@@ -572,6 +572,7 @@ ABOUT_INTRO = (
 ABOUT_FEATURES: List[tuple] = [
     ("Capacity Check:", "Before solving, the app counts each league's open days, game slots, and practice slots against its targets and reports Impossible, Tight, or OK in plain English, so you can spot targets that cannot fit before the solver runs."),
     ("Create a Season Schedule:", "Use the Season Configuration Spreadsheet or the native interface in the app to populate the season parameters, then watch the app work."),
+    ("Dashboard Run Summary:", "At the top of the Dashboard, read a plain-English summary of the current schedule, including tight spots, missed targets, and any flexible rules used, and copy or download it to share."),
     ("Dashboard & Rules Report:", "Review the active season at a glance and verify how the schedule performs against every hard rule and soft preference, including any flex rules used to make a tight season fit."),
     ("Schedule Explorer & Exports:", "Filter the schedule by division, team, field, week, date range, or event type, then export that exact filtered view to calendar files (.ics for Google, Outlook, and Apple Calendar) or .csv / Excel."),
     ("Daily Field Sheets:", "Pull clean, chronological field-by-field sheets for umpires and field crews with start/end times, durations, and turnaround gaps between events, ready to print or download."),

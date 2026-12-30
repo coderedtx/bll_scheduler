@@ -7,6 +7,7 @@ Run with:
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
@@ -275,9 +276,74 @@ def _render_sidebar() -> None:
                     st.write(f"- **{k}**: {v:.2f}s")
 
 
+def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str, Any]) -> None:
+    """Highlight at the top of the Dashboard: a plain-English recap of the active schedule."""
+    from bll_scheduler.narrative import build_run_narrative
+
+    res = st.session_state.get("solve_result")
+    attrs = dict(getattr(sched_df, "attrs", {}) or {})
+    capacity = attrs.get("capacity_report")
+    if capacity is None and res is not None:
+        capacity = getattr(res, "capacity_report", None)
+    if capacity is None:
+        capacity = _capacity_for(cfg)
+    runtime = attrs.get("total_solve_seconds")
+    if runtime is None and res is not None:
+        runtime = getattr(res, "solve_seconds", None)
+    try:
+        summary = build_run_narrative(
+            sched_df,
+            cfg,
+            capacity_report=capacity,
+            verification=ver,
+            result=res,
+            runtime_sec=runtime,
+        )
+    except Exception:
+        # A summary problem should never prevent the rest of the Dashboard from loading.
+        logging.getLogger(__name__).exception("Could not build schedule run summary")
+        st.warning("The schedule run summary could not be created. The schedule details are still available below.")
+        return
+
+    hard = len(ver.get("hard_failures") or [])
+    accent = "#D9534F" if hard else "#2E7D32"
+    st.markdown(
+        f"""
+        <style>
+        .st-key-schedule_run_summary {{
+            border-left: 5px solid {accent};
+            background: rgba(128, 128, 128, 0.08);
+            border-radius: 10px;
+            margin-bottom: 0.75rem;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.container(border=True, key="schedule_run_summary"):
+        st.markdown("### Schedule Run Summary")
+        st.markdown(f"**{summary.headline}**")
+        st.markdown("\n".join(f"- {b}" for b in summary.bullets))
+        with st.expander("Copy or download this summary", expanded=False):
+            st.code(summary.plain_text, language=None, wrap_lines=True)
+            st.download_button(
+                "Download summary (.txt)",
+                data=summary.plain_text,
+                file_name="schedule_run_summary.txt",
+                mime="text/plain",
+                key="download_run_summary",
+            )
+
+
 def _render_dashboard_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+
+    has_schedule = sched_df is not None and not sched_df.empty
+    ver = None
+    if has_schedule:
+        ver = verify_schedule_independent(sched_df, cfg)
+        _render_run_summary(cfg, sched_df, ver)
 
     if st.button("Run Capacity Check", key="dash_capacity_btn"):
         st.session_state["capacity_report_manual"] = _capacity_for(cfg)
@@ -313,7 +379,8 @@ def _render_dashboard_tab() -> None:
         st.dataframe(div_preview, width="stretch", hide_index=True)
         return
 
-    ver = verify_schedule_independent(sched_df, cfg)
+    if ver is None:
+        ver = verify_schedule_independent(sched_df, cfg)
     rules_df = build_rules_report(sched_df, cfg)
     attrs = getattr(sched_df, "attrs", {}) or {}
     flex_used = attrs.get("flex_rules_activated") or []

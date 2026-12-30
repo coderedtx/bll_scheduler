@@ -217,3 +217,9 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
   - Games vs target: AL 18, NL 12, TX 12, RL 7 (target 10), TB-MW 8, TB-TTh 9.
   - In-season practices: AL 9-10 (v4 10), NL 10-11 (v4 9-10), TX 11-14 (v4 12-14), RL 9 (v4 4-5), TB-MW 6-7, TB-TTh 7. TX teams below the minimum of 13: Team 3, 6, 7, 10, and 12 at 12; Team 8 at 11.
   - Saturday assignment: 9/10 clean. On 4/3, RL had 1 event at Kindle (expected Fox) and TX had 2 events at Fox (expected Kindle).
+
+## 12. Dashboard Run Summary (Dec 30, 2026)
+
+- `bll_scheduler/narrative.py` provides `build_run_narrative(...)`, which returns a `RunNarrative` with `headline`, `bullets`, `markdown`, and `plain_text`. It works for any season from the schedule, configuration, capacity report, independent verification, and saved run details.
+- When a schedule is present, the top of the Dashboard shows a highlighted **Schedule Run Summary** above the capacity check, key metrics, and Rules Compliance Report. It reports hard-rule violations, runtime, game and scrimmage targets, tight capacity, practices and minimums, overflow fields, flexible adjustments, named-field minimums, weeknight consistency, Saturday field splits, and teams ending on a practice.
+- The card includes an expander to copy or download the summary as plain text. **About the Scheduler** describes the feature. Tests are in `tests/test_run_narrative.py`.
