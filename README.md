@@ -43,7 +43,7 @@ The scheduler is now packaged as a decoupled, zero-hardcoding Python engine (`bl
 - `bll_scheduler/validator.py` — Independent rule verifier and rules-compliance report builder.
 - `bll_scheduler/exports.py` — CSV and formatted Excel workbook exporters.
 - `bll_scheduler/__main__.py` — CLI entrypoint.
-- `app.py` — Streamlit dashboard with **Dashboard**, **Season Inputs** (direct UI editing of all season parameters + Excel round-trip export), **Schedule Explorer**, and **Rainout Rescheduler** tabs.
+- `app.py` — Streamlit dashboard with **Dashboard**, **Season Inputs** (direct UI editing of all season parameters + Excel round-trip export), **Schedule Builder**, and **Rainout Rescheduler** tabs.
 
 ### Running the Streamlit Dashboard
 ```sh
@@ -91,7 +91,7 @@ python tests/test_auth_and_storage.py
 
 - **Season-Scoped Audit Log (`bll_scheduler/audit.py`, `Audit Log` tab):** Chronological tracking of config edits (exact before/after diffs), workbook uploads, schedule solves, rainout reschedules, shared season saves, guidelines revisions, user changes, and email sends, with CSV export and Admin "Archive & Reset for Next Season" rollover.
 - **Free Email Notifications & Copy-Paste RainedOut Blurb (`bll_scheduler/notifications.py`):** Per-season contacts store (`board`, `commissioner`, `coach`, `family`) with CSV import/export, targeted recipient selection from the rainout diff, preview-and-confirm sending via free SMTP or Resend, downloadable `.eml` drafts, and a $0 copy-paste RainedOut SMS blurb.
-- **Expanded Schedule Explorer Filters + Filtered `.ics` Export (`bll_scheduler/exports.py`):** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets, plus RFC 5545 `.ics` calendar export (`America/Chicago`) compatible with Google Calendar, Outlook, and Apple iCal.
+- **Expanded Schedule Builder Filters + Filtered `.ics` Export (`bll_scheduler/exports.py`):** Filters by Division, Team, Field, Event Type, Day of Week, Week of Season, Date Range, and Quick Presets, plus RFC 5545 `.ics` calendar export (`America/Chicago`) compatible with Google Calendar, Outlook, and Apple iCal.
 - **Versioned & Historized Guidelines (`bll_scheduler/guidelines.py`, `Guidelines` tab):** Auto-bootstrapped from `MASTER_RULES.md` (`Fall 2026 RevA`) with Google Drive links, full archived revision history, Admin revision publishing, and automatic `guidelines_version` stamping in `storage.py`.
 - **Interactive What-If & Guidelines Assistant (`bll_scheduler/assistant.py`, now embedded as **Ask the Scheduler** inside the `About the Scheduler` tab):** Zero-API-key deterministic mode for Master Guidelines Q&A (explicitly reporting uncovered topics), team/field stats, and read-only field-closure simulations, with optional live LLM mode when `XAI_API_KEY` or `OPENAI_API_KEY` is set.
 - **Living Master Context:** `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive under `Bellaire Little League/Scheduling App`).
@@ -103,16 +103,16 @@ python tests/test_app_features.py
 
 ## v3 Additions (2026-12-28)
 - **Soft Multi-Team Coach Conflict Minimization:** `CoachAssignment` on `SeasonConfig` (JSON + Excel `Coach Conflicts` sheet round-trip), strictly soft Stage 4 objective term in `bll_scheduler/solver.py`, soft-only reporting in `bll_scheduler/validator.py`, and UI editor in **Season Inputs**.
-- **Filtered `.csv` Export:** `build_csv_filename()` in `bll_scheduler/exports.py` and primary **Download Filtered CSV (.csv)** button in **Schedule Explorer** matching the exact granularity of `.ics`, alongside **Download Full Season CSV**.
+- **Filtered `.csv` Export:** `build_csv_filename()` in `bll_scheduler/exports.py` and primary **Download Filtered CSV (.csv)** button in **Schedule Builder** matching the exact granularity of `.ics`, alongside **Download Full Season CSV**.
 - **Daily Field Sheets Tab:** Dedicated `Daily Field Sheets` tab in `app.py` / `bll_scheduler/ui_tabs.py` with Start/End/Duration/Gap-to-Next (<15 min tight-turnaround highlighting), blank Notes/Umpire column, `.csv` export, and print-ready Bellaire-branded `.html` export (`@media print` page breaks per field).
 - **Tests:** `PYTHONPATH=. /workspace/bll-scheduler/.venv/bin/python tests/test_v3_coach_and_daily_sheets.py`
 
 ## About the Scheduler Tab (2026-12-28)
 - **About the Scheduler:** New tab directly after **Dashboard** (`render_about_tab` in `bll_scheduler/ui_tabs.py`) with Cody's approved overview text, the **Constraints & Rules We Handle** one-line list (Hard Constraints, Soft Preferences, Ordered Flex Rules), and three side-by-side **Quick Links** buttons to the BLL Scheduling Guidelines, Season Configuration Spreadsheet, and Scheduling App Shared Folder on Google Drive.
-- **Ask the Scheduler:** A chat window in the left sidebar, below the logo and Active Config. Starter questions appear only when the conversation is empty. Ask rainout/what-if questions in chat or use Schedule Explorer → Rainout Rescheduler (`render_assistant_tab`, alias `render_whatif_tab`).
+- **Ask the Scheduler:** A chat window in the left sidebar, below the logo and Active Config. Starter questions appear only when the conversation is empty. Ask rainout/what-if questions in chat or use Schedule Builder → Rainout Rescheduler (`render_assistant_tab`, alias `render_whatif_tab`).
 - **Word draft:** `docs/BLL_About_the_Scheduler_Draft.docx` updated with Cody's final text and the constraints list.
 
 ## BLL Website JSON Export (2026-12-28)
-- **Download BLL Website JSON (.json):** Added in **Schedule Explorer** next to the `.ics`, `.csv`, and Excel export buttons. Exports the active filtered view (or the full season when unfiltered) as the exact `bellairell.org/schedule/` WordPress `const data=[...]` JSON array.
+- **Download BLL Website JSON (.json):** Added in **Schedule Builder** next to the `.ics`, `.csv`, and Excel export buttons. Exports the active filtered view (or the full season when unfiltered) as the exact `bellairell.org/schedule/` WordPress `const data=[...]` JSON array.
 - **Schema:** Each record has `type` (`G` or `P`), `division`, `home`, `away`, `team`, `date` (`YYYY-MM-DD`), `time` (e.g. `5:30 PM`), and `venue`. Games set `team` to the home team. Each practicing team gets its own `P` record with blank `home`/`away`, so a shared practice becomes two records. Open Time Slots are omitted. Known BLL divisions use the website names `TX League`, `National League`, `American League`, `Rookie Ball`, and `Tee Ball`.
 - **Code:** `build_bll_website_records()`, `export_bll_website_json()`, and `build_json_filename()` in `bll_scheduler/exports.py` (e.g. `BLL_Website_Schedule.json`, `BLL_Website_AL-3_Games.json`).

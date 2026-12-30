@@ -107,12 +107,55 @@ def _inject_brand_css(primary_color: str) -> None:
     st.markdown(
         f"""
         <style>
-        .stButton > button[kind="primary"] {{
-            background-color: {color};
-            border-color: {color};
+        /* Global override: NO heavy solid-red filled buttons anywhere — use soft ATS blush fill */
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"],
+        button[data-testid="stBaseButton-primary"],
+        button[data-testid="stBaseButton-primaryFormSubmit"] {{
+            background: #FFF5F5 !important;
+            background-color: #FFF5F5 !important;
+            border: 1px solid #E8B8BC !important;
+            border-left: 4px solid #D4202E !important;
+            border-radius: 8px !important;
+            color: #B81D29 !important;
+            font-weight: 700 !important;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
         }}
-        .stButton > button[kind="primary"]:hover {{
-            filter: brightness(0.92);
+        .stButton > button[kind="primary"] p,
+        .stDownloadButton > button[kind="primary"] p,
+        button[data-testid="stBaseButton-primary"] p,
+        button[data-testid="stBaseButton-primaryFormSubmit"] p {{
+            color: #B81D29 !important;
+            font-weight: 700 !important;
+        }}
+        .stButton > button[kind="primary"]:hover,
+        .stDownloadButton > button[kind="primary"]:hover,
+        button[data-testid="stBaseButton-primary"]:hover,
+        button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
+            background: #F9DFDF !important;
+            background-color: #F9DFDF !important;
+            border-color: #D4202E !important;
+            border-left: 4px solid #D4202E !important;
+            color: #991B1B !important;
+            filter: none !important;
+        }}
+        /* Replace heavy solid-red multiselect chips with soft ATS light-red fill */
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-baseweb="tag"],
+        html body [data-testid="stAppViewContainer"] [data-baseweb="select"] [data-baseweb="tag"],
+        html body [data-testid="stAppViewContainer"] span[data-baseweb="tag"],
+        html body [data-testid="stAppViewContainer"] .stMultiSelect span[data-baseweb="tag"] {{
+            background: #FCEAEA !important;
+            background-color: #FCEAEA !important;
+            color: #991B1B !important;
+            border: 1px solid #E8B8BC !important;
+            border-radius: 6px !important;
+            font-weight: 500 !important;
+        }}
+        html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-baseweb="tag"] *,
+        html body [data-testid="stAppViewContainer"] span[data-baseweb="tag"] * {{
+            color: #991B1B !important;
+            fill: #991B1B !important;
+            background: transparent !important;
         }}
         .bll-header {{
             border-left: 5px solid {color};
@@ -717,6 +760,496 @@ def _inject_brand_css(primary_color: str) -> None:
             width: 26%;
             min-width: 180px;
         }}
+
+        /* ── Cohesive Dashboard-matched cards, compact vertical density & soft-blush fills across all main tabs ── */
+        [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {{
+            gap: 0.42rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] hr {{
+            margin: 0.35rem 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] h2,
+        [data-testid="stMainBlockContainer"] h3 {{
+            margin-top: 0.1rem !important;
+            margin-bottom: 0.15rem !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            line-height: 1.25 !important;
+        }}
+        [data-testid="stMainBlockContainer"] [data-testid="stCaptionContainer"] {{
+            margin-top: 0 !important;
+            margin-bottom: 0.1rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] .st-key-season_template_download_card,
+        [data-testid="stMainBlockContainer"] .st-key-season_config_load_card,
+        [data-testid="stMainBlockContainer"] .st-key-season_preset_load_card,
+        [data-testid="stMainBlockContainer"] .st-key-builder_official_saved_card,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_select_card,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_actions_card,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_save_card,
+        [data-testid="stMainBlockContainer"] .st-key-builder_calendar_card,
+        [data-testid="stMainBlockContainer"] .st-key-daily_sheets_card,
+        [data-testid="stMainBlockContainer"] .st-key-audit_log_card,
+        [data-testid="stMainBlockContainer"] .st-key-admin_users_card,
+        [data-testid="stMainBlockContainer"] .st-key-about_quick_links_card {{
+            background: #ffffff !important;
+            border: 1px solid #e5e7eb !important;
+            border-left: 4px solid #D4202E !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+            padding: 10px 12px !important;
+        }}
+        [data-testid="stMainBlockContainer"] .st-key-season_template_download_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-season_config_load_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-season_preset_load_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-builder_official_saved_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_select_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_actions_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-builder_saved_save_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-builder_calendar_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-daily_sheets_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-audit_log_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-admin_users_card h3 {{
+            margin: 0 0 0.15rem 0 !important;
+            padding: 0 !important;
+            font-size: 0.96rem !important;
+            font-weight: 700 !important;
+            color: #1f1f1f !important;
+        }}
+        /* 3-up 1/3-width side-by-side top card rows — matched heights */
+        .st-key-season_inputs_top_cards [data-testid="stHorizontalBlock"],
+        .st-key-builder_top_cards [data-testid="stHorizontalBlock"] {{
+            align-items: stretch !important;
+            gap: 0.35cm !important;
+        }}
+        .st-key-season_inputs_top_cards [data-testid="stColumn"],
+        .st-key-builder_top_cards [data-testid="stColumn"] {{
+            display: flex !important;
+            flex-direction: column !important;
+        }}
+        .st-key-season_inputs_top_cards [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+        .st-key-builder_top_cards [data-testid="stColumn"] > [data-testid="stVerticalBlock"] {{
+            flex: 1 1 auto !important;
+            height: 100% !important;
+        }}
+        .st-key-season_template_download_card,
+        .st-key-season_config_load_card,
+        .st-key-season_preset_load_card {{
+            min-height: 222px !important;
+            height: 100% !important;
+        }}
+        .st-key-builder_saved_select_card,
+        .st-key-builder_saved_actions_card,
+        .st-key-builder_saved_save_card {{
+            min-height: 152px !important;
+            height: 100% !important;
+        }}
+        .st-key-season_template_download_btn button,
+        .st-key-season_inputs_load_preset_btn button {{
+            font-size: 0.78rem !important;
+            padding: 4px 6px !important;
+            white-space: nowrap !important;
+        }}
+        .st-key-season_template_download_btn button p,
+        .st-key-season_inputs_load_preset_btn button p {{
+            font-size: 0.78rem !important;
+            white-space: nowrap !important;
+        }}
+        /* Compact file uploader inside 1/3 card */
+        .st-key-season_config_load_card [data-testid="stFileUploaderDropzone"] {{
+            padding: 8px 10px !important;
+            min-height: 0 !important;
+            background: #FFF9F9 !important;
+            border: 1px dashed #E8B8BC !important;
+            border-radius: 8px !important;
+        }}
+        .st-key-season_config_load_card [data-testid="stFileUploaderDropzoneInstructions"] {{
+            margin: 0 !important;
+            font-size: 0.78rem !important;
+        }}
+        /* Tidy Dashboard-matched buttons in main content */
+        [data-testid="stMainBlockContainer"] .stButton > button,
+        [data-testid="stMainBlockContainer"] .stDownloadButton > button,
+        [data-testid="stMainBlockContainer"] [data-testid="stLinkButton"] > a {{
+            background: #ffffff !important;
+            border: 1px solid #e5e7eb !important;
+            border-left: 4px solid #D4202E !important;
+            border-radius: 8px !important;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+            color: #1f1f1f !important;
+            font-weight: 500 !important;
+            min-height: 36px !important;
+            padding: 4px 10px !important;
+            transition: border-color 0.15s ease, background-color 0.15s ease !important;
+        }}
+        [data-testid="stMainBlockContainer"] .stButton > button:hover,
+        [data-testid="stMainBlockContainer"] .stDownloadButton > button:hover,
+        [data-testid="stMainBlockContainer"] [data-testid="stLinkButton"] > a:hover {{
+            background: #FFF5F5 !important;
+            border-color: #D4202E !important;
+            border-left: 4px solid #D4202E !important;
+            color: #1f1f1f !important;
+            filter: none !important;
+        }}
+        /* Primary action buttons: soft ATS blush fill + crisp red left border + bold red text */
+        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"],
+        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"] {{
+            background: #FFF5F5 !important;
+            border: 1px solid #E8B8BC !important;
+            border-left: 4px solid #D4202E !important;
+            color: #B81D29 !important;
+            font-weight: 700 !important;
+        }}
+        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"] p,
+        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"] p {{
+            color: #B81D29 !important;
+            font-weight: 700 !important;
+        }}
+        [data-testid="stMainBlockContainer"] .stButton > button[kind="primary"]:hover,
+        [data-testid="stMainBlockContainer"] .stDownloadButton > button[kind="primary"]:hover {{
+            background: #F9DFDF !important;
+            border-color: #D4202E !important;
+            border-left: 4px solid #D4202E !important;
+            color: #991B1B !important;
+            filter: none !important;
+        }}
+        /* Consistent spacing on grouped action button rows */
+        .st-key-season_inputs_actions_row [data-testid="stHorizontalBlock"],
+        .st-key-about_quick_links_card [data-testid="stHorizontalBlock"] {{
+            gap: 0.5cm !important;
+        }}
+        .st-key-shared_season_actions [data-testid="stHorizontalBlock"] {{
+            gap: 8px !important;
+            flex-wrap: nowrap !important;
+        }}
+        .st-key-builder_exports_row [data-testid="stHorizontalBlock"] {{
+            gap: 10px !important;
+            flex-wrap: nowrap !important;
+        }}
+        .st-key-builder_exports_row .stDownloadButton > button,
+        .st-key-builder_exports_row .stDownloadButton > button p {{
+            font-size: 0.77rem !important;
+            padding: 4px 6px !important;
+            white-space: nowrap !important;
+        }}
+        /* Cohesive, compact expander cards in main content */
+        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] {{
+            background: #ffffff;
+            border: 1px solid #e5e7eb !important;
+            border-left: 4px solid #D4202E !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            overflow: hidden;
+            margin-bottom: 0.1rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] details {{
+            border: 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary {{
+            font-weight: 600 !important;
+            color: #1f1f1f !important;
+            padding: 6px 10px !important;
+        }}
+        /* Keep nested expanders inside top 1/3 cards clean without double red border */
+        .st-key-season_template_download_card [data-testid="stExpander"],
+        .st-key-builder_saved_save_card [data-testid="stExpander"] {{
+            border-left: 1px solid #e5e7eb !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+        }}
+
+        /* ── Schedule Builder: Google Calendar-style Monthly & Weekly Grid ── */
+        .st-key-builder_cal_toolbar [data-testid="stHorizontalBlock"] {{
+            align-items: center !important;
+            gap: 0.35cm !important;
+        }}
+        .st-key-cal_prev_btn button,
+        .st-key-cal_next_btn button {{
+            min-height: 36px !important;
+            padding: 2px 8px !important;
+            font-size: 1rem !important;
+            font-weight: 700 !important;
+            color: #D4202E !important;
+            border-left: 1px solid #e5e7eb !important;
+        }}
+        .st-key-cal_prev_btn button:hover,
+        .st-key-cal_next_btn button:hover {{
+            border-color: #D4202E !important;
+            border-left: 1px solid #D4202E !important;
+        }}
+        .st-key-cal_season_start_btn button {{
+            min-height: 36px !important;
+            padding: 2px 10px !important;
+            font-size: 0.82rem !important;
+            white-space: nowrap !important;
+        }}
+        .sched-cal-period-hdr {{
+            text-align: center;
+            font-size: 1.18rem;
+            font-weight: 700;
+            color: #1f1f1f;
+            line-height: 1.25;
+            margin: 0;
+        }}
+        .sched-cal-period-sub {{
+            text-align: center;
+            font-size: 0.78rem;
+            color: #64748b;
+            margin-top: 2px;
+        }}
+        .sched-cal-legend {{
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 14px;
+            font-size: 0.78rem;
+            color: #475569;
+            margin: 4px 0 8px 0;
+        }}
+        .sched-cal-legend-item {{
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }}
+        .sched-cal-dot {{
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 3px;
+        }}
+        .sched-cal-dot-game {{ background: #D4202E; }}
+        .sched-cal-dot-practice {{ background: #1E3A5F; }}
+        .sched-cal-dot-special {{ background: #B45309; }}
+        .sched-cal-filter-note {{
+            margin-left: auto;
+            font-size: 0.76rem;
+            color: #64748b;
+        }}
+        .sched-cal-wrap {{
+            width: 100%;
+            overflow-x: auto;
+            margin-top: 4px;
+        }}
+        .sched-cal-grid {{
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            border: 1px solid #e5e7eb;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #ffffff;
+            min-width: 760px;
+        }}
+        .sched-cal-dow {{
+            background: #f8fafc;
+            border-bottom: 1px solid #e5e7eb;
+            border-right: 1px solid #e5e7eb;
+            padding: 8px 6px;
+            text-align: center;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            color: #64748b;
+        }}
+        .sched-cal-dow:nth-child(7) {{ border-right: none; }}
+        .sched-cal-day {{
+            min-height: 122px;
+            padding: 6px;
+            border-right: 1px solid #eef0f3;
+            border-bottom: 1px solid #eef0f3;
+            background: #ffffff;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }}
+        .sched-cal-month-grid .sched-cal-day:nth-child(7n) {{ border-right: none; }}
+        .sched-cal-outside {{
+            background: #f8fafc;
+            color: #94a3b8;
+        }}
+        .sched-cal-outside .sched-cal-day-num {{
+            color: #94a3b8;
+        }}
+        .sched-cal-today {{
+            background: #fffafb;
+        }}
+        .sched-cal-today .sched-cal-day-num {{
+            background: #D4202E;
+            color: #ffffff !important;
+            border-radius: 999px;
+            padding: 1px 6px;
+        }}
+        .sched-cal-day-hdr {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 2px;
+        }}
+        .sched-cal-day-num {{
+            font-size: 0.80rem;
+            font-weight: 700;
+            color: #334155;
+            line-height: 1.3;
+        }}
+        .sched-cal-day-count {{
+            font-size: 0.67rem;
+            font-weight: 600;
+            color: #64748b;
+            background: #f1f5f9;
+            border-radius: 999px;
+            padding: 1px 6px;
+        }}
+        .sched-cal-day-events {{
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            min-width: 0;
+        }}
+        .sched-cal-pill {{
+            border-radius: 5px;
+            padding: 3px 5px;
+            font-size: 0.71rem;
+            line-height: 1.25;
+            border: 1px solid #e5e7eb;
+            border-left-width: 3px;
+            overflow: hidden;
+        }}
+        .sched-cal-pill-top {{
+            font-weight: 700;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+        .sched-cal-pill-body {{
+            color: #1f2937;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+        .sched-cal-game {{
+            background: #fef2f2;
+            border-color: #fecaca;
+            border-left-color: #D4202E !important;
+        }}
+        .sched-cal-game .sched-cal-pill-top,
+        .sched-cal-game .sched-cal-time {{ color: #991b1b; }}
+        .sched-cal-practice {{
+            background: #f1f5f9;
+            border-color: #cbd5e1;
+            border-left-color: #1E3A5F !important;
+        }}
+        .sched-cal-practice .sched-cal-pill-top,
+        .sched-cal-practice .sched-cal-time {{ color: #1e3a5f; }}
+        .sched-cal-special {{
+            background: #fffbeb;
+            border-color: #fde68a;
+            border-left-color: #B45309 !important;
+        }}
+        .sched-cal-special .sched-cal-pill-top,
+        .sched-cal-special .sched-cal-time {{ color: #92400e; }}
+        .sched-cal-more {{
+            margin-top: 2px;
+        }}
+        .sched-cal-more summary {{
+            cursor: pointer;
+            font-size: 0.70rem;
+            font-weight: 700;
+            color: #D4202E;
+            list-style: none;
+            padding: 2px 4px;
+            border-radius: 4px;
+        }}
+        .sched-cal-more summary:hover {{
+            background: #fef2f2;
+        }}
+        .sched-cal-more-list {{
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            margin-top: 3px;
+        }}
+        /* Weekly column layout */
+        .sched-cal-week-hdr {{
+            background: #f8fafc;
+            border-bottom: 1px solid #e5e7eb;
+            border-right: 1px solid #e5e7eb;
+            padding: 8px 6px;
+            text-align: center;
+        }}
+        .sched-cal-week-hdr:nth-child(7) {{ border-right: none; }}
+        .sched-cal-week-dow {{
+            font-size: 0.70rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            color: #64748b;
+        }}
+        .sched-cal-week-date {{
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: #1f2937;
+            margin-top: 2px;
+        }}
+        .sched-cal-week-cnt {{
+            font-size: 0.70rem;
+            color: #64748b;
+            margin-top: 1px;
+        }}
+        .sched-cal-week-col {{
+            min-height: 240px;
+            padding: 7px 6px;
+            border-right: 1px solid #eef0f3;
+            background: #ffffff;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+        }}
+        .sched-cal-week-col:nth-child(14) {{ border-right: none; }}
+        .sched-cal-empty {{
+            font-size: 0.75rem;
+            color: #94a3b8;
+            text-align: center;
+            padding: 18px 4px;
+        }}
+        .sched-cal-card {{
+            border-radius: 7px;
+            padding: 6px 7px;
+            border: 1px solid #e5e7eb;
+            border-left-width: 4px;
+            font-size: 0.76rem;
+            line-height: 1.3;
+        }}
+        .sched-cal-card-top {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            margin-bottom: 2px;
+        }}
+        .sched-cal-time {{
+            font-weight: 700;
+            font-size: 0.72rem;
+        }}
+        .sched-cal-badge {{
+            font-size: 0.65rem;
+            font-weight: 700;
+            padding: 1px 5px;
+            border-radius: 4px;
+            white-space: nowrap;
+        }}
+        .sched-cal-badge-game {{ background: #fee2e2; color: #991b1b; }}
+        .sched-cal-badge-practice {{ background: #e2e8f0; color: #1e3a5f; }}
+        .sched-cal-badge-special {{ background: #fef3c7; color: #92400e; }}
+        .sched-cal-card-title {{
+            font-weight: 600;
+            color: #111827;
+            word-break: break-word;
+        }}
+        .sched-cal-card-sub {{
+            font-size: 0.69rem;
+            color: #64748b;
+            margin-top: 2px;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -821,7 +1354,8 @@ def _render_download_template_panel() -> None:
         kind = "Final" if a.get("is_official") else "Saved"
         labels[f"arch_{a['id']}"] = f"{a['season_label']} ({kind} · {_template_date_label(a['archived_at'])})"
 
-    choice = st.selectbox(
+    tc1, tc2 = st.columns([0.85, 1.15], vertical_alignment="bottom")
+    choice = tc1.selectbox(
         "Template",
         options,
         format_func=lambda k: labels.get(k, k),
@@ -829,7 +1363,7 @@ def _render_download_template_panel() -> None:
     )
     xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if choice == "blank_xlsx":
-        st.download_button(
+        tc2.download_button(
             "Download Template",
             data=build_blank_template_xlsx_bytes(),
             file_name="Season_Configuration_Blank_Template.xlsx",
@@ -839,7 +1373,7 @@ def _render_download_template_panel() -> None:
             key="season_template_download_btn",
         )
     elif choice == "blank_csv":
-        st.download_button(
+        tc2.download_button(
             "Download Template",
             data=build_blank_template_csv_bytes(),
             file_name="Season_Configuration_Blank_Template.csv",
@@ -937,9 +1471,16 @@ def _render_load_season_config_panel() -> None:
             except Exception as exc:
                 st.error(f"Workbook load failed: {exc}")
 
-    p1, p2 = st.columns([2.2, 1], vertical_alignment="bottom")
+def _render_load_preset_panel() -> None:
+    """Built-in season preset loader (3rd card in Season Inputs 3-up top row)."""
+    st.subheader("Load Built-in Preset")
+    st.markdown(
+        "<div class='bll-sidebar-note'>Jump-start with a pre-configured BLL or sample season template.</div>",
+        unsafe_allow_html=True,
+    )
+    p1, p2 = st.columns([1.6, 1], vertical_alignment="bottom")
     preset_choice = p1.selectbox(
-        "Or load a built-in preset",
+        "Built-in preset",
         [
             "— Select Preset —",
             "BLL Fall 2026 Template",
@@ -948,7 +1489,7 @@ def _render_load_season_config_panel() -> None:
         ],
         key="season_inputs_preset_select",
     )
-    if p2.button("Load Preset", width="stretch", key="season_inputs_load_preset_btn") and preset_choice != "— Select Preset —":
+    if p2.button("Load Preset", type="primary", width="stretch", key="season_inputs_load_preset_btn") and preset_choice != "— Select Preset —":
         if "Fall 2026 Template" in preset_choice:
             st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
         elif "Sept 11" in preset_choice:
@@ -1414,7 +1955,7 @@ def _status_cards_content(cfg: SeasonConfig, ver: Optional[Dict[str, Any]]) -> D
             official_action = active
     else:
         official_main = "None marked Active"
-        official_sub = "Set Active in <b>Schedule Explorer</b>"
+        official_sub = "Set Active in <b>Schedule Builder</b>"
 
     if active:
         official_compact = html.escape(
@@ -1646,20 +2187,28 @@ def _render_dashboard_tab() -> None:
 
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
-    with st.container(border=True, key="season_template_download_card"):
-        _render_download_template_panel()
-    with st.container(border=True, key="season_config_load_card"):
-        _render_load_season_config_panel()
+    with st.container(key="season_inputs_top_cards"):
+        c_tpl, c_upl, c_pre = st.columns(3, gap="small")
+        with c_tpl:
+            with st.container(border=True, key="season_template_download_card"):
+                _render_download_template_panel()
+        with c_upl:
+            with st.container(border=True, key="season_config_load_card"):
+                _render_load_season_config_panel()
+        with c_pre:
+            with st.container(border=True, key="season_preset_load_card"):
+                _render_load_preset_panel()
 
-    st.subheader("Season Inputs — Direct Configuration Editor")
-    if st.button("Run Capacity Check", key="inputs_capacity_btn"):
-        st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
-    if st.session_state.get("capacity_report_inputs") is not None:
-        _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
-    st.caption(
+    hdr_l, hdr_r = st.columns([3.5, 1.1], vertical_alignment="center")
+    hdr_l.subheader("Season Inputs — Direct Configuration Editor")
+    hdr_l.caption(
         "Edit any season parameter directly here, apply it to the live solver, "
         "and optionally download the updated configuration as a reusable Excel workbook (.xlsx)."
     )
+    if hdr_r.button("Run Capacity Check", key="inputs_capacity_btn", width="stretch"):
+        st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
+    if st.session_state.get("capacity_report_inputs") is not None:
+        _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
 
     with st.expander("1. League Branding & Season Dates", expanded=True):
         c1, c2, c3 = st.columns([2, 2, 1])
@@ -2199,7 +2748,8 @@ def _render_season_inputs_tab() -> None:
         )
         return _apply_edited_soft_flex(cfg, edited_cfg)
 
-    b1, b2 = st.columns([1, 1])
+    with st.container(key="season_inputs_actions_row"):
+        b1, b2 = st.columns([1, 1], gap=None)
     if b1.button("Apply Season Inputs", type="primary", width="stretch"):
         try:
             updated = _build_edited_config()
@@ -2372,24 +2922,124 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
                 st.error(f"Could not apply recommended dates: {exc}")
 
 
-def _render_schedule_explorer_tab() -> None:
-    with st.container(border=True, key="explorer_official_saved_card"):
-        _render_sidebar_shared_seasons(show_divider=False)
+def _render_schedule_builder_tab() -> None:
+    _render_sidebar_shared_seasons(show_divider=False)
     exp_view, exp_rainout = st.tabs(["Schedule View & Exports", "Rainout Rescheduler"])
     with exp_view:
-        _render_schedule_explorer_view()
+        _render_schedule_builder_view()
     with exp_rainout:
         _render_rainout_tab()
+    _render_schedule_calendar_section()
 
 
-def _render_schedule_explorer_view() -> None:
+def _render_schedule_calendar_section() -> None:
+    """Interactive Google Calendar-style Monthly / Weekly schedule calendar below Schedule Builder controls."""
+    from bll_scheduler.calendar_view import (
+        count_events_in_period,
+        default_anchor_date,
+        group_events_by_date,
+        period_header_label,
+        render_monthly_calendar_html,
+        render_weekly_calendar_html,
+        step_month,
+        step_week,
+    )
+
+    cfg: SeasonConfig = st.session_state["season_config"]
+    sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
+    with st.container(border=True, key="builder_calendar_card"):
+        st.subheader("Schedule Calendar")
+        if sched_df is None or sched_df.empty:
+            st.info("Generate or load a schedule above to view it on the Monthly / Weekly calendar.")
+            return
+
+        cal_df: pd.DataFrame = st.session_state.get("builder_filtered_df")
+        if cal_df is None:
+            cal_df = sched_df
+        filter_summary = st.session_state.get("builder_filter_summary") or "All events"
+
+        season_anchor = default_anchor_date(
+            cal_df if not cal_df.empty else sched_df,
+            fallback=cfg.practice_start if isinstance(cfg.practice_start, date) else None,
+        )
+        cal_sig = (
+            cfg.season_label,
+            len(sched_df),
+            str(sched_df["Date"].iloc[0]) if not sched_df.empty and "Date" in sched_df.columns else "",
+        )
+        if st.session_state.get("_builder_cal_sig") != cal_sig or "builder_cal_anchor" not in st.session_state:
+            st.session_state["builder_cal_anchor"] = season_anchor
+            st.session_state["_builder_cal_sig"] = cal_sig
+
+        anchor: date = st.session_state["builder_cal_anchor"]
+        if not isinstance(anchor, date):
+            anchor = season_anchor
+            st.session_state["builder_cal_anchor"] = anchor
+
+        mode = st.session_state.get("builder_cal_view_mode", "Monthly")
+        with st.container(key="builder_cal_toolbar"):
+            t_prev, t_next, t_jump, t_hdr, t_mode = st.columns(
+                [0.45, 0.45, 1.15, 3.3, 1.65],
+                vertical_alignment="center",
+            )
+            if t_prev.button("<", key="cal_prev_btn", width="stretch", help="Previous month / week"):
+                st.session_state["builder_cal_anchor"] = (
+                    step_week(anchor, -1) if mode == "Weekly" else step_month(anchor, -1)
+                )
+                st.rerun()
+            if t_next.button(">", key="cal_next_btn", width="stretch", help="Next month / week"):
+                st.session_state["builder_cal_anchor"] = (
+                    step_week(anchor, 1) if mode == "Weekly" else step_month(anchor, 1)
+                )
+                st.rerun()
+            if t_jump.button("Season Start", key="cal_season_start_btn", width="stretch", help="Jump back to the first scheduled event"):
+                st.session_state["builder_cal_anchor"] = season_anchor
+                st.rerun()
+
+            mode = t_mode.radio(
+                "Calendar View",
+                ["Monthly", "Weekly"],
+                horizontal=True,
+                label_visibility="collapsed",
+                key="builder_cal_view_mode",
+            )
+            events_by_date = group_events_by_date(cal_df)
+            period_label = period_header_label(anchor, mode)
+            period_count = count_events_in_period(events_by_date, anchor, mode)
+            t_hdr.markdown(
+                f'<div class="sched-cal-period-hdr">{period_label}</div>'
+                f'<div class="sched-cal-period-sub">{period_count} scheduled event{"s" if period_count != 1 else ""} in view</div>',
+                unsafe_allow_html=True,
+            )
+
+        import html as _html
+        st.markdown(
+            '<div class="sched-cal-legend">'
+            '<span class="sched-cal-legend-item"><span class="sched-cal-dot sched-cal-dot-game"></span>Game</span>'
+            '<span class="sched-cal-legend-item"><span class="sched-cal-dot sched-cal-dot-practice"></span>Practice</span>'
+            '<span class="sched-cal-legend-item"><span class="sched-cal-dot sched-cal-dot-special"></span>Scrimmage / Special Event</span>'
+            f'<span class="sched-cal-filter-note">Filter: {_html.escape(str(filter_summary))}</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+        if mode == "Weekly":
+            cal_html = render_weekly_calendar_html(events_by_date, anchor)
+        else:
+            cal_html = render_monthly_calendar_html(events_by_date, anchor, max_visible_per_day=3)
+        st.markdown(cal_html, unsafe_allow_html=True)
+
+
+def _render_schedule_builder_view() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     sched_df: pd.DataFrame | None = st.session_state.get("schedule_df")
     if sched_df is None or sched_df.empty:
+        st.session_state["builder_filtered_df"] = None
+        st.session_state["builder_filter_summary"] = ""
         st.info("Generate a schedule first to explore and export it.")
         return
 
-    st.subheader("Schedule Explorer")
+    st.subheader("Schedule Builder")
     work_df = sched_df.copy()
     work_df["_date"] = pd.to_datetime(work_df["Date"], errors="coerce").dt.date
     valid_dates = sorted([d for d in work_df["_date"].dropna().unique().tolist()])
@@ -2445,6 +3095,15 @@ def _render_schedule_explorer_view() -> None:
     if sel_team != "All Teams":
         filtered = filtered[(filtered["Home"] == sel_team) | (filtered["Away"] == sel_team)]
     display_df = filtered.drop(columns=["_date"], errors="ignore")
+    st.session_state["builder_filtered_df"] = display_df
+    summary_parts = []
+    summary_parts.append("All Divisions" if len(sel_divs) == len(all_divs) else ", ".join(sel_divs) or "No Divisions")
+    if sel_team != "All Teams":
+        summary_parts.append(sel_team)
+    if len(sel_fields) < len(all_fields):
+        summary_parts.append(f"{len(sel_fields)} field(s)")
+    summary_parts.append(", ".join(sel_types) if sel_types else "No Types")
+    st.session_state["builder_filter_summary"] = " · ".join(summary_parts) + f" ({len(display_df)} total)"
 
     sub_master, sub_today, sub_team = st.tabs(["Master Schedule", "Upcoming / Date View", "Team Summary"])
     with sub_master:
@@ -2503,7 +3162,8 @@ def _render_schedule_explorer_view() -> None:
     json_fname = build_json_filename(json_filters)
     website_json = export_bll_website_json(display_df, config=cfg)
 
-    e1, e2, e3, e4, e5 = st.columns(5)
+    with st.container(key="builder_exports_row"):
+        e1, e2, e3, e4, e5 = st.columns(5, gap="small")
     e1.download_button(
         "Export Filtered View to Calendar (.ics)",
         data=ics_bytes,
@@ -2923,12 +3583,6 @@ def _render_sidebar_account() -> None:
 
 
 def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
-    st.subheader("Official & Saved Schedules")
-    st.markdown(
-        "<div class='bll-sidebar-note'>The <b>Active</b> schedule is the league's Prevailing Official Schedule "
-        "and opens automatically for everyone. Other saved schedules are drafts or past seasons.</div>",
-        unsafe_allow_html=True,
-    )
     if st.session_state.get("_shared_autoload_error"):
         st.warning(f"Could not auto-load the active shared season: {st.session_state['_shared_autoload_error']}")
     try:
@@ -2938,71 +3592,115 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
         st.error(f"Shared storage unavailable: {exc}")
         return
 
-    if saved:
-        ids = [s["season_id"] for s in saved]
-        labels = {
-            s["season_id"]: f"{s['season_id']}" + (" (active)" if s["season_id"] == active else "")
-            for s in saved
-        }
-        default_idx = ids.index(active) if active in ids else 0
-        sel = st.selectbox("Official & saved schedules", ids, index=default_idx, format_func=lambda i: labels[i])
-        chosen = next(s for s in saved if s["season_id"] == sel)
-        st.caption(
-            f"v{chosen.get('version', 1)} · saved by {chosen.get('saved_by') or 'unknown'} · "
-            f"{chosen.get('saved_at') or ''} UTC · {chosen.get('backups', 0)} backup(s)"
-            + (f" · Note: {chosen.get('note')}" if chosen.get("note") else "")
-        )
-        b1, b2 = st.columns(2)
-        if b1.button("Load", width="stretch", key="shared_load_btn"):
-            try:
-                _apply_shared_season(sel)
-                st.rerun()
-            except (StorageError, Exception) as exc:
-                st.error(f"Load failed: {exc}")
-        if b2.button("Make Active", width="stretch", key="shared_active_btn",
-                     help="New sessions open the Prevailing Official Schedule automatically."):
-            try:
-                storage.set_active_season_id(sel)
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Could not set active season: {exc}")
-    else:
-        st.caption("No shared seasons saved yet.")
-
-    with st.expander("Save Current Schedule"):
-        cfg_now: SeasonConfig = st.session_state["season_config"]
-        default_name = st.session_state.get("loaded_shared_season") or cfg_now.season_label
-        name = st.text_input("Season name", value=str(default_name), key="shared_save_name")
-        note = st.text_input("Note (optional)", value="", key="shared_save_note",
-                             placeholder="e.g. Rainout reschedule for Oct 10")
-        make_active = st.checkbox("Make this the Prevailing Official Schedule (Active)", value=True, key="shared_save_active")
-        st.caption("Saving over an existing season keeps the previous version as a backup (rainout history).")
-        if st.button("Save Schedule", type="primary", width="stretch", key="shared_save_btn"):
-            try:
-                sid = storage.slugify_season_id(name)
-                meta = storage.save_season_state(
-                    sid,
-                    cfg_now,
-                    st.session_state.get("schedule_df"),
-                    saved_by=_user_label(_current_user()),
-                    note=note,
-                )
-                if make_active:
-                    storage.set_active_season_id(sid)
+    with st.container(key="builder_top_cards"):
+        c_sel, c_act, c_sav = st.columns(3, gap="small")
+        sel = None
+        with c_sel:
+            with st.container(border=True, key="builder_saved_select_card"):
+                st.subheader("Official & Saved Schedules")
+                if saved:
+                    ids = [s["season_id"] for s in saved]
+                    labels = {
+                        s["season_id"]: f"{s['season_id']}" + (" (active)" if s["season_id"] == active else "")
+                        for s in saved
+                    }
+                    default_idx = ids.index(active) if active in ids else 0
+                    sel = st.selectbox("Official & saved schedules", ids, index=default_idx, format_func=lambda i: labels[i])
+                    chosen = next(s for s in saved if s["season_id"] == sel)
+                    st.caption(
+                        f"v{chosen.get('version', 1)} · {chosen.get('saved_by') or 'unknown'} · "
+                        f"{chosen.get('backups', 0)} backup(s)"
+                        + (f" · {chosen.get('note')}" if chosen.get("note") else "")
+                    )
                 else:
-                    try:
-                        storage.archive_season_template(cfg_now, archived_by=_user_label(_current_user()), is_official=False)
-                    except Exception:
-                        pass
-                st.session_state["loaded_shared_season"] = sid
-                _log_audit(
-                    "season_saved",
-                    f"Saved shared season '{sid}' v{meta['version']} (guidelines: {meta.get('guidelines_version', '')}).",
-                    {"season_id": sid, "version": meta["version"], "guidelines_version": meta.get("guidelines_version", ""), "note": note},
+                    st.caption("No shared seasons saved yet.")
+
+        with c_act:
+            with st.container(border=True, key="builder_saved_actions_card"):
+                st.subheader("Schedule Status & Load")
+                st.markdown(
+                    "<div class='bll-sidebar-note'>The <b>Active</b> schedule is the Prevailing Official Schedule "
+                    "and opens automatically for everyone.</div>",
+                    unsafe_allow_html=True,
                 )
-                st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
-            except Exception as exc:
-                st.error(f"Save failed: {exc}")
+                if saved and sel is not None:
+                    with st.container(key="shared_season_actions"):
+                        b1, b2 = st.columns(2, gap="small")
+                    if b1.button("Load", width="stretch", key="shared_load_btn"):
+                        try:
+                            _apply_shared_season(sel)
+                            st.rerun()
+                        except (StorageError, Exception) as exc:
+                            st.error(f"Load failed: {exc}")
+                    if b2.button(
+                        "Make Active",
+                        type="primary",
+                        width="stretch",
+                        key="shared_active_btn",
+                        help="New sessions open the Prevailing Official Schedule automatically.",
+                    ):
+                        try:
+                            storage.set_active_season_id(sel)
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Could not set active season: {exc}")
+                else:
+                    st.caption("Save a schedule to load or mark it Active.")
+
+        with c_sav:
+            with st.container(border=True, key="builder_saved_save_card"):
+                st.subheader("Save Current Schedule")
+                with st.expander("Save Current Schedule", expanded=False):
+                    cfg_now: SeasonConfig = st.session_state["season_config"]
+                    default_name = st.session_state.get("loaded_shared_season") or cfg_now.season_label
+                    name = st.text_input("Season name", value=str(default_name), key="shared_save_name")
+                    note = st.text_input(
+                        "Note (optional)",
+                        value="",
+                        key="shared_save_note",
+                        placeholder="e.g. Rainout reschedule for Oct 10",
+                    )
+                    make_active = st.checkbox(
+                        "Make this the Prevailing Official Schedule (Active)",
+                        value=True,
+                        key="shared_save_active",
+                    )
+                    st.caption("Saving over an existing season keeps the previous version as a backup.")
+                    if st.button("Save Schedule", type="primary", width="stretch", key="shared_save_btn"):
+                        try:
+                            sid = storage.slugify_season_id(name)
+                            meta = storage.save_season_state(
+                                sid,
+                                cfg_now,
+                                st.session_state.get("schedule_df"),
+                                saved_by=_user_label(_current_user()),
+                                note=note,
+                            )
+                            if make_active:
+                                storage.set_active_season_id(sid)
+                            else:
+                                try:
+                                    storage.archive_season_template(
+                                        cfg_now,
+                                        archived_by=_user_label(_current_user()),
+                                        is_official=False,
+                                    )
+                                except Exception:
+                                    pass
+                            st.session_state["loaded_shared_season"] = sid
+                            _log_audit(
+                                "season_saved",
+                                f"Saved shared season '{sid}' v{meta['version']} (guidelines: {meta.get('guidelines_version', '')}).",
+                                {
+                                    "season_id": sid,
+                                    "version": meta["version"],
+                                    "guidelines_version": meta.get("guidelines_version", ""),
+                                    "note": note,
+                                },
+                            )
+                            st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
+                        except Exception as exc:
+                            st.error(f"Save failed: {exc}")
     if show_divider:
         st.divider()
 
@@ -3012,11 +3710,12 @@ def _render_admin_tab() -> None:
     if me.get("role") != "admin":
         st.error("Admin access required.")
         return
-    st.subheader("Admin — Authorized BLL Users")
-    st.caption(
-        "Manage the allowlist of authorized users (typically 5–8 BLL schedulers). "
-        "Passwords are stored only as salted PBKDF2-SHA256 hashes."
-    )
+    with st.container(border=True, key="admin_users_card"):
+        st.subheader("Admin — Authorized BLL Users")
+        st.caption(
+            "Manage the allowlist of authorized users (typically 5–8 BLL schedulers). "
+            "Passwords are stored only as salted PBKDF2-SHA256 hashes."
+        )
     if me.get("auth_disabled"):
         st.info("Authentication is disabled in this local session (BLL_AUTH_DISABLED=1). "
                 "Accounts managed here apply when the app runs with authentication enabled.")
@@ -3197,7 +3896,7 @@ def main() -> None:
     labels = [
         "Dashboard",
         "Season Inputs",
-        "Schedule Explorer",
+        "Schedule Builder",
         "Daily Field Sheets",
         "About the Scheduler",
         "Audit Log",
@@ -3210,7 +3909,7 @@ def main() -> None:
     with tabs[1]:
         _render_season_inputs_tab()
     with tabs[2]:
-        _render_schedule_explorer_tab()
+        _render_schedule_builder_tab()
     with tabs[3]:
         ui_tabs.render_daily_field_sheets_tab(cfg, st.session_state.get("schedule_df"))
     with tabs[4]:

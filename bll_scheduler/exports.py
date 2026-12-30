@@ -205,7 +205,7 @@ def build_ics_filename(
     sel_weeks: Sequence[str] = (),
     all_weeks: Sequence[str] = (),
 ) -> str:
-    """Build a descriptive .ics filename reflecting the active Schedule Explorer filters."""
+    """Build a descriptive .ics filename reflecting the active Schedule Builder filters."""
     def _clean(s: str) -> str:
         return re.sub(r"[^A-Za-z0-9_-]+", "_", str(s or "").strip()).strip("_")
 

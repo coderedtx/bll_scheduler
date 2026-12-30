@@ -437,8 +437,9 @@ render_whatif_tab = render_assistant_tab
 
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     """Render the Season-Scoped Audit Log tab."""
-    st.subheader(f"Season Audit Log — `{season_id}`")
-    st.caption("Tracks who changed the configuration, solved schedules, ran rainouts, published guidelines, or sent emails for this season.")
+    with st.container(border=True, key="audit_log_card"):
+        st.subheader(f"Season Audit Log — `{season_id}`")
+        st.caption("Tracks who changed the configuration, solved schedules, ran rainouts, published guidelines, or sent emails for this season.")
 
     entries = audit.load_audit_log(season_id, newest_first=True)
     if not entries:
@@ -521,11 +522,12 @@ def render_daily_field_sheets_tab(
     )
     from .config import parse_optional_date
 
-    st.subheader("Daily Field Sheets")
-    st.caption(
-        "Chronological field-by-field daily sheets for umpires, field crews, and park coordinators, "
-        "with turnaround gaps and print-ready page breaks per field."
-    )
+    with st.container(border=True, key="daily_sheets_card"):
+        st.subheader("Daily Field Sheets")
+        st.caption(
+            "Chronological field-by-field daily sheets for umpires, field crews, and park coordinators, "
+            "with turnaround gaps and print-ready page breaks per field."
+        )
 
     if sched_df is None or sched_df.empty:
         st.info("Generate a schedule first to view and print Daily Field Sheets.")
@@ -699,7 +701,7 @@ ABOUT_FEATURES: List[tuple] = [
     ("Cloud Solve Engine:", "When the cloud engine is connected, clicking Generate Schedule solves the season on a larger cloud computer and loads the finished schedule back into the Dashboard automatically, so the web server never runs out of memory. Solve Details shows which engine is active and can reload a recent cloud solve if the browser was closed mid-solve."),
     ("Dashboard Run Summary:", "At the top of the Dashboard, read a plain-English summary of the current schedule, including tight spots, missed targets, and any flexible rules used, and copy or download it to share."),
     ("Dashboard & Rules Report:", "Review the active season at a glance and verify how the schedule performs against every hard rule and soft preference, including any flex rules used to make a tight season fit."),
-    ("Schedule Explorer & Exports:", "Filter the schedule by division, team, field, week, date range, or event type, then export that exact filtered view to calendar files (.ics for Google, Outlook, and Apple Calendar) or .csv / Excel."),
+    ("Schedule Builder & Exports:", "Filter the schedule by division, team, field, week, date range, or event type, browse the interactive Monthly/Weekly Schedule Calendar, and export that exact filtered view to calendar files (.ics for Google, Outlook, and Apple Calendar) or .csv / Excel."),
     ("Daily Field Sheets:", "Pull clean, chronological field-by-field sheets for umpires and field crews with start/end times, durations, and turnaround gaps between events, ready to print or download."),
     ("Rainout Rescheduler:", "Mark rained-out dates or fields and automatically reschedule the rest of the season while keeping completed games locked and changing as few teams' plans as possible."),
     ("Notifications:", "Preview and send email updates to affected coaches, board members, and families, and copy a ready-to-paste RainedOut text alert."),
@@ -810,14 +812,15 @@ def render_about_tab(
     log_audit: Optional[AuditFn] = None,
 ) -> None:
     """Render the About the Scheduler tab: Quick Links first, then overview and constraints as tables."""
-    st.markdown(
-        f'<p style="margin:0 0 0.25rem 0; font-weight:700; color:{ABOUT_RED};">Quick Links</p>',
-        unsafe_allow_html=True,
-    )
-    q1, q2, q3 = st.columns(3)
-    q1.link_button("BLL Scheduling Guidelines (Google Drive)", ABOUT_GUIDELINES_URL, width="stretch")
-    q2.link_button("Season Configuration Spreadsheet (Google Drive)", ABOUT_SPREADSHEET_URL, width="stretch")
-    q3.link_button("Scheduling App Shared Folder (Google Drive)", ABOUT_SHARED_FOLDER_URL, width="stretch")
+    with st.container(border=True, key="about_quick_links_card"):
+        st.markdown(
+            f'<p style="margin:0 0 0.35rem 0; font-weight:700; color:{ABOUT_RED};">Quick Links</p>',
+            unsafe_allow_html=True,
+        )
+        q1, q2, q3 = st.columns(3, gap=None)
+        q1.link_button("BLL Scheduling Guidelines (Google Drive)", ABOUT_GUIDELINES_URL, width="stretch")
+        q2.link_button("Season Configuration Spreadsheet (Google Drive)", ABOUT_SPREADSHEET_URL, width="stretch")
+        q3.link_button("Scheduling App Shared Folder (Google Drive)", ABOUT_SHARED_FOLDER_URL, width="stretch")
 
     _about_heading("About the Bellaire Little League Scheduler")
     st.markdown(ABOUT_INTRO)

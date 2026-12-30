@@ -523,7 +523,7 @@ def test_streamlit_app_renders_all_v2_tabs():
         top_expected = [
             "Dashboard",
             "Season Inputs",
-            "Schedule Explorer",
+            "Schedule Builder",
             "Daily Field Sheets",
             "About the Scheduler",
             "Audit Log",
@@ -532,7 +532,7 @@ def test_streamlit_app_renders_all_v2_tabs():
         top_positions = [tab_labels.index(lbl) for lbl in top_expected]
         assert top_positions == sorted(top_positions), f"Unexpected top-level tab order: {tab_labels}"
         assert "Guidelines" not in tab_labels, f"Guidelines should be inside About the Scheduler: {tab_labels}"
-        assert "Rainout Rescheduler" in tab_labels, f"Rainout Rescheduler sub-tab should exist inside Schedule Explorer: {tab_labels}"
+        assert "Rainout Rescheduler" in tab_labels, f"Rainout Rescheduler sub-tab should exist inside Schedule Builder: {tab_labels}"
         assert "What-If & Q&A" not in tab_labels, f"Standalone What-If tab should not exist: {tab_labels}"
         _assert_about_tab(at)
         _assert_ask_the_scheduler_sidebar(at)

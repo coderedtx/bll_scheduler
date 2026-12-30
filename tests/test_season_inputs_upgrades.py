@@ -1,4 +1,4 @@
-"""Season Inputs / Schedule Explorer upgrades: CSV templates, template archive, Auto-Fit Season Dates, UI placement."""
+"""Season Inputs / Schedule Builder upgrades: CSV templates, template archive, Auto-Fit Season Dates, UI placement."""
 import csv
 import io
 import os

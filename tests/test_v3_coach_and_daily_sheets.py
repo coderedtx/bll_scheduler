@@ -274,11 +274,10 @@ def test_streamlit_app_renders_daily_field_sheets_and_coach_editor():
             for expected in [
                 "Dashboard",
                 "Season Inputs",
-                "Schedule Explorer",
+                "Schedule Builder",
                 "Daily Field Sheets",
                 "Rainout Rescheduler",
                 "About the Scheduler",
-                "Guidelines",
                 "Audit Log",
                 "Admin",
             ]:

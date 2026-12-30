@@ -171,7 +171,7 @@ def test_streamlit_app_smoke():
     tab_labels = [t.label for t in at.tabs]
     assert "Dashboard" in tab_labels
     assert "Season Inputs" in tab_labels
-    assert "Schedule Explorer" in tab_labels
+    assert "Schedule Builder" in tab_labels
     assert "Rainout Rescheduler" in tab_labels
 
 
