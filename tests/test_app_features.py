@@ -139,6 +139,86 @@ def test_audit_log_record_diff_and_rollover():
         assert len(list_audit_archives("spring-2027")) == 1
 
 
+def test_audit_log_central_time_and_compact_diff_tables():
+    import csv
+    import io
+    import json
+    from streamlit.testing.v1 import AppTest
+    from bll_scheduler.audit import audit_log_path, format_audit_timestamp
+
+    assert format_audit_timestamp("2026-12-30T21:36:00+00:00") == "2026-12-30 03:36 PM CT"
+    assert format_audit_timestamp("2026-08-15T18:05:00Z") == "2026-08-15 01:05 PM CT"
+    assert format_audit_timestamp("2026-12-31T02:10:00") == "2026-12-30 08:10 PM CT"
+    assert format_audit_timestamp("2026-03-08T07:59:00Z") == "2026-03-08 01:59 AM CT"
+    assert format_audit_timestamp("2026-03-08T08:00:00Z") == "2026-03-08 03:00 AM CT"
+    assert format_audit_timestamp("2026-11-01T06:30:00Z") == "2026-11-01 01:30 AM CT"
+    assert format_audit_timestamp("2026-11-01T07:30:00Z") == "2026-11-01 01:30 AM CT"
+    assert format_audit_timestamp("") == ""
+    assert format_audit_timestamp("legacy value") == "legacy value"
+
+    with _TempEnv():
+        record_audit_event(
+            "spring-2027",
+            action="schedule_generated",
+            summary="Solved schedule",
+            user_name="Daniel",
+        )
+        record_audit_event(
+            "spring-2027",
+            action="config_updated",
+            summary="Changed season dates",
+            user_name="Cody",
+            diff={
+                "changed": True,
+                "top_level": {"last_game": {"before": "2027-05-01", "after": "2027-05-08"}},
+                "fields": {"Field 1": {"status": "added", "after": {"lights": True}}},
+                "divisions": {"Rookie": {"status": "modified", "changes": {"target_games": {"before": 12, "after": 14}}}},
+            },
+        )
+        path = audit_log_path("spring-2027")
+        entries = load_audit_log("spring-2027")
+        entries[0]["timestamp_utc"] = "2026-08-15T18:05:00Z"
+        entries[1]["timestamp_utc"] = "2026-12-30T21:36:00+00:00"
+        path.write_text(json.dumps(entries))
+        stored = path.read_bytes()
+
+        exported = list(csv.DictReader(io.StringIO(audit_log_to_csv(entries).decode("utf-8"))))
+        assert [row["Timestamp (CT)"] for row in exported] == [
+            "2026-08-15 01:05 PM CT",
+            "2026-12-30 03:36 PM CT",
+        ]
+        assert "timestamp_utc" not in exported[0]
+
+        def audit_app():
+            from bll_scheduler.ui_tabs import render_audit_tab
+            render_audit_tab("spring-2027", {"role": "viewer"})
+
+        at = AppTest.from_function(audit_app).run()
+        assert not at.exception
+        assert len(at.dataframe) == 2
+        main, details = at.dataframe
+        assert list(main.value.columns) == ["Timestamp (CT)", "User", "Action", "Summary"]
+        assert list(main.value["Timestamp (CT)"]) == [
+            "2026-12-30 03:36 PM CT",
+            "2026-08-15 01:05 PM CT",
+        ]
+        assert list(details.value.columns) == ["Timestamp (CT)", "User", "Field", "Before", "After"]
+        assert list(details.value["Timestamp (CT)"]) == ["2026-12-30 03:36 PM CT"] * 3
+        changes = {row["Field"]: (row["Before"], row["After"]) for _, row in details.value.iterrows()}
+        assert changes["last_game"] == ("2027-05-01", "2027-05-08")
+        assert changes["divisions.Rookie.target_games"] == ("12", "14")
+        assert changes["fields.Field 1"] == ("—", '{"lights": true}')
+        assert len(at.expander) == 0
+
+        assert main.proto.row_height == details.proto.row_height == 24
+        main_cfg = json.loads(main.proto.columns)
+        detail_cfg = json.loads(details.proto.columns)
+        for column in ("Timestamp (CT)", "User"):
+            assert main_cfg[column]["width"] == detail_cfg[column]["width"]
+        assert any("bll-audit-diffs-heading" in str(el.value) for el in at.get("html"))
+        assert path.read_bytes() == stored
+
+
 def test_ics_export_full_and_filtered():
     cfg, sched_df = _get_sample_solved()
     active = sched_df[sched_df["Type"].isin(["Game", "Practice"])].copy()
@@ -541,6 +621,7 @@ def test_streamlit_app_renders_all_v2_tabs():
 if __name__ == "__main__":
     tests = [
         test_audit_log_record_diff_and_rollover,
+        test_audit_log_central_time_and_compact_diff_tables,
         test_ics_export_full_and_filtered,
         test_notifications_recipients_draft_blurb_and_dry_run,
         test_guidelines_versioning_and_storage_stamp,

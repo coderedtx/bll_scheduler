@@ -104,7 +104,7 @@ Families plan around the published schedule early in the season. `bll_scheduler/
 5. **Daily Field Sheets:** Dedicated umpire, field-crew, and park-coordinator view filtered by single date or date range, field(s), and event type, showing chronological Start/End times, Duration, Gap to Next (highlighting tight turnarounds < 15 min), and a blank Notes/Umpire column, with `.csv` and Bellaire-branded print-ready `.html` (`@media print` page breaks per field) downloads.
 6. **Rainout Rescheduler:** Minimal-Disruption Re-Solve (prefers moving practices over games; shows Games Moved vs Practices Moved), Surgical Makeup picker, Season Contacts manager (CSV import/export), Preview-and-Confirm Free Email sender, `.eml` download, and Copy-Paste RainedOut blurb.
 7. **Guidelines:** Active Master Guidelines viewer, Google Drive links, full archived version history selector, and Admin revision publisher.
-8. **Audit Log:** Season-scoped chronological audit trail with user/action filters, expandable before/after JSON diffs, CSV export, and Admin "Archive & Reset for Next Season" rollover.
+8. **Audit Log:** Season-scoped chronological audit trail with user/action filters, a matching compact table of before/after changes, Central Time (CT) timestamps, CSV export, and Admin "Archive & Reset for Next Season" rollover.
 9. **Admin (Admins Only):** Manage the 5–8 authorized BLL users (add, reset password, activate/deactivate, remove; last active admin protected).
 
 - **Multi-Team Coach Conflicts (Soft, Relaxable):** Coaches assigned to 2+ teams (including across divisions) via `SeasonConfig.coach_assignments` are minimized as a strictly soft objective in Stage 4 (`solver.py`). It never causes infeasibility; any unavoidable overlap is reported as a soft warning in `validator.py` and `build_rules_report()`.
@@ -316,3 +316,8 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 - **Compact 1/3-width lower Season Inputs & Multi-Team Coaches nesting:** Arranged lower Season Inputs sections onto a compact 3-column grid (`3. Team Rosters` 1/3 + `4. Holidays & Blackout Dates` 2/3; `5. Ordered Flex Rules`, `6. Fields & Rules`, `7. Scrimmage & Special Games` 3-up; `8. Date-Window Rules` and `9. Soft and Flex Rules` 1/3-width), and moved **Multi-Team Coaches (optional) (Soft Constraint)** and **Add / Update Multi-Team Coach (optional)** cleanly inside **9. Soft and Flex Rules (optional)**.
 - **Dashboard restoration:** Scoped all non-Dashboard compact vertical-spacing, heading, button, and expander CSS rules strictly to `[data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type)` so the **Dashboard** tab is 100% insulated and retains its exact `522a22e` spacing and `220px` **Capacity & Run Notes** height.
 - **Tests:** 35 passed across `tests/test_holidays_tracker.py`, `tests/test_season_inputs_upgrades.py`, `tests/test_app_features.py`, `tests/test_dashboard_redesign.py`, and `tests/test_capacity_check.py`.
+
+### December 30, 2026 — Compact Audit Log and Central Time
+- **Audit Log:** The main table and **Detailed Change Diffs** share compact 24px rows, content-sized narrow columns, and matching table formatting. The **Detailed Change Diffs** heading matches the **Timestamp (CT)** column header typography.
+- **Time zone:** Both tables and the CSV export show **Timestamp (CT)** in America/Chicago, automatically accounting for CST/CDT. Stored audit records remain in UTC. The Dashboard is unchanged.
+- **Tests:** 23 passed across `tests/test_app_features.py`, `tests/test_auth_and_storage.py`, and `tests/test_dashboard_redesign.py`.

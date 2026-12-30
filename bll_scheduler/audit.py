@@ -13,6 +13,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
 from .config import SeasonConfig
@@ -180,19 +181,32 @@ def diff_configs(old_cfg: SeasonConfig, new_cfg: SeasonConfig) -> Dict[str, Any]
     }
 
 
+def format_audit_timestamp(value: Any) -> str:
+    """Display a stored UTC audit timestamp in Central Time, including DST."""
+    if value is None or value == "":
+        return ""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d %I:%M %p CT")
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+
+
 def audit_log_to_csv(entries: List[Dict[str, Any]]) -> bytes:
     """Export audit log entries to UTF-8 CSV bytes."""
     buf = io.StringIO()
     writer = csv.DictWriter(
         buf,
-        fieldnames=["id", "timestamp_utc", "user_name", "user_email", "action", "summary", "diff_json"],
+        fieldnames=["id", "Timestamp (CT)", "user_name", "user_email", "action", "summary", "diff_json"],
     )
     writer.writeheader()
     for e in entries:
         writer.writerow(
             {
                 "id": e.get("id", ""),
-                "timestamp_utc": e.get("timestamp_utc", ""),
+                "Timestamp (CT)": format_audit_timestamp(e.get("timestamp_utc", "")),
                 "user_name": e.get("user_name", ""),
                 "user_email": e.get("user_email", ""),
                 "action": e.get("action", ""),

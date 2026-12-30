@@ -9,6 +9,8 @@ Streamlit UI tab renderers for v2 features:
 
 from __future__ import annotations
 
+import json
+import math
 import re
 import uuid
 from datetime import date, timedelta
@@ -435,6 +437,126 @@ def render_assistant_tab(
 render_whatif_tab = render_assistant_tab
 
 
+AUDIT_TABLE_ROW_HEIGHT = 24
+
+
+def _audit_text_width(value: Any) -> float:
+    """Estimate rendered text width at the Audit Log's 14px font size."""
+    width = 0.0
+    for ch in str(value):
+        if ch in "ilI.,:;!|' ":
+            width += 3.8
+        elif ch in "mwMW@":
+            width += 11.0
+        elif ch.isupper():
+            width += 9.0
+        else:
+            width += 7.0
+    return width
+
+
+def _audit_diff_value(value: Any) -> str:
+    if isinstance(value, str):
+        return " ".join(value.splitlines()) if value else '""'
+    if value is None or isinstance(value, (dict, list, tuple, bool)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return str(value)
+
+
+def _audit_diff_rows(entries: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Flatten structured audit payloads into individual before/after changes."""
+    rows: List[Dict[str, str]] = []
+
+    for e in entries:
+        diff = e.get("diff")
+        if not diff:
+            continue
+        changes: List[tuple] = []
+
+        def walk(value: Any, path: str = "") -> None:
+            if isinstance(value, dict):
+                keys = set(value)
+                if ("before" in value or "after" in value) and keys <= {"before", "after", "status"}:
+                    changes.append((
+                        path or "Details",
+                        _audit_diff_value(value["before"]) if "before" in value else "—",
+                        _audit_diff_value(value["after"]) if "after" in value else "—",
+                    ))
+                    return
+                if keys == {"status", "changes"} and value.get("status") == "modified":
+                    walk(value["changes"], path)
+                    return
+                if value:
+                    for key, child in value.items():
+                        walk(child, f"{path}.{key}" if path else str(key))
+                    return
+                if not path:
+                    return
+            changes.append((path or "Details", "—", _audit_diff_value(value)))
+
+        if isinstance(diff, dict) and "changed" in diff and set(diff) <= {"changed", "top_level", "fields", "divisions"}:
+            walk(diff.get("top_level") or {})
+            for group in ("fields", "divisions"):
+                if diff.get(group):
+                    walk(diff[group], group)
+        else:
+            walk(diff)
+
+        for field, before, after in changes:
+            rows.append({
+                "Timestamp (CT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
+                "User": str(e.get("user_name") or e.get("user_email") or "Unknown"),
+                "Field": field,
+                "Before": before,
+                "After": after,
+            })
+    return rows
+
+
+def _audit_column_width(column: str, rows: List[Dict[str, Any]]) -> int:
+    limits = {
+        "Timestamp (CT)": 220,
+        "User": 160,
+        "Action": 190,
+        "Summary": 400,
+        "Field": 220,
+        "Before": 180,
+        "After": 200,
+    }
+    # Streamlit headers include a column-type icon and horizontal cell padding.
+    header = _audit_text_width(column) + 32
+    content = max((_audit_text_width(row.get(column, "")) + 20 for row in rows), default=0)
+    return max(64, min(limits.get(column, 240), math.ceil(max(header, content))))
+
+
+def _render_audit_table(
+    rows: List[Dict[str, Any]],
+    columns: List[str],
+    key: str,
+    shared_rows: List[Dict[str, Any]],
+) -> None:
+    """Use identical compact formatting for both Audit Log tables."""
+    widths = {
+        column: _audit_column_width(
+            column,
+            shared_rows if column in ("Timestamp (CT)", "User") else rows,
+        )
+        for column in columns
+    }
+    st.dataframe(
+        pd.DataFrame(rows, columns=columns).fillna("").astype(str),
+        width="content",
+        hide_index=True,
+        row_height=AUDIT_TABLE_ROW_HEIGHT,
+        column_config={
+            column: st.column_config.TextColumn(column, width=widths[column])
+            for column in columns
+        },
+        placeholder="",
+        key=key,
+    )
+
+
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     """Render the Season-Scoped Audit Log tab."""
     with st.container(border=True, key="audit_log_card"):
@@ -464,29 +586,49 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             width="stretch",
         )
 
-        st.dataframe(
-            pd.DataFrame([
-                {
-                    "Timestamp (UTC)": e.get("timestamp_utc", ""),
-                    "User": e.get("user_name") or e.get("user_email") or "Unknown",
-                    "Action": e.get("action", ""),
-                    "Summary": e.get("summary", ""),
-                }
-                for e in shown
-            ]),
-            width="stretch",
-            hide_index=True,
-        )
+        main_rows = [
+            {
+                "Timestamp (CT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
+                "User": str(e.get("user_name") or e.get("user_email") or "Unknown"),
+                "Action": str(e.get("action", "") or ""),
+                "Summary": str(e.get("summary", "") or ""),
+            }
+            for e in shown
+        ]
+        detail_rows = _audit_diff_rows(shown[:25])
+        shared_rows = main_rows + detail_rows
 
-        st.markdown("#### Detailed Change Diffs")
-        for e in shown[:25]:
-            label = f"{e.get('timestamp_utc', '')} · {e.get('action', '')} · {e.get('summary', '')}"
-            with st.expander(label):
-                st.write(f"**User:** {e.get('user_name', '')} (`{e.get('user_email', '')}`)")
-                if e.get("diff"):
-                    st.json(e["diff"])
-                else:
-                    st.caption("No structured diff payload for this entry.")
+        with st.container(key="audit_log_tables"):
+            st.html(
+                """<style>
+                .st-key-audit_log_tables .bll-audit-diffs-heading {
+                    font-family: "Source Sans", sans-serif !important;
+                    font-size: 14px !important;
+                    font-weight: 400 !important;
+                    color: rgba(47, 45, 43, 0.7) !important;
+                    line-height: 1.25 !important;
+                    letter-spacing: normal !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                }
+                </style>"""
+            )
+            _render_audit_table(
+                main_rows,
+                ["Timestamp (CT)", "User", "Action", "Summary"],
+                "audit_main_table",
+                shared_rows,
+            )
+            st.html('<div class="bll-audit-diffs-heading" role="heading" aria-level="4">Detailed Change Diffs</div>')
+            if detail_rows:
+                _render_audit_table(
+                    detail_rows,
+                    ["Timestamp (CT)", "User", "Field", "Before", "After"],
+                    "audit_details_table",
+                    shared_rows,
+                )
+            else:
+                st.caption("No structured changes recorded for the selected audit entries.")
 
     archives = audit.list_audit_archives(season_id)
     if archives:
