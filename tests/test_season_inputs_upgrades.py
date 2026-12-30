@@ -226,6 +226,9 @@ def test_app_season_inputs_and_schedule_explorer_layout():
     assert "Download Season Configuration Template" in subheaders
     assert "Load Season Config" in subheaders
     assert subheaders.index("Download Season Configuration Template") < subheaders.index("Load Season Config")
+    assert "Load Built-in Preset" not in subheaders
+    assert not any(s.key == "season_inputs_preset_select" for s in at.selectbox)
+    assert not any(b.key == "season_inputs_load_preset_btn" or b.label == "Load Preset" for b in at.button)
     assert "Official & Saved Schedules" in subheaders
     uploaders = [u.label for u in at.get("file_uploader")]
     assert "Upload Season Config (.xlsx or .csv)" in uploaders
@@ -237,6 +240,8 @@ def test_app_season_inputs_and_schedule_explorer_layout():
     assert "Calculate Recommended Dates" in [b.label for b in at.button]
     text = "\n".join(str(m.value) for m in at.markdown)
     assert "Set Active in <b>Season Inputs</b>" not in text
+    assert "Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv).</div>" in text
+    assert "load a built-in preset" not in text
 
     at.button(key="autofit_calc_btn").click().run()
     assert not at.exception, [e.value for e in at.exception]

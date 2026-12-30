@@ -30,7 +30,6 @@ from bll_scheduler import (
     find_surgical_makeups,
     generate_schedule,
     load_bll_fall_2026_template,
-    load_bll_sept11_benchmark,
     load_from_workbook,
     load_generic_spring_sample,
     reoptimize_minimal_disruption,
@@ -825,7 +824,6 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         [data-testid="stMainBlockContainer"] .st-key-season_template_download_card,
         [data-testid="stMainBlockContainer"] .st-key-season_config_load_card,
-        [data-testid="stMainBlockContainer"] .st-key-season_preset_load_card,
         [data-testid="stMainBlockContainer"] .st-key-builder_official_saved_card,
         [data-testid="stMainBlockContainer"] .st-key-builder_saved_select_card,
         [data-testid="stMainBlockContainer"] .st-key-builder_saved_actions_card,
@@ -844,7 +842,6 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         [data-testid="stMainBlockContainer"] .st-key-season_template_download_card h3,
         [data-testid="stMainBlockContainer"] .st-key-season_config_load_card h3,
-        [data-testid="stMainBlockContainer"] .st-key-season_preset_load_card h3,
         [data-testid="stMainBlockContainer"] .st-key-builder_official_saved_card h3,
         [data-testid="stMainBlockContainer"] .st-key-builder_saved_select_card h3,
         [data-testid="stMainBlockContainer"] .st-key-builder_saved_actions_card h3,
@@ -876,9 +873,7 @@ def _inject_brand_css(primary_color: str) -> None:
             height: 100% !important;
         }}
         .st-key-season_template_download_card,
-        .st-key-season_config_load_card,
-        .st-key-season_preset_load_card {{
-            min-height: 222px !important;
+        .st-key-season_config_load_card {{
             height: 100% !important;
         }}
         .st-key-builder_saved_select_card,
@@ -887,20 +882,18 @@ def _inject_brand_css(primary_color: str) -> None:
             min-height: 152px !important;
             height: 100% !important;
         }}
-        .st-key-season_template_download_btn button,
-        .st-key-season_inputs_load_preset_btn button {{
+        .st-key-season_template_download_btn button {{
             font-size: 0.78rem !important;
             padding: 4px 6px !important;
             white-space: nowrap !important;
         }}
-        .st-key-season_template_download_btn button p,
-        .st-key-season_inputs_load_preset_btn button p {{
+        .st-key-season_template_download_btn button p {{
             font-size: 0.78rem !important;
             white-space: nowrap !important;
         }}
         /* Compact file uploader inside 1/3 card */
         .st-key-season_config_load_card [data-testid="stFileUploaderDropzone"] {{
-            padding: 8px 10px !important;
+            padding: 0.35rem 0.65rem !important;
             min-height: 0 !important;
             background: #FFF9F9 !important;
             border: 1px dashed #E8B8BC !important;
@@ -909,6 +902,78 @@ def _inject_brand_css(primary_color: str) -> None:
         .st-key-season_config_load_card [data-testid="stFileUploaderDropzoneInstructions"] {{
             margin: 0 !important;
             font-size: 0.78rem !important;
+        }}
+        /* Compact Season Inputs download and upload cards */
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) {{
+            padding: 0.45rem 0.75rem !important;
+            min-height: 0 !important;
+            gap: 0.25rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stVerticalBlock"] {{
+            gap: 0.25rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) h3 {{
+            margin: 0 !important;
+            padding: 0 !important;
+            line-height: 1.2 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) .bll-sidebar-note {{
+            margin: 0 !important;
+            padding: 0 !important;
+            line-height: 1.3 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) :is(h3, [data-testid="stMarkdownContainer"]) {{
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stWidgetLabel"],
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stCaptionContainer"] {{
+            margin: 0 !important;
+            padding: 0 !important;
+            min-height: 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stSelectbox"] {{
+            margin: 0 !important;
+            gap: 0.15rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stSelectbox"] [data-baseweb="select"] > div {{
+            min-height: 32px !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stExpander"] {{
+            margin: 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) [data-testid="stExpander"] summary {{
+            padding: 3px 8px !important;
+            min-height: 0 !important;
+        }}
+        .st-key-season_config_load_card [data-testid="stFileUploaderDropzone"] {{
+            flex-direction: row !important;
+            align-items: center !important;
+            flex-wrap: wrap !important;
+            gap: 0.5rem !important;
+        }}
+        .st-key-season_config_load_card [data-testid="stFileUploaderDropzoneInstructions"] > div {{
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: wrap !important;
+            align-items: center !important;
+            gap: 0.4rem !important;
+        }}
+        .st-key-season_config_load_card [data-testid="stFileUploaderDropzoneInstructions"] * {{
+            margin: 0 !important;
+            line-height: 1.3 !important;
+        }}
+        @media (min-width: 641px) {{
+            .st-key-season_inputs_top_cards [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > :is([data-testid="stLayoutWrapper"], [data-testid="stElementContainer"]):has(.st-key-season_template_download_card, .st-key-season_config_load_card) {{
+                display: flex !important;
+                flex-direction: column !important;
+                flex: 1 1 auto !important;
+                height: 100% !important;
+            }}
+            [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card) {{
+                flex: 1 1 auto !important;
+                height: 100% !important;
+            }}
         }}
         /* Tidy Dashboard-matched buttons in main content */
         [data-testid="stMainBlockContainer"] .stButton > button,
@@ -1380,9 +1445,7 @@ def _render_download_template_panel() -> None:
 
     st.subheader("Download Season Configuration Template")
     st.markdown(
-        "<div class='bll-sidebar-note'>Start a new season from a <b>blank template</b> or from one of the "
-        "<b>last 6 previous season final templates</b> stored in the app database. "
-        "Fill it in, then upload it below as .xlsx or .csv.</div>",
+        "<div class='bll-sidebar-note'>Download a blank template or one of the last 6 archived season templates.</div>",
         unsafe_allow_html=True,
     )
     _seed_template_archive()
@@ -1480,12 +1543,12 @@ def _render_download_template_panel() -> None:
 
 
 def _render_load_season_config_panel() -> None:
-    """Season configuration uploader (.xlsx or .csv) and built-in preset loader (lives on Season Inputs tab)."""
+    """Season configuration uploader (.xlsx or .csv) (lives on Season Inputs tab)."""
     from bll_scheduler.config import load_config_from_csv_bytes
 
     st.subheader("Load Season Config")
     st.markdown(
-        "<div class='bll-sidebar-note'>Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv), or load a built-in preset.</div>",
+        "<div class='bll-sidebar-note'>Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv).</div>",
         unsafe_allow_html=True,
     )
     uploaded = st.file_uploader(
@@ -1517,37 +1580,6 @@ def _render_load_season_config_panel() -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Workbook load failed: {exc}")
-
-def _render_load_preset_panel() -> None:
-    """Built-in season preset loader (3rd card in Season Inputs 3-up top row)."""
-    st.subheader("Load Built-in Preset")
-    st.markdown(
-        "<div class='bll-sidebar-note'>Jump-start with a pre-configured BLL or sample season template.</div>",
-        unsafe_allow_html=True,
-    )
-    p1, p2 = st.columns([1.6, 1], vertical_alignment="bottom")
-    preset_choice = p1.selectbox(
-        "Built-in preset",
-        [
-            "— Select Preset —",
-            "BLL Fall 2026 Template",
-            "BLL Sept 11 Benchmark (38 teams + Flex)",
-            "Generic Spring League Sample (12 teams)",
-        ],
-        key="season_inputs_preset_select",
-    )
-    if p2.button("Load Preset", type="primary", width="stretch", key="season_inputs_load_preset_btn") and preset_choice != "— Select Preset —":
-        if "Fall 2026 Template" in preset_choice:
-            st.session_state["season_config"] = load_bll_fall_2026_template(repo_root=REPO_ROOT)
-        elif "Sept 11" in preset_choice:
-            st.session_state["season_config"] = load_bll_sept11_benchmark(repo_root=REPO_ROOT)
-        else:
-            st.session_state["season_config"] = load_generic_spring_sample()
-        st.session_state["config_source"] = preset_choice
-        st.session_state["schedule_df"] = None
-        st.session_state["solve_result"] = None
-        st.session_state["rainout_preview"] = None
-        st.rerun()
 
 
 @st.cache_data(show_spinner=False)
@@ -2269,16 +2301,13 @@ def _render_dashboard_tab() -> None:
 def _render_season_inputs_tab() -> None:
     cfg: SeasonConfig = st.session_state["season_config"]
     with st.container(key="season_inputs_top_cards"):
-        c_tpl, c_upl, c_pre = st.columns(3, gap="small")
+        c_tpl, c_upl = st.columns(2, gap="small")
         with c_tpl:
             with st.container(border=True, key="season_template_download_card"):
                 _render_download_template_panel()
         with c_upl:
             with st.container(border=True, key="season_config_load_card"):
                 _render_load_season_config_panel()
-        with c_pre:
-            with st.container(border=True, key="season_preset_load_card"):
-                _render_load_preset_panel()
 
     hdr_l, hdr_r = st.columns([3.5, 1.1], vertical_alignment="center")
     hdr_l.subheader("Season Inputs — Direct Configuration Editor")
@@ -2297,12 +2326,12 @@ def _render_season_inputs_tab() -> None:
         season_label = c2.text_input("Season Label", value=cfg.season_label)
         primary_color = c3.color_picker("Brand Color", value=cfg.primary_color or "#ED2D3A")
 
-        d1, d2, d3, d4, d5 = st.columns(5)
+        d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.35, 1.45], vertical_alignment="bottom")
         practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start")
         practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key="si_practice_only_end")
         games_start = d3.date_input("Games Start", value=cfg.games_start, key="si_games_start")
-        last_game = d4.date_input("Last Game", value=cfg.last_game, key="si_last_game")
-        last_practice = d5.date_input("Last Practice", value=cfg.last_practice, key="si_last_practice")
+        last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key="si_last_game")
+        last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key="si_last_practice")
 
         sb1, sb2, sb3 = st.columns([1, 1, 1])
         use_sb = sb1.checkbox("Include Spring Break Blackout", value=(cfg.spring_break_start is not None))

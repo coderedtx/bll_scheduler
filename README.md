@@ -50,7 +50,7 @@ The scheduler is now packaged as a decoupled, zero-hardcoding Python engine (`bl
 source .venv/bin/activate
 streamlit run app.py
 ```
-Upload any season configuration workbook (`.xlsx`), pick a built-in preset, or edit every parameter directly in the **Season Inputs** tab and export the updated workbook.
+Upload any season configuration workbook (`.xlsx`) or multi-section CSV (`.csv`), download a blank or archived template, or edit every parameter directly in the **Season Inputs** tab and export the updated workbook.
 
 ### Running via CLI
 ```sh
