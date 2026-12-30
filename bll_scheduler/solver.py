@@ -714,6 +714,26 @@ def _schedule_non_standing_games(
             if sat_vars:
                 model.Add(sum(fri_vars) + sum(sat_vars) <= 1)
 
+    # Dated Saturday assignments also apply to scrimmages and special events.
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import saturday_window_assignments
+        for ns_code, ns_slot, ns_occ in new_game_occs:
+            ns_day = ns_slot["date"]
+            if ns_day.weekday() != 5:
+                continue
+            for la, lb, fa, fb, pri in saturday_window_assignments(config, ns_day):
+                wrong_field = fb if ns_code == la else fa if ns_code == lb else None
+                ns_field = ns_slot["field"].strip().lower()
+                if wrong_field and ns_field == wrong_field.strip().lower():
+                    if pri == "Must":
+                        model.Add(ns_occ == 0)
+                    else:
+                        # Lower than the value of placing a game, so a full field may spill over.
+                        obj_terms.append(-10 * ns_occ)
+                elif wrong_field and ns_field not in {fa.strip().lower(), fb.strip().lower()}:
+                    # Prefer the pair's other field before a third field when spilling.
+                    obj_terms.append(-10 * ns_occ)
+
     # At most 1 new event per team per day across all tasks
     for vs in team_date_new_vars.values():
         if len(vs) > 1:
@@ -1907,6 +1927,9 @@ def generate_schedule(
             if has_active_sf:
                 # Required in-season practices strictly outrank extra preseason practices.
                 p_expr = 200 * sum(c["in_prac_count"].values()) + 20 * sum(c["pre_prac_count"].values()) - 5 * sf_pen
+                if c.get("saturday_window_practice_penalties"):
+                    # Prefer the assigned Saturday field without giving up required practices.
+                    p_expr -= 3 * sum(c["saturday_window_practice_penalties"])
             else:
                 p_expr = sum(c["in_prac_count"].values()) + sum(c["pre_prac_count"].values())
             m.Maximize(p_expr)
@@ -2692,7 +2715,8 @@ def _add_soft_flex_constraints(
                 ps = prac_slots[c2][pidx]
                 if ps["date"].weekday() == 5:
                     occ_by_div_df[(c2, ps["date"], ps["field"].strip().lower())].append(pv)
-        for la, lb, fa, fb, pri in sat_rules:
+        from .soft_flex import saturday_split_entries, saturday_window_assignments
+        for sat_rule, (la, lb, fa, fb, pri) in saturday_split_entries(config):
             if la not in div_map or lb not in div_map:
                 continue
             fa_l, fb_l = fa.strip().lower(), fb.strip().lower()
@@ -2703,6 +2727,24 @@ def _add_soft_flex_constraints(
             })
             hard_sat = (pri == "Must")
             for dt in sats:
+                windowed = saturday_window_assignments(config, dt)
+                match = next((t for t in windowed if frozenset(t[:2]) == frozenset((la, lb))), None)
+                if sat_rule.has_window:
+                    if not sat_rule.in_window(dt) or match != (la, lb, fa, fb, pri):
+                        continue
+                    wrong = (
+                        occ_by_div_df.get((la, dt, fb_l), [])
+                        + occ_by_div_df.get((lb, dt, fa_l), [])
+                    )
+                    for k, v in enumerate(wrong):
+                        if hard_sat:
+                            model.Add(v == 0)
+                        else:
+                            sat_penalties.append(50 * v)
+                            ctx.setdefault("saturday_window_practice_penalties", []).append(v)
+                    continue
+                if match is not None:
+                    continue  # a dated window overrides an undated split on that Saturday
                 la_fa = occ_by_div_df.get((la, dt, fa_l), [])
                 la_fb = occ_by_div_df.get((la, dt, fb_l), [])
                 lb_fa = occ_by_div_df.get((lb, dt, fa_l), [])

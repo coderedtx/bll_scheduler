@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date as _date
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 SOFT_FLEX_SHEET = "Soft and Flex Rules"
@@ -33,6 +34,8 @@ SOFT_FLEX_HEADERS: Tuple[str, ...] = (
     "Priority",
     "Bend Order",
     "Notes / Plain-English description",
+    "Window Start",
+    "Window End",
 )
 PRIORITIES = ("Must", "Strongly prefer", "Nice to have")
 COUNTS_OPTIONS = ("Games only", "All activities", "Practices only")
@@ -159,7 +162,7 @@ ENFORCEMENT: Dict[str, str] = {
     WEEKNIGHT: "Enforced: both Fixed (one weeknight all season) and Rotate (N of listed nights per week) modes, respecting Counts (Games only vs All activities). Hard when Priority is Must, otherwise a soft penalty.",
     GAME_FIELD_ORDER: "Enforced: ordered game fields per league (fields beyond primary become overflow game fields used only when earlier fields are full; also counted in capacity check and validator).",
     FIELD_MIN: "Enforced: solver places at least Min games per team at the named field using the fallback order (weeknight at field without costing home leagues games -> Saturday at field -> overflow fallback field), and checked by the capacity check.",
-    SATURDAY: "Enforced: when toggled Yes with two leagues and two shared fields, assigns each league its own field per Saturday (hard when Must, soft penalty otherwise).",
+    SATURDAY: "Enforced: when toggled Yes with two leagues and two shared fields, assigns each league its own field per Saturday (hard when Must, soft penalty otherwise). With Window Start / Window End, the first league uses the first field and the second league uses the second field during those inclusive dates.",
     LAST_EVENT: "Enforced as a soft rule (same switch as 'Soft Rule: Last Event Must Be a Game').",
     BYE_PRACTICE: "Read but not yet enforced (default No).",
     COACH: "Enforced as a soft rule; No turns off multi-team coach overlap avoidance.",
@@ -280,6 +283,26 @@ class SoftFlexRule:
     bend_order: Optional[int] = None
     notes: str = ""
     row_number: int = 0
+    window_start: str = ""         # inclusive ISO date; blank = season start
+    window_end: str = ""           # inclusive ISO date; blank = season end
+
+    @property
+    def has_window(self) -> bool:
+        return bool(self.window_start or self.window_end)
+
+    def in_window(self, d: Any) -> bool:
+        if not self.has_window:
+            return True
+        if hasattr(d, "date") and callable(d.date):
+            d = d.date()
+        try:
+            if self.window_start and d < _date.fromisoformat(self.window_start):
+                return False
+            if self.window_end and d > _date.fromisoformat(self.window_end):
+                return False
+        except (TypeError, ValueError):
+            return False
+        return True
 
     @property
     def is_set(self) -> bool:
@@ -334,6 +357,8 @@ class SoftFlexRule:
             "bend_order": self.bend_order,
             "notes": self.notes,
             "row_number": self.row_number,
+            **({"window_start": self.window_start} if self.window_start else {}),
+            **({"window_end": self.window_end} if self.window_end else {}),
         }
 
     @classmethod
@@ -358,6 +383,8 @@ class SoftFlexRule:
             bend_order=d.get("bend_order"),
             notes=str(d.get("notes") or ""),
             row_number=int(d.get("row_number") or 0),
+            window_start=_window_text(d.get("window_start")),
+            window_end=_window_text(d.get("window_end")),
         )
 
 
@@ -374,6 +401,17 @@ def _league_code(raw: Any) -> str:
         toks = [_extract_league_code(t.strip()) or t.strip() for t in re.split(r"[,;/]+", s) if t.strip()]
         return ", ".join(toks) if toks else "All"
     return _extract_league_code(s) or s
+
+
+def _window_text(v: Any) -> str:
+    if _blank(v):
+        return ""
+    from .config import parse_optional_date
+    try:
+        d = parse_optional_date(v)
+    except Exception:
+        d = None
+    return d.isoformat() if d is not None else _text(v)
 
 
 def parse_soft_flex_rows(rows: Sequence[Sequence[Any]]) -> List[SoftFlexRule]:
@@ -413,6 +451,10 @@ def parse_soft_flex_rows(rows: Sequence[Sequence[Any]]) -> List[SoftFlexRule]:
                     cols["bend"] = j
                 elif v.startswith("notes"):
                     cols["notes"] = j
+                elif v.startswith("window start"):
+                    cols["window_start"] = j
+                elif v.startswith("window end"):
+                    cols["window_end"] = j
             break
     if header_idx is None:
         return []
@@ -473,6 +515,8 @@ def parse_soft_flex_rows(rows: Sequence[Sequence[Any]]) -> List[SoftFlexRule]:
             bend_order=_int(cell(row, "bend")),
             notes=_text(cell(row, "notes")),
             row_number=i + 1,
+            window_start=_window_text(cell(row, "window_start")),
+            window_end=_window_text(cell(row, "window_end")),
         )
         if key == MAX_ACTIVITIES and r.max_value is None:
             r.max_value = _int(setting_raw)
@@ -558,9 +602,9 @@ def field_minimum_rules(config: Any) -> List[SoftFlexRule]:
     return [r for r in _rules(config) if r.rule == FIELD_MIN and r.field_name and (r.min_value or 0) > 0]
 
 
-def saturday_split_rules(config: Any) -> List[Tuple[str, str, str, str, str]]:
-    """Return active Saturday dedicated-field split pairs: (league_a, league_b, field_a, field_b, priority)."""
-    out: List[Tuple[str, str, str, str, str]] = []
+def saturday_split_entries(config: Any):
+    """Active Saturday split rules together with (league_a, league_b, field_a, field_b, priority)."""
+    out = []
     for r in _rules(config):
         if r.rule != SATURDAY:
             continue
@@ -571,7 +615,28 @@ def saturday_split_rules(config: Any) -> List[Tuple[str, str, str, str, str]]:
         lgs = r.league_codes()
         flds = [f.strip() for f in re.split(r"[,;/]+", r.field_name or "") if f.strip()]
         if len(lgs) >= 2 and len(flds) >= 2:
-            out.append((lgs[0], lgs[1], flds[0], flds[1], r.priority or "Strongly prefer"))
+            out.append((r, (lgs[0], lgs[1], flds[0], flds[1], r.priority or "Strongly prefer")))
+    return out
+
+
+def saturday_split_rules(config: Any) -> List[Tuple[str, str, str, str, str]]:
+    """Return active Saturday dedicated-field split pairs: (league_a, league_b, field_a, field_b, priority)."""
+    return [t for _, t in saturday_split_entries(config)]
+
+
+def saturday_window_assignments(config: Any, d: Any) -> List[Tuple[str, str, str, str, str]]:
+    """Directional assignments in effect on date d. The first league listed takes the first field."""
+    if getattr(d, "weekday", None) is None or d.weekday() != 5:
+        return []
+    out = []
+    seen = set()
+    for r, t in saturday_split_entries(config):
+        if r.has_window and r.in_window(d):
+            key = frozenset((t[0], t[1]))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(t)
     return out
 
 
@@ -784,6 +849,33 @@ def validate_soft_flex_rules(config: Any) -> List[str]:
                     errors.append(f"{where}: Fixed mode needs an Allowed Nights list (e.g. Tue, Thu).")
         if r.rule == FIELD_MIN and r.is_set and not r.field_name:
             errors.append(f"{where}: a Field is required.")
+        if r.has_window:
+            parsed = []
+            for name, val in (("Window Start", r.window_start), ("Window End", r.window_end)):
+                if not val:
+                    parsed.append(None)
+                    continue
+                try:
+                    parsed.append(_date.fromisoformat(val))
+                except ValueError:
+                    parsed.append(None)
+                    errors.append(f"{where}: {name} must be a date, for example 2027-03-27 (got {val!r}).")
+            if parsed[0] and parsed[1] and parsed[0] > parsed[1]:
+                errors.append(f"{where}: Window Start ({r.window_start}) is after Window End ({r.window_end}).")
+            if r.rule != SATURDAY:
+                errors.append(f"{where}: Window Start / Window End apply to Saturday field/time arrangement rows only.")
+    windowed = [(r, t) for r, t in saturday_split_entries(config) if r.has_window]
+    for i, (r1, t1) in enumerate(windowed):
+        for r2, t2 in windowed[i + 1:]:
+            if frozenset(t1[:2]) != frozenset(t2[:2]):
+                continue
+            lo = max(r1.window_start or "0001-01-01", r2.window_start or "0001-01-01")
+            hi = min(r1.window_end or "9999-12-31", r2.window_end or "9999-12-31")
+            if lo <= hi:
+                errors.append(
+                    f"Soft and Flex Rules rows {r1.row_number} and {r2.row_number}: "
+                    f"Saturday date windows for {t1[0]}, {t1[1]} overlap."
+                )
     return errors
 
 
@@ -810,6 +902,8 @@ def rule_to_row(r: SoftFlexRule) -> List[Any]:
         r.priority,
         r.bend_order if r.bend_order is not None else "",
         r.notes,
+        r.window_start,
+        r.window_end,
     ]
 
 
@@ -825,7 +919,8 @@ def write_soft_flex_sheet(wb: Any, rules: Sequence[SoftFlexRule], title_note: st
     ws["A1"].font = Font(bold=True, size=14, color="ED2D3A")
     ws.append([title_note or (
         "One rule per row. Yellow cells are inputs. Leave a row's input cells blank to keep the scheduler's current behavior. "
-        "Counts: Games only / All activities / Practices only. Priority: Must / Strongly prefer / Nice to have. Bend Order: 1 = first thing the solver gives up."
+        "Counts: Games only / All activities / Practices only. Priority: Must / Strongly prefer / Nice to have. Bend Order: 1 = first thing the solver gives up. "
+        "Saturday windows: first league on the first field, second league on the second field; dates are inclusive."
     )])
     ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.append([])
@@ -843,7 +938,7 @@ def write_soft_flex_sheet(wb: Any, rules: Sequence[SoftFlexRule], title_note: st
             ws.append(["BEND ORDER (1 = first to bend)"])
             ws.cell(ws.max_row, 1).font = Font(bold=True, color="ED2D3A")
         ws.append(rule_to_row(r))
-        for col in range(2, 13):
+        for col in list(range(2, 13)) + [14, 15]:
             ws.cell(ws.max_row, col).fill = input_fill
         ws.cell(ws.max_row, 13).alignment = Alignment(wrap_text=True, vertical="top")
     last = max(ws.max_row + 20, 100)
@@ -860,7 +955,7 @@ def write_soft_flex_sheet(wb: Any, rules: Sequence[SoftFlexRule], title_note: st
     dv_mode.add(f"G5:G{last}")
     dv_counts.add(f"J5:J{last}")
     dv_pri.add(f"K5:K{last}")
-    widths = [46, 14, 16, 24, 9, 9, 32, 18, 12, 16, 16, 11, 90]
+    widths = [46, 14, 16, 24, 9, 9, 32, 18, 12, 16, 16, 11, 90, 14, 14]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[chr(64 + i)].width = w
     ws.freeze_panes = "B5"

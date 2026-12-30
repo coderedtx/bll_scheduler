@@ -529,6 +529,32 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
         suffix = f" (+{len(scrimmage_shortfalls) - 4} more)" if len(scrimmage_shortfalls) > 4 else ""
         soft_warnings.append(f"{len(scrimmage_shortfalls)} team(s) short of pre-season scrimmage target: {sample_sf}{suffix}")
 
+    # Dated Saturday field assignments (only rows with a date window)
+    if getattr(config, "soft_flex_rules", None):
+        from .soft_flex import saturday_window_assignments
+        sat_issues: Dict[Tuple[date, str, str, str, str], int] = {}
+        for _, sr_row in df.iterrows():
+            sdt = sr_row["Date"]
+            if sdt.weekday() != 5:
+                continue
+            for la, lb, fa, fb, pri in saturday_window_assignments(config, sdt):
+                lg = sr_row["League"]
+                if lg == la:
+                    expected, other = fa, fb
+                elif lg == lb:
+                    expected, other = fb, fa
+                else:
+                    continue
+                if str(sr_row["Field"]).strip().lower() == other.strip().lower():
+                    key = (sdt, lg, other, expected, pri)
+                    sat_issues[key] = sat_issues.get(key, 0) + 1
+        for (sdt, lg, other, expected, pri), cnt in sorted(sat_issues.items()):
+            msg = f"Saturday field assignment on {sdt.isoformat()}: {lg} has {cnt} event(s) at {other}; expected {expected}."
+            if pri == "Must":
+                hard_failures.append(msg)
+            else:
+                soft_warnings.append(msg)
+
     return {
         "hard_failures": hard_failures,
         "soft_warnings": soft_warnings,

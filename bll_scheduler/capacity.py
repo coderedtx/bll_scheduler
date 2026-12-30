@@ -444,6 +444,7 @@ def check_capacity(
     report = CapacityReport(season_label=str(getattr(config, "season_label", "")))
     try:
         _run_checks(config, report, extra_game_fields_by_league or {}, list(field_minimums or []))
+        _check_saturday_windows(config, report)
     except Exception as exc:  # the pre-check must never block solving
         report.findings.append(CapacityFinding(
             severity=TIGHT, category="error", scope="season",
@@ -451,6 +452,84 @@ def check_capacity(
         ))
     report.runtime_seconds = round(time.perf_counter() - t0, 4)
     return report
+
+
+def _check_saturday_windows(config: SeasonConfig, report: CapacityReport) -> None:
+    """Report dedicated Saturday capacity for each dated assignment and any fixed-day events that may spill."""
+    if not getattr(config, "soft_flex_rules", None):
+        return
+    from .soft_flex import saturday_split_entries, saturday_window_assignments
+    entries = [(r, t) for r, t in saturday_split_entries(config) if r.has_window]
+    if not entries:
+        return
+    div_map = config.division_map()
+
+    def own(div: DivisionConfig, fld: str, start: date, end: date) -> List[Dict[str, Any]]:
+        return [
+            s for s in _scrimmage_window_slots(config, div, start, end)
+            if s["field"].strip().lower() == fld.strip().lower() and s["date"].weekday() == 5
+        ]
+
+    for r, t in entries:
+        la, lb, fa, fb, pri = t
+        if la not in div_map or lb not in div_map:
+            continue
+        parts = []
+        sat_days = set()
+        total_slots = 0
+        for lg, fld in ((la, fa), (lb, fb)):
+            div = div_map[lg]
+            start = date.fromisoformat(r.window_start) if r.window_start else config.practice_start
+            end = date.fromisoformat(r.window_end) if r.window_end else max(config.last_game, config.last_practice)
+            slots = [
+                s for s in own(div, fld, start, end)
+                if t in saturday_window_assignments(config, s["date"])
+            ] if start <= end else []
+            # Count only slots on the field itself; the league's assigned field may differ in spelling only.
+            n = _max_compatible_games(config, slots) if slots else 0
+            total_slots += n
+            sat_days.update(s["date"] for s in slots)
+            parts.append(f"{lg} on {fld}: {n} game slots")
+        start_txt = r.window_start or "season start"
+        end_txt = r.window_end or "season end"
+        msg = (f"Saturday assignment {start_txt} to {end_txt} ({len(sat_days)} Saturdays): "
+               f"{'; '.join(parts)} — {'OK' if total_slots else 'tight'}.")
+        report.findings.append(CapacityFinding(
+            OK if total_slots else TIGHT, "saturday_window", f"{la}/{lb}", msg,
+            "" if total_slots else "Check the date window and Saturday start times.",
+            0, total_slots, soft=(pri != "Must"),
+        ))
+
+        for lg, fld in ((la, fa), (lb, fb)):
+            div = div_map[lg]
+            other = fb if lg == la else fa
+            events = []
+            for se in _non_standing_specials(config, lg):
+                if se.start_date == se.end_date:
+                    events.append((se.event_name or "special games", se.start_date, 1))
+            sr = config.get_scrimmage_rule(lg)
+            if sr is not None and sr.is_active() and sr.window_start == sr.window_end:
+                events.append(("scrimmages", sr.window_start, int(sr.count)))
+            for name, d, count in events:
+                if t not in saturday_window_assignments(config, d):
+                    continue
+                needed = _games_needed(len(div.teams), count)
+                slots = own(div, fld, d, d)
+                avail = _max_compatible_games(config, slots) if slots else 0
+                if needed > avail:
+                    extra_slots = own(div, other, d, d)
+                    extra = _max_compatible_games(config, extra_slots) if extra_slots else 0
+                    if pri == "Must":
+                        sev = IMPOSSIBLE
+                        tail = " This assignment is Must, so those games cannot move to the other field."
+                    else:
+                        sev = TIGHT
+                        tail = f" The extra game(s) may spill to {other} ({extra} slots there, shared with the other league)."
+                    report.findings.append(CapacityFinding(
+                        sev, "saturday_window", lg,
+                        f"{lg} {name} on {_fmt_day(d)}: {needed} games needed but only {avail} slots on assigned field {fld}.{tail}",
+                        "Allow spill to the other field or add a time slot.", needed, avail, soft=(pri != "Must"),
+                    ))
 
 
 def _run_checks(

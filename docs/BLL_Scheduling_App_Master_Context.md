@@ -160,9 +160,9 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
 
 ## 9. Soft and Flex Rules Tab & v3 Solver Rules (Dec 29, 2026)
 
-- **Workbook:** optional sheet named exactly `Soft and Flex Rules`, present in `inputs/Bellaire_Little_League_Season_Configuration_Template.xlsx` (blank input cells) and `inputs/Bellaire_Little_League_Spring_2027_Configuration.xlsx` (filled with Cody's Dec 29 v3 decisions). One rule per row, 13 columns: `Rule | League (or All) | Field (if any) | Setting / Min | Target | Max | Mode / Toggle | Allowed Nights | Nights per Week (N) | Counts | Priority | Bend Order | Notes / Plain-English description`. Dropdowns for Mode / Toggle, Counts (`Games only / All activities / Practices only`), and Priority (`Must / Strongly prefer / Nice to have`). Older 12-column sheets still parse cleanly by header name. A league-specific row overrides an `All` row.
+- **Workbook:** optional sheet named exactly `Soft and Flex Rules`, present in `inputs/Bellaire_Little_League_Season_Configuration_Template.xlsx` (blank input cells) and `inputs/Bellaire_Little_League_Spring_2027_Configuration.xlsx` (filled with Cody's Dec 29 v3 decisions). One rule per row, 15 columns: `Rule | League (or All) | Field (if any) | Setting / Min | Target | Max | Mode / Toggle | Allowed Nights | Nights per Week (N) | Counts | Priority | Bend Order | Notes / Plain-English description | Window Start | Window End`. Dropdowns for Mode / Toggle, Counts (`Games only / All activities / Practices only`), and Priority (`Must / Strongly prefer / Nice to have`). Older 12- or 13-column sheets still parse cleanly by header name. A league-specific row overrides an `All` row.
 - **Code:** `bll_scheduler/soft_flex.py`, stored in `SeasonConfig.soft_flex_rules`; round-trips through JSON and the structured workbook export. Editable in **Season Inputs -> 9. Soft and Flex Rules**; described under **About the Scheduler -> Soft and Flex Rules Tab (Optional)**.
-- **Backward compatibility:** a missing tab, or rows with blank input cells, keeps the exact previous behavior (Fall 2026 template and Sept 11 published benchmarks stay 100% unchanged; 95/95 tests green).
+- **Backward compatibility:** a missing tab, or rows with blank input cells, keeps the exact previous behavior (Fall 2026 template and Sept 11 published benchmarks stay 100% unchanged; 105/105 tests green).
 - **Enforced in v3:**
   - **Game & practice targets** (`Target` enforced; `Min`/`Max` used by capacity check) and **in-season practice priority** (when the tab is active, required in-season practices outrank extra preseason practices in Stage 3a).
   - **Weeknight assignment** (`Fixed one weeknight per team all season` AND `Rotate N of listed nights per team per week`), with `Counts` (`Games only` vs `All activities`) and `league uses all listed nights every week`. Hard when Priority is `Must`, soft penalty otherwise.
@@ -184,3 +184,20 @@ BLL_AUTH_DISABLED=1 streamlit run app.py
   - **Rookie fixed weeknight:** 8/8 teams 100% consistent on one weeknight all season (6 Tue, 2 Thu).
   - **TX weekly game nights:** 0 team-weeks > 2 of Mon/Wed/Fri; 7/9 game weeks use all 3 nights (only Spring Break return week and Good Friday blackout week use 2).
   - **TX/RL Saturday split:** 7/10 Saturdays 100% clean (TX on Kindle, RL on Fox); only Sat 2/13 scrimmages, Sat 4/3 Moms Takeover Weekend (6 TX games for 5 Kindle slots), and Sat 5/1 had any overlap.
+
+## 10. Dated Saturday Field Assignments & Spring 2027 v4 (Dec 29, 2026)
+
+- The optional `Window Start` and `Window End` columns (N and O) on **Soft and Flex Rules** give each Saturday field/time arrangement row an inclusive date window. The first league listed uses the first field, and the second league uses the second field. Add one row per window to swap fields during the season. A blank bound means the season start or end. A dated window overrides an undated split for the same two leagues on that date; overlapping dated windows are configuration errors.
+- Rows without windows, and older workbooks without these columns, keep the previous behavior: the solver chooses either orientation for each Saturday.
+- Dated assignments apply to regular games, practices, scrimmages, and special events. `Must` is hard; `Strongly prefer` remains a soft penalty so a game can spill to the other field when the assigned field is full. The validator reports violations accordingly, and the capacity check reports each window and fixed-day events that exceed the assigned field's capacity. The columns are editable in **Season Inputs -> 9. Soft and Flex Rules**.
+- **Spring 2027, approved by Cody per Matt Hudlow:** TX on Fox and RL on Kindle from 2027-01-25 through Sat 2027-03-27; TX on Kindle and RL on Fox from Sat 2027-04-03 through 2027-05-01, including Moms Takeover Weekend. Both rows are **Strongly prefer**. No other targets changed.
+
+**Spring 2027 v4 verified results:**
+- Full test suite: 105/105 passed. Capacity check: 0 impossible, 8 tight, 20 OK; the new tight item is TX's 6 Moms weekend games for 5 Kindle slots on 4/3.
+- Full solve: 223.6s, 0 hard failures, 2 soft warnings.
+- Games: every league hit its target (AL 18, NL 12, TX 12, RL 10, TB-MW 8, TB-TTh 9). All scrimmages placed: AL 5, NL 13, TX 13.
+- In-season practices: AL 10, NL 9-10, TX 12-14, RL 4-5, TB-MW 6-7, TB-TTh 7.
+- Saturdays: 9/10 exactly as assigned. On 4/3, TX played 5 games on Kindle and 1 on Fox; RL played 4 on Fox. On 2/20, TX also had 1 game at Weston.
+- TX Weston: all 13 teams have at least 1 game (10 teams x 1, 3 teams x 2; 8 games). Rookie weeknights: 8/8 consistent.
+- Overflow: 50 TX overflow practices (v3: 52); 1 AL scrimmage at Bayland 1; no Tee Ball overflow games.
+- Compared with v3, NL in-season practices fell from 10-11 to 9-10 and TX from 13-15 to 12-14; TX Teams 6, 9, and 12 have 12, below the configured minimum of 13.

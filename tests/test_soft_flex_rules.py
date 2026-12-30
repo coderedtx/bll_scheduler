@@ -171,9 +171,10 @@ def test_v3_bend_order_weights_and_saturday_split():
     cfg = load_from_workbook(SPRING)
     assert place_scrimmages_before_practices(cfg) is True
     splits = saturday_split_rules(cfg)
-    assert len(splits) == 1
-    la, lb, fa, fb, pri = splits[0]
-    assert {la, lb} == {"TX", "RL"} and {fa, fb} == {"Fox", "Kindle"} and pri == "Strongly prefer"
+    assert splits == [
+        ("TX", "RL", "Fox", "Kindle", "Strongly prefer"),
+        ("TX", "RL", "Kindle", "Fox", "Strongly prefer"),
+    ]
     w = stage4_soft_weights(cfg)
     # Solo practices (bend 1) should have lower penalty weight than strict opponent rotation (bend 2)
     assert w["prefer_solo"] < w["pair_used"]

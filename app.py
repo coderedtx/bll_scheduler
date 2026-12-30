@@ -688,7 +688,7 @@ def _render_season_inputs_tab() -> None:
                 _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
             _sf_rows.append(dict(zip(_sf_cols, rule_to_row(_r))))
         _sf_df = pd.DataFrame(_sf_rows, columns=_sf_cols) if _sf_rows else pd.DataFrame(columns=_sf_cols)
-        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "Counts", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule"):
+        for _c in ("Setting / Min", "Mode / Toggle", "Allowed Nights", "Counts", "League (or All)", "Field (if any)", "Notes / Plain-English description", "Rule", "Window Start", "Window End"):
             _sf_df[_c] = _sf_df[_c].map(lambda v: "" if v is None else str(v))
         for _c in ("Target", "Max", "Nights per Week (N)", "Bend Order"):
             _sf_df[_c] = pd.to_numeric(_sf_df[_c], errors="coerce")
@@ -698,6 +698,8 @@ def _render_season_inputs_tab() -> None:
             width="stretch",
             column_config={
                 "Counts": st.column_config.SelectboxColumn("Counts", options=["", "Games only", "All activities", "Practices only"]),
+                "Window Start": st.column_config.TextColumn("Window Start", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season start. With a window, the first league uses the first field and the second league uses the second field."),
+                "Window End": st.column_config.TextColumn("Window End", help="Saturday split only. Inclusive YYYY-MM-DD; blank = season end."),
                 "Priority": st.column_config.SelectboxColumn("Priority", options=["", "Must", "Strongly prefer", "Nice to have"]),
                 "Mode / Toggle": st.column_config.SelectboxColumn(
                     "Mode / Toggle",
