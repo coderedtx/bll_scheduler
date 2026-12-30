@@ -350,7 +350,7 @@ def render_assistant_tab(
             )
 
         history = st.session_state["whatif_chat_history"]
-        with st.container(key="ask_scheduler_conversation", height=468 if compact else 502, border=False, autoscroll=False):
+        with st.container(key="ask_scheduler_conversation", height=455 if compact else 490, border=False, autoscroll=False):
             if not history:
                 st.markdown('<div class="ask-scheduler-welcome">How can I help with your schedule?</div>', unsafe_allow_html=True)
                 division = next((d for d in cfg.divisions if str(getattr(d, "code", "")) == "TX"), None)

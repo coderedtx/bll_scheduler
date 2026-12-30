@@ -280,10 +280,10 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation,
         .st-key-ask_the_scheduler_card .st-key-ask_scheduler_conversation {{
-            flex: 0 0 479px !important;
-            height: 479px !important;
-            min-height: 479px !important;
-            max-height: 479px !important;
+            flex: 0 0 455px !important;
+            height: 455px !important;
+            min-height: 455px !important;
+            max-height: 455px !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
             padding: 4px 3px 4px 2px !important;
@@ -513,9 +513,9 @@ def _inject_brand_css(primary_color: str) -> None:
             width: 100% !important;
         }}
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card > div:has(> .st-key-ask_scheduler_conversation) {{
-            height: 479px !important;
-            min-height: 479px !important;
-            flex: 0 0 479px !important;
+            height: 455px !important;
+            min-height: 455px !important;
+            flex: 0 0 455px !important;
         }}
 
         /* Standardized Dashboard top row. */
