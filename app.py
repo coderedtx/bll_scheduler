@@ -1708,12 +1708,75 @@ def _render_admin_tab() -> None:
             st.error(str(exc))
 
 
+def _page_icon():
+    """Load the app icon independently of the current working directory."""
+    for filename in ("favicon.png", "bll-app-icon.png"):
+        path = REPO_ROOT / "static" / filename
+        try:
+            if path.is_file():
+                from PIL import Image
+                with Image.open(path) as im:
+                    return im.copy()
+        except (OSError, ValueError, ImportError):
+            continue
+    return "⚾"
+
+
+def _inject_home_screen_icon() -> None:
+    """Add Home Screen icon and title metadata to the main page, including before sign-in."""
+    if not (REPO_ROOT / "static" / "apple-touch-icon.png").is_file():
+        return
+    script = """
+<script>
+(function () {
+  try {
+    var doc = document;
+    try {
+      if (window.parent && window.parent !== window) doc = window.parent.document;
+    } catch (e) {
+      doc = document;
+    }
+    var head = doc.head || doc.getElementsByTagName("head")[0];
+    var icon = doc.querySelector('link[rel="apple-touch-icon"]');
+    if (!icon) {
+      icon = doc.createElement("link");
+      icon.setAttribute("rel", "apple-touch-icon");
+      head.appendChild(icon);
+    }
+    icon.setAttribute("sizes", "180x180");
+    icon.setAttribute("href", "/app/static/apple-touch-icon.png");
+
+    var title = doc.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (!title) {
+      title = doc.createElement("meta");
+      title.setAttribute("name", "apple-mobile-web-app-title");
+      head.appendChild(title);
+    }
+    title.setAttribute("content", "BLL Scheduler");
+  } catch (e) {
+    // Keep the app usable if the browser prevents access to the parent page.
+  }
+})();
+</script>
+"""
+    try:
+        import inspect
+        if "unsafe_allow_javascript" in inspect.signature(st.html).parameters:
+            st.html(script, unsafe_allow_javascript=True)
+        else:
+            import streamlit.components.v1 as components
+            components.html(script, height=0)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not add Home Screen icon metadata")
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Little League Scheduling Engine",
-        page_icon="⚾",
+        page_icon=_page_icon(),
         layout="wide",
     )
+    _inject_home_screen_icon()
     _inject_brand_css(BELLAIRE_RED)
     try:
         storage.ensure_game_spacing_rules()  # seed Fall 2026 game spacing matrix on the persistent disk if missing
