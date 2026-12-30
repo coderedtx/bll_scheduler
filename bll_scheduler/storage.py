@@ -578,3 +578,289 @@ def _archive_saved_season(season_id: str, archived_by: str = "") -> None:
         )
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------------------
+# League branding (SQLite on the persistent data disk)
+# ---------------------------------------------------------------------------
+
+DEFAULT_BRAND_COLOR = "#D4202E"
+BRANDING_LOGO_MODES = ("default", "custom", "none")
+
+
+def _branding_connect():
+    import sqlite3
+
+    path = template_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS league_branding (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            league_name TEXT,
+            baseline_league_name TEXT,
+            brand_color TEXT,
+            league_logo_mode TEXT NOT NULL DEFAULT 'default',
+            league_logo_bytes BLOB,
+            league_logo_mime TEXT,
+            corner_icon_mode TEXT NOT NULL DEFAULT 'default',
+            corner_icon_bytes BLOB,
+            corner_icon_mime TEXT,
+            updated_at TEXT,
+            updated_by TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    return conn
+
+
+def _active_config_league_name() -> str:
+    """League name of the active shared season, or '' when none is saved."""
+    try:
+        sid = get_active_season_id()
+        if sid:
+            name = str(load_season_state(sid)["config"].league_name or "").strip()
+            if name:
+                return name
+    except Exception:
+        pass
+    return ""
+
+
+def _normalize_brand_color(value: Any) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", text):
+        return text.upper()
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", text):
+        return ("#" + "".join(ch * 2 for ch in text[1:])).upper()
+    return DEFAULT_BRAND_COLOR
+
+
+def _normalize_logo_mime(data: bytes, mime: Optional[str]) -> str:
+    if data[:4] == b"\x89PNG":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    m = str(mime or "").strip().lower()
+    if m == "image/jpg":
+        m = "image/jpeg"
+    if m in {"image/png", "image/jpeg", "image/webp"}:
+        return m
+    raise StorageError("Logo uploads must be PNG, JPG, or WEBP images.")
+
+
+def _branding_row() -> Optional[Dict[str, Any]]:
+    conn = _branding_connect()
+    try:
+        row = conn.execute("SELECT * FROM league_branding WHERE id = 1").fetchone()
+    finally:
+        conn.close()
+    return dict(row) if row is not None else None
+
+
+def get_league_branding(fallback_league_name: str = "") -> Dict[str, Any]:
+    """Return the persisted league branding with defaults filled in.
+
+    Modes: ``default`` (built-in league artwork, resolved by the app), ``custom``
+    (uploaded bytes), ``none`` (show nothing). ``league_name`` falls back to the
+    active shared season's league name, then ``fallback_league_name``, then ''.
+    """
+    row = _branding_row() or {}
+    stored_name = str(row.get("league_name") or "").strip()
+    league_name = stored_name or _active_config_league_name() or str(fallback_league_name or "").strip()
+    logo_mode = str(row.get("league_logo_mode") or "default")
+    corner_mode = str(row.get("corner_icon_mode") or "default")
+    if logo_mode not in BRANDING_LOGO_MODES:
+        logo_mode = "default"
+    if corner_mode not in BRANDING_LOGO_MODES:
+        corner_mode = "default"
+    logo_bytes = bytes(row["league_logo_bytes"]) if logo_mode == "custom" and row.get("league_logo_bytes") else None
+    corner_bytes = bytes(row["corner_icon_bytes"]) if corner_mode == "custom" and row.get("corner_icon_bytes") else None
+    if logo_mode == "custom" and not logo_bytes:
+        logo_mode = "none"
+    if corner_mode == "custom" and not corner_bytes:
+        corner_mode = "none"
+    return {
+        "configured": bool(row),
+        "league_name": league_name,
+        "league_name_stored": stored_name,
+        "baseline_league_name": str(row.get("baseline_league_name") or ""),
+        "brand_color": _normalize_brand_color(row.get("brand_color") or DEFAULT_BRAND_COLOR),
+        "league_logo_mode": logo_mode,
+        "league_logo_bytes": logo_bytes,
+        "league_logo_mime": (row.get("league_logo_mime") or "image/png") if logo_bytes else None,
+        "corner_icon_mode": corner_mode,
+        "corner_icon_bytes": corner_bytes,
+        "corner_icon_mime": (row.get("corner_icon_mime") or "image/png") if corner_bytes else None,
+        "updated_at": row.get("updated_at"),
+        "updated_by": row.get("updated_by") or "",
+    }
+
+
+def _write_branding_row(values: Dict[str, Any]) -> None:
+    conn = _branding_connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO league_branding (
+                id, league_name, baseline_league_name, brand_color,
+                league_logo_mode, league_logo_bytes, league_logo_mime,
+                corner_icon_mode, corner_icon_bytes, corner_icon_mime,
+                updated_at, updated_by
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                league_name = excluded.league_name,
+                baseline_league_name = excluded.baseline_league_name,
+                brand_color = excluded.brand_color,
+                league_logo_mode = excluded.league_logo_mode,
+                league_logo_bytes = excluded.league_logo_bytes,
+                league_logo_mime = excluded.league_logo_mime,
+                corner_icon_mode = excluded.corner_icon_mode,
+                corner_icon_bytes = excluded.corner_icon_bytes,
+                corner_icon_mime = excluded.corner_icon_mime,
+                updated_at = excluded.updated_at,
+                updated_by = excluded.updated_by
+            """,
+            (
+                values.get("league_name"),
+                values.get("baseline_league_name"),
+                values.get("brand_color"),
+                values.get("league_logo_mode") or "default",
+                values.get("league_logo_bytes"),
+                values.get("league_logo_mime"),
+                values.get("corner_icon_mode") or "default",
+                values.get("corner_icon_bytes"),
+                values.get("corner_icon_mime"),
+                _now_iso(),
+                str(values.get("updated_by") or ""),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _branding_state_for_update() -> Dict[str, Any]:
+    row = _branding_row()
+    if row is None:
+        return {
+            "league_name": None,
+            "baseline_league_name": None,
+            "brand_color": None,
+            "league_logo_mode": "default",
+            "league_logo_bytes": None,
+            "league_logo_mime": None,
+            "corner_icon_mode": "default",
+            "corner_icon_bytes": None,
+            "corner_icon_mime": None,
+        }
+    return row
+
+
+def save_league_branding(
+    league_name: Optional[str] = None,
+    brand_color: Optional[str] = None,
+    league_logo_bytes: Optional[bytes] = None,
+    league_logo_mime: Optional[str] = None,
+    corner_icon_bytes: Optional[bytes] = None,
+    corner_icon_mime: Optional[str] = None,
+    clear_league_logo: bool = False,
+    clear_corner_icon: bool = False,
+    current_league_name: str = "",
+    updated_by: str = "",
+) -> Dict[str, Any]:
+    """Persist league branding edits.
+
+    ``None`` arguments leave that field unchanged. Corner icon rule: while the
+    corner icon is still the built-in default, changing the league name, uploading
+    or clearing the league logo, or clearing the corner icon switches the corner
+    icon to ``none`` (no upper-left logo) unless a corner icon is uploaded in the
+    same save. Uploading a corner icon always makes it ``custom``.
+    """
+    state = _branding_state_for_update()
+    before = get_league_branding(fallback_league_name=current_league_name)
+    effective_before = before["league_name"] or str(current_league_name or "").strip()
+    if not state.get("baseline_league_name"):
+        state["baseline_league_name"] = effective_before or None
+
+    name_changed = False
+    if league_name is not None:
+        new_name = str(league_name).strip()
+        if new_name:
+            name_changed = bool(effective_before) and new_name != effective_before
+            state["league_name"] = new_name
+    if brand_color is not None:
+        state["brand_color"] = _normalize_brand_color(brand_color)
+
+    logo_changed = False
+    if league_logo_bytes:
+        data = bytes(league_logo_bytes)
+        state["league_logo_mode"] = "custom"
+        state["league_logo_bytes"] = data
+        state["league_logo_mime"] = _normalize_logo_mime(data, league_logo_mime)
+        logo_changed = True
+    elif clear_league_logo:
+        state["league_logo_mode"] = "none"
+        state["league_logo_bytes"] = None
+        state["league_logo_mime"] = None
+        logo_changed = True
+
+    if corner_icon_bytes:
+        data = bytes(corner_icon_bytes)
+        state["corner_icon_mode"] = "custom"
+        state["corner_icon_bytes"] = data
+        state["corner_icon_mime"] = _normalize_logo_mime(data, corner_icon_mime)
+    elif clear_corner_icon:
+        state["corner_icon_mode"] = "none"
+        state["corner_icon_bytes"] = None
+        state["corner_icon_mime"] = None
+    elif (name_changed or logo_changed) and str(state.get("corner_icon_mode") or "default") == "default":
+        state["corner_icon_mode"] = "none"
+        state["corner_icon_bytes"] = None
+        state["corner_icon_mime"] = None
+
+    state["updated_by"] = updated_by
+    _write_branding_row(state)
+    return get_league_branding(fallback_league_name=current_league_name)
+
+
+def sync_branding_league_name(league_name: str, previous_league_name: str = "", updated_by: str = "") -> Dict[str, Any]:
+    """Keep branding in step when the league name changes from a loaded workbook or Season Inputs.
+
+    A changed name counts as a branding change (see ``save_league_branding``).
+    """
+    new_name = str(league_name or "").strip()
+    prev = str(previous_league_name or "").strip()
+    current = get_league_branding(fallback_league_name=prev)
+    if not new_name:
+        return current
+    if current["league_name_stored"] == new_name:
+        return current
+    if prev and new_name == prev and not current["league_name_stored"]:
+        return current
+    if not prev and not current["league_name_stored"] and new_name == current["league_name"]:
+        return current
+    return save_league_branding(
+        league_name=new_name,
+        current_league_name=prev or current["league_name"],
+        updated_by=updated_by,
+    )
+
+
+def reset_league_branding() -> Dict[str, Any]:
+    """Remove all saved branding so the built-in default league artwork and name apply again.
+
+    Returns the branding as it was before the reset (so callers can restore a baseline league name).
+    """
+    previous = get_league_branding()
+    conn = _branding_connect()
+    try:
+        conn.execute("DELETE FROM league_branding WHERE id = 1")
+        conn.commit()
+    finally:
+        conn.close()
+    return previous

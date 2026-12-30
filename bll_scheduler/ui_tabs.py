@@ -175,13 +175,13 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bo
 
     top1, top2, top3 = st.columns([2, 1, 1])
     top1.markdown(
-        f"**Active Version:** `{current['version_label']}` · Updated `{current['created_at']}` by **{current['updated_by']}**"
+        f"**Active Version:** `{current['version_label']}` · Updated `{audit.format_central_prevailing_time(current['created_at'], 'short')}` by **{current['updated_by']}**"
     )
     top2.link_button("Open Google Doc (Drive)", current["drive_doc_url"], width="stretch")
     top3.link_button("Open Master .docx (Drive)", current["drive_docx_url"], width="stretch")
 
     st.divider()
-    labels = [f"{v['version_label']} ({v['version_id']}) — {v['created_at'][:10]}" for v in versions]
+    labels = [f"{v['version_label']} ({v['version_id']}) — {audit.format_central_prevailing_time(v['created_at'], 'date')}" for v in versions]
     pick_idx = st.selectbox(
         "Select Guidelines Version to View",
         options=list(range(len(versions))),
@@ -504,7 +504,7 @@ def _audit_diff_rows(entries: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 
         for field, before, after in changes:
             rows.append({
-                "Timestamp (CT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
+                "Timestamp (CPT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
                 "User": str(e.get("user_name") or e.get("user_email") or "Unknown"),
                 "Field": field,
                 "Before": before,
@@ -515,7 +515,7 @@ def _audit_diff_rows(entries: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 
 def _audit_column_width(column: str, rows: List[Dict[str, Any]]) -> int:
     limits = {
-        "Timestamp (CT)": 220,
+        "Timestamp (CPT)": 220,
         "User": 160,
         "Action": 190,
         "Summary": 400,
@@ -539,7 +539,7 @@ def _render_audit_table(
     widths = {
         column: _audit_column_width(
             column,
-            shared_rows if column in ("Timestamp (CT)", "User") else rows,
+            shared_rows if column in ("Timestamp (CPT)", "User") else rows,
         )
         for column in columns
     }
@@ -557,6 +557,19 @@ def _render_audit_table(
     )
 
 
+def _render_audit_rollover_card(season_id: str, user: Dict[str, Any]) -> None:
+    """Compact admin card: archive the current audit log and reset it for the next season."""
+    with st.container(border=True, key="audit_rollover_card"):
+        st.markdown("#### Roll Over for Next Season (Admin)")
+        st.caption("Archives the current audit entries safely to disk and resets the active log for a fresh season.")
+        confirm_roll = st.checkbox("Confirm archive & reset of current season audit log", key="audit_rollover_confirm")
+        if st.button("Archive & Reset for Next Season", disabled=not confirm_roll, key="audit_rollover_btn"):
+            who = f"{user.get('name', '')} <{user.get('email', '')}>".strip()
+            res = audit.archive_and_reset_audit_log(season_id, archived_by=who)
+            st.success(f"Archived {res['archived_count']} entry(ies) and reset audit log for next season.")
+            st.rerun()
+
+
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     """Render the Season-Scoped Audit Log tab."""
     with st.container(border=True, key="audit_log_card"):
@@ -566,10 +579,14 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
     entries = audit.load_audit_log(season_id, newest_first=True)
     if not entries:
         st.info("No audit entries recorded for this season yet. Actions you take (saving Season Inputs, generating schedules, applying rainouts, etc.) will appear here automatically.")
+        if user.get("role") == "admin":
+            _, empty_right = st.columns([2, 3])
+            with empty_right:
+                _render_audit_rollover_card(season_id, user)
     else:
         users_avail = sorted({(e.get("user_name") or e.get("user_email") or "Unknown") for e in entries})
         actions_avail = sorted({str(e.get("action") or "") for e in entries})
-        f1, f2, f3 = st.columns([2, 2, 1])
+        f1, f2, f3 = st.columns([2, 2, 1], vertical_alignment="bottom")
         sel_users = f1.multiselect("Filter by User", users_avail, default=users_avail, key="audit_filter_users")
         sel_actions = f2.multiselect("Filter by Action", actions_avail, default=actions_avail, key="audit_filter_actions")
 
@@ -584,11 +601,12 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             file_name=f"{season_id}_audit_log.csv",
             mime="text/csv",
             width="stretch",
+            key="audit_download_csv",
         )
 
         main_rows = [
             {
-                "Timestamp (CT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
+                "Timestamp (CPT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
                 "User": str(e.get("user_name") or e.get("user_email") or "Unknown"),
                 "Action": str(e.get("action", "") or ""),
                 "Summary": str(e.get("summary", "") or ""),
@@ -598,6 +616,10 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
         detail_rows = _audit_diff_rows(shown[:25])
         shared_rows = main_rows + detail_rows
 
+        if user.get("role") == "admin":
+            _, body_right = st.columns([2, 3])
+            with body_right:
+                _render_audit_rollover_card(season_id, user)
         with st.container(key="audit_log_tables"):
             st.html(
                 """<style>
@@ -615,7 +637,7 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             )
             _render_audit_table(
                 main_rows,
-                ["Timestamp (CT)", "User", "Action", "Summary"],
+                ["Timestamp (CPT)", "User", "Action", "Summary"],
                 "audit_main_table",
                 shared_rows,
             )
@@ -623,7 +645,7 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             if detail_rows:
                 _render_audit_table(
                     detail_rows,
-                    ["Timestamp (CT)", "User", "Field", "Before", "After"],
+                    ["Timestamp (CPT)", "User", "Field", "Before", "After"],
                     "audit_details_table",
                     shared_rows,
                 )
@@ -636,16 +658,6 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             for a in archives:
                 st.write(f"- `{a}`")
 
-    if user.get("role") == "admin":
-        st.divider()
-        st.markdown("#### Roll Over for Next Season (Admin)")
-        st.caption("Archives the current audit entries safely to disk and resets the active log for a fresh season.")
-        confirm_roll = st.checkbox("Confirm archive & reset of current season audit log", key="audit_rollover_confirm")
-        if st.button("Archive & Reset for Next Season", disabled=not confirm_roll, key="audit_rollover_btn"):
-            who = f"{user.get('name', '')} <{user.get('email', '')}>".strip()
-            res = audit.archive_and_reset_audit_log(season_id, archived_by=who)
-            st.success(f"Archived {res['archived_count']} entry(ies) and reset audit log for next season.")
-            st.rerun()
 
 
 # ---------------------------------------------------------------------------

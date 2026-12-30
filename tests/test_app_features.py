@@ -146,13 +146,13 @@ def test_audit_log_central_time_and_compact_diff_tables():
     from streamlit.testing.v1 import AppTest
     from bll_scheduler.audit import audit_log_path, format_audit_timestamp
 
-    assert format_audit_timestamp("2026-12-30T21:36:00+00:00") == "2026-12-30 03:36 PM CT"
-    assert format_audit_timestamp("2026-08-15T18:05:00Z") == "2026-08-15 01:05 PM CT"
-    assert format_audit_timestamp("2026-12-31T02:10:00") == "2026-12-30 08:10 PM CT"
-    assert format_audit_timestamp("2026-03-08T07:59:00Z") == "2026-03-08 01:59 AM CT"
-    assert format_audit_timestamp("2026-03-08T08:00:00Z") == "2026-03-08 03:00 AM CT"
-    assert format_audit_timestamp("2026-11-01T06:30:00Z") == "2026-11-01 01:30 AM CT"
-    assert format_audit_timestamp("2026-11-01T07:30:00Z") == "2026-11-01 01:30 AM CT"
+    assert format_audit_timestamp("2026-12-30T21:36:00+00:00") == "2026-12-30 03:36 PM CPT"
+    assert format_audit_timestamp("2026-08-15T18:05:00Z") == "2026-08-15 01:05 PM CPT"
+    assert format_audit_timestamp("2026-12-31T02:10:00") == "2026-12-30 08:10 PM CPT"
+    assert format_audit_timestamp("2026-03-08T07:59:00Z") == "2026-03-08 01:59 AM CPT"
+    assert format_audit_timestamp("2026-03-08T08:00:00Z") == "2026-03-08 03:00 AM CPT"
+    assert format_audit_timestamp("2026-11-01T06:30:00Z") == "2026-11-01 01:30 AM CPT"
+    assert format_audit_timestamp("2026-11-01T07:30:00Z") == "2026-11-01 01:30 AM CPT"
     assert format_audit_timestamp("") == ""
     assert format_audit_timestamp("legacy value") == "legacy value"
 
@@ -183,9 +183,9 @@ def test_audit_log_central_time_and_compact_diff_tables():
         stored = path.read_bytes()
 
         exported = list(csv.DictReader(io.StringIO(audit_log_to_csv(entries).decode("utf-8"))))
-        assert [row["Timestamp (CT)"] for row in exported] == [
-            "2026-08-15 01:05 PM CT",
-            "2026-12-30 03:36 PM CT",
+        assert [row["Timestamp (CPT)"] for row in exported] == [
+            "2026-08-15 01:05 PM CPT",
+            "2026-12-30 03:36 PM CPT",
         ]
         assert "timestamp_utc" not in exported[0]
 
@@ -197,13 +197,13 @@ def test_audit_log_central_time_and_compact_diff_tables():
         assert not at.exception
         assert len(at.dataframe) == 2
         main, details = at.dataframe
-        assert list(main.value.columns) == ["Timestamp (CT)", "User", "Action", "Summary"]
-        assert list(main.value["Timestamp (CT)"]) == [
-            "2026-12-30 03:36 PM CT",
-            "2026-08-15 01:05 PM CT",
+        assert list(main.value.columns) == ["Timestamp (CPT)", "User", "Action", "Summary"]
+        assert list(main.value["Timestamp (CPT)"]) == [
+            "2026-12-30 03:36 PM CPT",
+            "2026-08-15 01:05 PM CPT",
         ]
-        assert list(details.value.columns) == ["Timestamp (CT)", "User", "Field", "Before", "After"]
-        assert list(details.value["Timestamp (CT)"]) == ["2026-12-30 03:36 PM CT"] * 3
+        assert list(details.value.columns) == ["Timestamp (CPT)", "User", "Field", "Before", "After"]
+        assert list(details.value["Timestamp (CPT)"]) == ["2026-12-30 03:36 PM CPT"] * 3
         changes = {row["Field"]: (row["Before"], row["After"]) for _, row in details.value.iterrows()}
         assert changes["last_game"] == ("2027-05-01", "2027-05-08")
         assert changes["divisions.Rookie.target_games"] == ("12", "14")
@@ -213,7 +213,7 @@ def test_audit_log_central_time_and_compact_diff_tables():
         assert main.proto.row_height == details.proto.row_height == 24
         main_cfg = json.loads(main.proto.columns)
         detail_cfg = json.loads(details.proto.columns)
-        for column in ("Timestamp (CT)", "User"):
+        for column in ("Timestamp (CPT)", "User"):
             assert main_cfg[column]["width"] == detail_cfg[column]["width"]
         assert any("bll-audit-diffs-heading" in str(el.value) for el in at.get("html"))
         assert path.read_bytes() == stored

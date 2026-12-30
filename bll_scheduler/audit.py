@@ -181,17 +181,33 @@ def diff_configs(old_cfg: SeasonConfig, new_cfg: SeasonConfig) -> Dict[str, Any]
     }
 
 
-def format_audit_timestamp(value: Any) -> str:
-    """Display a stored UTC audit timestamp in Central Time, including DST."""
+def format_central_prevailing_time(value: Any, style: str = "iso") -> str:
+    """Display a stored UTC timestamp in Central Prevailing Time (America/Chicago, CST/CDT).
+
+    ``style="iso"`` -> ``2026-12-30 04:15 PM CPT``; ``style="short"`` -> ``Dec 30, 2026 · 4:15 PM CPT``;
+    ``style="date"`` -> ``Dec 30, 2026`` (Central calendar date). Naive timestamps are treated as UTC.
+    Stored values are never modified.
+    """
     if value is None or value == "":
         return ""
     try:
         dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d %I:%M %p CT")
+        local = dt.astimezone(ZoneInfo("America/Chicago"))
     except (TypeError, ValueError, OverflowError):
         return str(value)
+    if style == "date":
+        return f"{local.strftime('%b')} {local.day}, {local.year}"
+    if style == "short":
+        hour = local.strftime("%I").lstrip("0") or "12"
+        return f"{local.strftime('%b')} {local.day}, {local.year} · {hour}:{local.strftime('%M %p')} CPT"
+    return local.strftime("%Y-%m-%d %I:%M %p CPT")
+
+
+def format_audit_timestamp(value: Any) -> str:
+    """Display a stored UTC audit timestamp in Central Prevailing Time, including DST."""
+    return format_central_prevailing_time(value)
 
 
 def audit_log_to_csv(entries: List[Dict[str, Any]]) -> bytes:
@@ -199,14 +215,14 @@ def audit_log_to_csv(entries: List[Dict[str, Any]]) -> bytes:
     buf = io.StringIO()
     writer = csv.DictWriter(
         buf,
-        fieldnames=["id", "Timestamp (CT)", "user_name", "user_email", "action", "summary", "diff_json"],
+        fieldnames=["id", "Timestamp (CPT)", "user_name", "user_email", "action", "summary", "diff_json"],
     )
     writer.writeheader()
     for e in entries:
         writer.writerow(
             {
                 "id": e.get("id", ""),
-                "Timestamp (CT)": format_audit_timestamp(e.get("timestamp_utc", "")),
+                "Timestamp (CPT)": format_audit_timestamp(e.get("timestamp_utc", "")),
                 "user_name": e.get("user_name", ""),
                 "user_email": e.get("user_email", ""),
                 "action": e.get("action", ""),

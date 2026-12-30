@@ -7,11 +7,12 @@ Run with:
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import streamlit as st
@@ -107,7 +108,15 @@ def _log_audit(action: str, summary: str, diff: Dict[str, Any] | None = None) ->
 
 
 def _inject_brand_css(primary_color: str) -> None:
-    color = primary_color or "#ED2D3A"
+    color = primary_color or "#D4202E"
+    try:
+        _hex = color.lstrip("#")
+        if len(_hex) == 3:
+            _hex = "".join(ch * 2 for ch in _hex)
+        _r, _g, _b = int(_hex[0:2], 16), int(_hex[2:4], 16), int(_hex[4:6], 16)
+    except ValueError:
+        _r, _g, _b = 212, 32, 46
+    fade = f"rgba({_r}, {_g}, {_b}, 0.07)"
     st.markdown(
         f"""
         <style>
@@ -140,7 +149,7 @@ def _inject_brand_css(primary_color: str) -> None:
             background: #FFF5F5 !important;
             background-color: #FFF5F5 !important;
             border: 1px solid #E8B8BC !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             border-radius: 8px !important;
             color: #B81D29 !important;
             font-weight: 700 !important;
@@ -159,8 +168,8 @@ def _inject_brand_css(primary_color: str) -> None:
         button[data-testid="stBaseButton-primaryFormSubmit"]:hover {{
             background: #F9DFDF !important;
             background-color: #F9DFDF !important;
-            border-color: #D4202E !important;
-            border-left: 4px solid #D4202E !important;
+            border-color: {color} !important;
+            border-left: 4px solid {color} !important;
             color: #991B1B !important;
             filter: none !important;
         }}
@@ -189,7 +198,7 @@ def _inject_brand_css(primary_color: str) -> None:
             background: transparent !important;
         }}
         html body [data-testid="stAppViewContainer"] [data-testid="stMultiSelect"] [data-tag]:hover {{
-            border-color: #D4202E !important;
+            border-color: {color} !important;
         }}
         html body .bll-logo-row {{
             display: flex;
@@ -295,7 +304,7 @@ def _inject_brand_css(primary_color: str) -> None:
         /* Ask the Scheduler: minimal chat window. */
         .st-key-ask_the_scheduler_card {{
             border-top: 5px solid {color} !important;
-            background: linear-gradient(180deg, rgba(212, 32, 46, 0.07) 0%, rgba(255, 255, 255, 0) 70%);
+            background: linear-gradient(180deg, {fade} 0%, rgba(255, 255, 255, 0) 70%);
             border-radius: 12px;
             margin-top: 0.15rem;
         }}
@@ -560,7 +569,7 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         [data-testid="stSidebar"] .st-key-ask_the_scheduler_card .st-key-ask_scheduler_send button:hover {{
             background: #e8e7e4 !important;
-            color: #D4202E !important;
+            color: {color} !important;
         }}
 
         /* Keep Streamlit's default negative Markdown margins from collapsing chat labels. */
@@ -678,7 +687,7 @@ def _inject_brand_css(primary_color: str) -> None:
             padding: 5px 7px !important;
             background: #ffffff !important;
             border: 1px solid #e6c6c9 !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             border-radius: 8px !important;
             box-shadow: none !important;
             color: #1f1f1f !important;
@@ -742,8 +751,8 @@ def _inject_brand_css(primary_color: str) -> None:
         .st-key-dash_top_row [data-testid="stPopover"] > div > button:hover,
         .st-key-dash_top_row [data-testid="stPopover"] > div > button:focus {{
             background: #ffffff !important;
-            border-color: #D4202E !important;
-            border-left: 4px solid #D4202E !important;
+            border-color: {color} !important;
+            border-left: 4px solid {color} !important;
             color: #1f1f1f !important;
         }}
         .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn.stButton > button,
@@ -754,7 +763,7 @@ def _inject_brand_css(primary_color: str) -> None:
         .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:hover p,
         .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:focus p,
         .st-key-dash_top_row [data-testid="stColumn"] .st-key-dash_generate_btn .stButton > button:active p {{
-            color: #D4202E !important;
+            color: {color} !important;
             font-weight: 700 !important;
         }}
         .st-key-dash_top_row .st-key-dash_generate_btn button {{
@@ -905,10 +914,11 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] .st-key-daily_sheets_card,
         [data-testid="stMainBlockContainer"] .st-key-audit_log_card,
         [data-testid="stMainBlockContainer"] .st-key-admin_users_card,
+        [data-testid="stMainBlockContainer"] .st-key-admin_branding_card,
         [data-testid="stMainBlockContainer"] .st-key-about_quick_links_card {{
             background: #ffffff !important;
             border: 1px solid #e5e7eb !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             border-radius: 10px !important;
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
             padding: 10px 12px !important;
@@ -922,12 +932,23 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] .st-key-builder_calendar_card h3,
         [data-testid="stMainBlockContainer"] .st-key-daily_sheets_card h3,
         [data-testid="stMainBlockContainer"] .st-key-audit_log_card h3,
-        [data-testid="stMainBlockContainer"] .st-key-admin_users_card h3 {{
+        [data-testid="stMainBlockContainer"] .st-key-admin_users_card h3,
+        [data-testid="stMainBlockContainer"] .st-key-admin_branding_card h3 {{
             margin: 0 0 0.15rem 0 !important;
             padding: 0 !important;
             font-size: 0.96rem !important;
             font-weight: 700 !important;
             color: #1f1f1f !important;
+        }}
+        /* Audit Log tables stay inside their left column beside the rollover card. */
+        [data-testid="stMainBlockContainer"] .st-key-audit_log_tables [data-testid="stDataFrame"],
+        [data-testid="stMainBlockContainer"] .st-key-audit_log_tables [data-testid="stDataFrame"] > div {{
+            max-width: 100% !important;
+        }}
+        /* Audit Log: Download CSV top edge flush with the filter input boxes. */
+        [data-testid="stMainBlockContainer"] .st-key-audit_download_csv button {{
+            min-height: 40px !important;
+            height: 40px !important;
         }}
         /* 3-up 1/3-width side-by-side top card rows — matched heights */
         .st-key-season_inputs_top_cards [data-testid="stHorizontalBlock"],
@@ -1054,7 +1075,7 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stLinkButton"] > a {{
             background: #ffffff !important;
             border: 1px solid #e5e7eb !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             border-radius: 8px !important;
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
             color: #1f1f1f !important;
@@ -1067,8 +1088,8 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button:hover,
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stLinkButton"] > a:hover {{
             background: #FFF5F5 !important;
-            border-color: #D4202E !important;
-            border-left: 4px solid #D4202E !important;
+            border-color: {color} !important;
+            border-left: 4px solid {color} !important;
             color: #1f1f1f !important;
             filter: none !important;
         }}
@@ -1077,7 +1098,7 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button[kind="primary"] {{
             background: #FFF5F5 !important;
             border: 1px solid #E8B8BC !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             color: #B81D29 !important;
             font-weight: 700 !important;
         }}
@@ -1089,8 +1110,8 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stButton > button[kind="primary"]:hover,
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) .stDownloadButton > button[kind="primary"]:hover {{
             background: #F9DFDF !important;
-            border-color: #D4202E !important;
-            border-left: 4px solid #D4202E !important;
+            border-color: {color} !important;
+            border-left: 4px solid {color} !important;
             color: #991B1B !important;
             filter: none !important;
         }}
@@ -1117,7 +1138,7 @@ def _inject_brand_css(primary_color: str) -> None:
         [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stExpander"] {{
             background: #ffffff;
             border: 1px solid #e5e7eb !important;
-            border-left: 4px solid #D4202E !important;
+            border-left: 4px solid {color} !important;
             border-radius: 10px !important;
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
             overflow: hidden;
@@ -1150,13 +1171,13 @@ def _inject_brand_css(primary_color: str) -> None:
             padding: 2px 8px !important;
             font-size: 1rem !important;
             font-weight: 700 !important;
-            color: #D4202E !important;
+            color: {color} !important;
             border-left: 1px solid #e5e7eb !important;
         }}
         .st-key-cal_prev_btn button:hover,
         .st-key-cal_next_btn button:hover {{
-            border-color: #D4202E !important;
-            border-left: 1px solid #D4202E !important;
+            border-color: {color} !important;
+            border-left: 1px solid {color} !important;
         }}
         .st-key-cal_season_start_btn button {{
             min-height: 36px !important;
@@ -1198,7 +1219,7 @@ def _inject_brand_css(primary_color: str) -> None:
             height: 10px;
             border-radius: 3px;
         }}
-        .sched-cal-dot-game {{ background: #D4202E; }}
+        .sched-cal-dot-game {{ background: {color}; }}
         .sched-cal-dot-practice {{ background: #1E3A5F; }}
         .sched-cal-dot-special {{ background: #B45309; }}
         .sched-cal-filter-note {{
@@ -1255,7 +1276,7 @@ def _inject_brand_css(primary_color: str) -> None:
             background: #fffafb;
         }}
         .sched-cal-today .sched-cal-day-num {{
-            background: #D4202E;
+            background: {color};
             color: #ffffff !important;
             border-radius: 999px;
             padding: 1px 6px;
@@ -1310,7 +1331,7 @@ def _inject_brand_css(primary_color: str) -> None:
         .sched-cal-game {{
             background: #fef2f2;
             border-color: #fecaca;
-            border-left-color: #D4202E !important;
+            border-left-color: {color} !important;
         }}
         .sched-cal-game .sched-cal-pill-top,
         .sched-cal-game .sched-cal-time {{ color: #991b1b; }}
@@ -1335,7 +1356,7 @@ def _inject_brand_css(primary_color: str) -> None:
             cursor: pointer;
             font-size: 0.70rem;
             font-weight: 700;
-            color: #D4202E;
+            color: {color};
             list-style: none;
             padding: 2px 4px;
             border-radius: 4px;
@@ -1503,6 +1524,93 @@ def _inject_brand_css(primary_color: str) -> None:
         html body [data-testid="stMainBlockContainer"] .st-key-season_inputs_scope .st-key-season_inputs_coaches [data-testid="stMarkdownContainer"] {{
             margin-bottom: 0 !important;
         }}
+        /* Audit Log & Admin card titles/subtitles: normal document single spacing, no crowding. */
+        html body [data-testid="stMainBlockContainer"] :is(.st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card) h3,
+        html body [data-testid="stMainBlockContainer"] .st-key-audit_rollover_card h4 {{
+            line-height: 1.4 !important;
+            margin: 0 0 6px 0 !important;
+            padding: 0 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-audit_rollover_card) [data-testid="stCaptionContainer"],
+        [data-testid="stMainBlockContainer"] :is(.st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-audit_rollover_card) [data-testid="stCaptionContainer"] p {{
+            line-height: 1.4 !important;
+        }}
+        [data-testid="stMainBlockContainer"] :is(.st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-audit_rollover_card) [data-testid="stCaptionContainer"] {{
+            margin-top: 0 !important;
+            margin-bottom: 0.25rem !important;
+        }}
+        [data-testid="stMainBlockContainer"] .st-key-audit_rollover_card {{
+            background: #ffffff !important;
+            border: 1px solid #e5e7eb !important;
+            border-left: 4px solid {color} !important;
+            border-radius: 10px !important;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+            padding: 10px 12px !important;
+        }}
+        [data-testid="stMainBlockContainer"] .st-key-audit_rollover_card h4 {{
+            font-size: 0.96rem !important;
+            font-weight: 700 !important;
+            line-height: 1.4 !important;
+            margin: 0 0 6px 0 !important;
+            padding: 0 !important;
+            color: #1f1f1f !important;
+        }}
+        /* Audit Log & Admin titles: keep normal single spacing after later heading rules. */
+        html body [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"] :is(.st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card) h3,
+        html body [data-testid="stMainBlockContainer"] .st-key-audit_rollover_card h4 {{
+            line-height: 1.4 !important;
+            margin-top: 0 !important;
+            margin-bottom: 6px !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+        }}
+        /* App-wide: boxes with a thicker brand-color edge use the same brand color on their thin sides,
+           plus the ATS top-to-bottom brand fade. Dashboard spacing and heights are unchanged. */
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"],
+        button[data-testid="stBaseButton-primary"],
+        button[data-testid="stBaseButton-primaryFormSubmit"],
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button,
+        .st-key-dash_top_row .status-card-compact,
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card, .st-key-builder_official_saved_card, .st-key-builder_saved_select_card, .st-key-builder_saved_actions_card, .st-key-builder_saved_save_card, .st-key-builder_calendar_card, .st-key-daily_sheets_card, .st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-about_quick_links_card, .st-key-audit_rollover_card),
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) :is(.stButton > button, .stDownloadButton > button, [data-testid="stLinkButton"] > a, [data-testid="stExpander"]),
+        .st-key-capacity_plain_english,
+        .st-key-schedule_run_summary {{
+            border-top-color: {color} !important;
+            border-right-color: {color} !important;
+            border-bottom-color: {color} !important;
+        }}
+        .st-key-capacity_plain_english,
+        .st-key-schedule_run_summary {{
+            border-top-width: 1px !important;
+            border-right-width: 1px !important;
+            border-bottom-width: 1px !important;
+            border-top-style: solid !important;
+            border-right-style: solid !important;
+            border-bottom-style: solid !important;
+            box-sizing: border-box !important;
+        }}
+        .st-key-ask_the_scheduler_card {{
+            border-left: 1px solid {color} !important;
+            border-right: 1px solid {color} !important;
+            border-bottom: 1px solid {color} !important;
+        }}
+        .stButton > button[kind="primary"],
+        .stDownloadButton > button[kind="primary"],
+        button[data-testid="stBaseButton-primary"],
+        button[data-testid="stBaseButton-primaryFormSubmit"],
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) :is(.stButton > button, .stDownloadButton > button, [data-testid="stLinkButton"] > a),
+        .st-key-dash_top_row [data-testid="stColumn"] .stButton > button,
+        .st-key-dash_top_row [data-testid="stPopover"] > div > button,
+        .st-key-dash_top_row .status-card-compact,
+        [data-testid="stMainBlockContainer"] :is(.st-key-season_template_download_card, .st-key-season_config_load_card, .st-key-builder_official_saved_card, .st-key-builder_saved_select_card, .st-key-builder_saved_actions_card, .st-key-builder_saved_save_card, .st-key-builder_calendar_card, .st-key-daily_sheets_card, .st-key-audit_log_card, .st-key-admin_users_card, .st-key-admin_branding_card, .st-key-about_quick_links_card, .st-key-audit_rollover_card),
+        [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]:not(:first-of-type) [data-testid="stExpander"],
+        .st-key-capacity_plain_english,
+        .st-key-schedule_run_summary {{
+            background: linear-gradient(90deg, {fade} 0%, #FFFFFF 100%), #ffffff !important;
+            background-color: #ffffff !important;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -1577,11 +1685,8 @@ def _seed_template_archive() -> None:
 
 
 def _template_date_label(iso_text: str) -> str:
-    try:
-        dt = datetime.fromisoformat(str(iso_text).replace("Z", "+00:00"))
-        return f"{dt.strftime('%b')} {dt.day}, {dt.year}"
-    except Exception:
-        return str(iso_text or "")[:10]
+    """Archived template date in Central Prevailing Time, e.g. 'Dec 30, 2026 · 4:15 PM CPT'."""
+    return audit.format_central_prevailing_time(iso_text, "short") or str(iso_text or "")[:10]
 
 
 def _render_download_template_panel() -> None:
@@ -1710,6 +1815,8 @@ def _render_load_season_config_panel() -> None:
                     loaded = load_config_from_csv_bytes(uploaded.getvalue(), source_name=uploaded.name)
                 else:
                     loaded = load_from_workbook(uploaded)
+                _prev_cfg = st.session_state.get("season_config")
+                _sync_branding_league_name(loaded.league_name, str(getattr(_prev_cfg, "league_name", "") or ""))
                 st.session_state["season_config"] = loaded
                 st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
                 st.session_state["_last_upload_key"] = file_key
@@ -1746,11 +1853,39 @@ def _logo_data_uri(path_string: str, modified_ns: int) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
+def _image_bytes_data_uri(data: bytes, mime: Optional[str]) -> str:
+    """Encode uploaded branding image bytes (downscaled to 512px) as a data URI."""
+    import base64
+    import io
+    from PIL import Image
+
+    out = bytes(data)
+    out_mime = mime or "image/png"
+    try:
+        with Image.open(io.BytesIO(out)) as im:
+            if max(im.size) > 512 or out_mime != "image/png":
+                im = im.convert("RGBA")
+                im.thumbnail((512, 512), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format="PNG", optimize=True)
+                out = buf.getvalue()
+                out_mime = "image/png"
+    except Exception:
+        pass
+    return f"data:{out_mime};base64," + base64.b64encode(out).decode("ascii")
+
+
 def _render_brand_image(path: Path, alt: str, position: str) -> None:
     import html
 
     src = _logo_data_uri(str(path), path.stat().st_mtime_ns)
     icon_class = "bll-app-icon" if path == REPO_ROOT / "static" / "bll-app-icon.png" else "bll-seal"
+    _render_brand_src(src, icon_class, alt, position)
+
+
+def _render_brand_src(src: str, icon_class: str, alt: str, position: str) -> None:
+    import html
+
     st.markdown(
         f'<div class="bll-logo-row bll-logo-{position}">'
         f'<img class="{icon_class}" src="{src}" alt="{html.escape(alt, quote=True)}" /></div>',
@@ -1758,21 +1893,72 @@ def _render_brand_image(path: Path, alt: str, position: str) -> None:
     )
 
 
+DEFAULT_LEAGUE_NAME = "Bellaire Little League"
+DEFAULT_LEAGUE_LOGO = REPO_ROOT / "assets" / "bellaire_seal_logo.png"
+DEFAULT_CORNER_ICON = REPO_ROOT / "static" / "bll-app-icon.png"
+
+
+def _current_branding() -> Dict[str, Any]:
+    """Persisted league branding, falling back to the loaded config's league name."""
+    cfg = st.session_state.get("season_config")
+    fallback = str(getattr(cfg, "league_name", "") or "") if cfg is not None else ""
+    try:
+        b = storage.get_league_branding(fallback_league_name=fallback)
+    except Exception:
+        b = {
+            "league_name": fallback, "brand_color": storage.DEFAULT_BRAND_COLOR,
+            "league_logo_mode": "default", "league_logo_bytes": None, "league_logo_mime": None,
+            "corner_icon_mode": "default", "corner_icon_bytes": None, "corner_icon_mime": None,
+            "baseline_league_name": "", "configured": False,
+        }
+    if not b.get("league_name"):
+        b["league_name"] = fallback or DEFAULT_LEAGUE_NAME
+    return b
+
+
+def _branding_league_logo(b: Dict[str, Any]):
+    """(data URI, alt) for the far-right login League Logo, or None when hidden."""
+    mode = b.get("league_logo_mode", "default")
+    if mode == "custom" and b.get("league_logo_bytes"):
+        return _image_bytes_data_uri(b["league_logo_bytes"], b.get("league_logo_mime")), f"{b['league_name']} logo"
+    if mode == "default" and DEFAULT_LEAGUE_LOGO.exists():
+        return _logo_data_uri(str(DEFAULT_LEAGUE_LOGO), DEFAULT_LEAGUE_LOGO.stat().st_mtime_ns), "Bellaire Little League, Est. 1953"
+    return None
+
+
+def _branding_corner_icon(b: Dict[str, Any]):
+    """(data URI, alt) for the upper-left corner icon, or None when no icon should render.
+
+    Only the untouched default deployment shows the built-in calendar app icon; once branding
+    clears Slot 2 nothing is rendered (never a fallback to the built-in icon).
+    """
+    mode = b.get("corner_icon_mode", "default")
+    if mode == "custom" and b.get("corner_icon_bytes"):
+        return _image_bytes_data_uri(b["corner_icon_bytes"], b.get("corner_icon_mime")), f"{b['league_name']} app icon"
+    if mode == "default" and DEFAULT_CORNER_ICON.exists():
+        return _logo_data_uri(str(DEFAULT_CORNER_ICON), DEFAULT_CORNER_ICON.stat().st_mtime_ns), "BLL Scheduler app icon"
+    return None
+
+
+def _sync_branding_league_name(new_name: str, previous_name: str) -> None:
+    try:
+        storage.sync_branding_league_name(new_name, previous_league_name=previous_name, updated_by=_user_label(_current_user()))
+    except Exception:
+        logging.getLogger(__name__).exception("Could not sync league branding name")
+
+
 def _render_sidebar() -> None:
     import html
 
     cfg: SeasonConfig = st.session_state["season_config"]
+    branding = _current_branding()
     with st.sidebar:
-        logo_path = _display_logo_path(cfg.logo_path)
-        if logo_path is not None:
-            if logo_path == REPO_ROOT / "static" / "bll-app-icon.png":
-                _render_brand_image(logo_path, "BLL Scheduler app icon", "center")
-            else:
-                lc1, lc2, lc3 = st.columns([1.1, 1.0, 1.1])
-                lc2.image(str(logo_path), width="stretch")
+        corner = _branding_corner_icon(branding)
+        if corner is not None:
+            _render_brand_src(corner[0], "bll-app-icon", corner[1], "center")
 
         st.markdown(
-            f"<div class='bll-sidebar-brand-title'>{html.escape(str(cfg.league_name))}</div>",
+            f"<div class='bll-sidebar-brand-title'>{html.escape(str(branding['league_name']))}</div>",
             unsafe_allow_html=True,
         )
         src = html.escape(str(st.session_state.get("config_source", "Custom")))
@@ -1846,20 +2032,10 @@ def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str
 
 
 def _fmt_local_time(value: Any) -> str:
-    """Format an ISO timestamp (UTC) in US Central time for display."""
+    """Format an ISO timestamp (UTC) in Central Prevailing Time for display."""
     if not value:
         return ""
-    try:
-        from datetime import datetime, timezone
-        from zoneinfo import ZoneInfo
-
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        local = dt.astimezone(ZoneInfo("America/Chicago"))
-        return local.strftime("%b %-d, %Y %-I:%M %p CT")
-    except Exception:
-        return str(value)
+    return audit.format_central_prevailing_time(value, "short")
 
 
 def _range_text(values: List[int]) -> str:
@@ -2070,18 +2246,7 @@ def _render_recent_cloud_solves() -> None:
         st.caption("No recent cloud solves found.")
         return
     for run in runs:
-        when = run.get("created_at", "")
-        try:
-            from datetime import datetime
-            from zoneinfo import ZoneInfo
-
-            when = (
-                datetime.fromisoformat(when.replace("Z", "+00:00"))
-                .astimezone(ZoneInfo("America/New_York"))
-                .strftime("%b %d, %I:%M %p ET")
-            )
-        except Exception:
-            pass
+        when = audit.format_central_prevailing_time(run.get("created_at", ""), "short")
         state = run.get("conclusion") or run.get("status") or ""
         label = (run.get("job_id") or "")[-8:]
         c1, c2 = st.columns([2.2, 1])
@@ -2509,11 +2674,12 @@ def _render_season_inputs_tab() -> None:
     if st.session_state.get("capacity_report_inputs") is not None:
         _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
 
-    with st.expander("1. League Branding & Season Dates", expanded=True):
-        c1, c2, c3 = st.columns([2, 2, 1])
-        league_name = c1.text_input("League Name", value=cfg.league_name)
+    with st.expander("1. Season Name & Dates", expanded=True):
+        c1, c2 = st.columns([1, 1])
+        _branding_name = _current_branding()["league_name"]
+        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name)
         season_label = c2.text_input("Season Label", value=cfg.season_label)
-        primary_color = c3.color_picker("Brand Color (optional)", value=cfg.primary_color or "#ED2D3A", key="si_optional_brand_color")
+        primary_color = cfg.primary_color
 
         d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.35, 1.45], vertical_alignment="bottom")
         practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start")
@@ -3131,6 +3297,7 @@ def _render_season_inputs_tab() -> None:
             updated = _build_edited_config()
             updated.validate_or_raise()
             cfg_diff = audit.diff_configs(cfg, updated)
+            _sync_branding_league_name(updated.league_name, _current_branding()["league_name"])
             st.session_state["season_config"] = updated
             st.session_state["config_source"] = "Edited in UI"
             _log_audit(
@@ -3799,27 +3966,31 @@ def _user_label(user: Dict[str, Any]) -> str:
 
 
 def _login_card_header(subtitle: str) -> None:
-    app_icon = REPO_ROOT / "static" / "bll-app-icon.png"
-    seal = REPO_ROOT / "assets" / "bellaire_seal_logo.png"
+    import html
+
+    branding = _current_branding()
+    brand_color = branding.get("brand_color") or storage.DEFAULT_BRAND_COLOR
+    corner = _branding_corner_icon(branding)
+    league_logo = _branding_league_logo(branding)
     left, center, right = st.columns([1, 1.4, 1], vertical_alignment="top")
     with left:
-        if app_icon.exists():
-            _render_brand_image(app_icon, "BLL Scheduler app icon", "left")
+        if corner is not None:
+            _render_brand_src(corner[0], "bll-app-icon", corner[1], "left")
     with center:
         st.markdown(
             f"""
             <div style="text-align:center; margin-top: 8px; margin-bottom: 10px;">
-              <div style="height:5px; background:{BELLAIRE_RED}; border-radius:3px; margin: 0 0 12px 0;"></div>
-              <h2 style="margin:0; color:#1f1f1f; font-family:'Oswald', 'Arial Narrow', sans-serif; font-weight:500; letter-spacing:0.02em;">Bellaire Little League</h2>
-              <p style="margin:2px 0 0 0; color:{BELLAIRE_RED}; font-weight:600;">Scheduling Engine</p>
+              <div style="height:5px; background:{brand_color}; border-radius:3px; margin: 0 0 12px 0;"></div>
+              <h2 style="margin:0; color:#1f1f1f; font-family:'Oswald', 'Arial Narrow', sans-serif; font-weight:500; letter-spacing:0.02em;">{html.escape(str(branding['league_name']))}</h2>
+              <p style="margin:2px 0 0 0; color:{brand_color}; font-weight:600;">Scheduling Engine</p>
               <p style="margin:6px 0 0 0; color:#666;">{subtitle}</p>
             </div>
             """,
             unsafe_allow_html=True,
         )
     with right:
-        if seal.exists():
-            _render_brand_image(seal, "Bellaire Little League, Est. 1953", "right")
+        if league_logo is not None:
+            _render_brand_src(league_logo[0], "bll-seal", league_logo[1], "right")
 
 
 def _render_first_run_setup() -> None:
@@ -3989,7 +4160,8 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                     chosen = next(s for s in saved if s["season_id"] == sel)
                     st.caption(
                         f"v{chosen.get('version', 1)} · {chosen.get('saved_by') or 'unknown'} · "
-                        f"{chosen.get('backups', 0)} backup(s)"
+                        + (f"saved {audit.format_central_prevailing_time(chosen.get('saved_at'), 'short')} · " if chosen.get("saved_at") else "")
+                        + f"{chosen.get('backups', 0)} backup(s)"
                         + (f" · {chosen.get('note')}" if chosen.get("note") else "")
                     )
                 else:
@@ -4085,11 +4257,130 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
         st.divider()
 
 
+def _branding_preview(slot, caption_none: str) -> None:
+    if slot is None:
+        st.caption(caption_none)
+        return
+    st.markdown(
+        f'<img src="{slot[0]}" alt="{html.escape(slot[1], quote=True)}" '
+        'style="height:64px; width:auto; max-width:100%; object-fit:contain; display:block; margin:2px 0 4px 0;" />',
+        unsafe_allow_html=True,
+    )
+
+
+def _set_session_league_name(name: str) -> None:
+    cfg = st.session_state.get("season_config")
+    name = str(name or "").strip()
+    if cfg is None or not name or str(cfg.league_name) == name:
+        return
+    st.session_state["season_config"] = SeasonConfig.from_dict({**cfg.to_dict(), "league_name": name})
+
+
+def _bump_branding_uploaders() -> None:
+    st.session_state["_branding_upload_nonce"] = int(st.session_state.get("_branding_upload_nonce", 0)) + 1
+    for k in ("admin_brand_league_name", "admin_brand_color"):
+        st.session_state.pop(k, None)
+
+
+def _render_admin_branding_card() -> None:
+    b = _current_branding()
+    nonce = int(st.session_state.get("_branding_upload_nonce", 0))
+    with st.container(border=True, key="admin_branding_card"):
+        st.subheader("League Branding")
+        st.caption(
+            "Set the league name, brand color, and logos once for the whole app. "
+            "Changes appear on the login page and on every tab."
+        )
+        c1, c2, c3 = st.columns(3, gap="medium")
+        with c1:
+            st.markdown("**League Name & Brand Color**")
+            name = st.text_input("League Name", value=b["league_name"], key="admin_brand_league_name")
+            color = st.color_picker("Brand Color", value=b["brand_color"], key="admin_brand_color")
+            st.caption("League Name appears on the login page, the upper-left sidebar, and the page header.")
+        with c2:
+            st.markdown("**Slot 1: League Logo**")
+            logo_file = st.file_uploader(
+                "League Logo (PNG, JPG, WEBP)",
+                type=["png", "jpg", "jpeg", "webp"],
+                key=f"admin_league_logo_upload_{nonce}",
+            )
+            _branding_preview(_branding_league_logo(b), "No league logo (hidden).")
+            clear_logo = st.button("Clear League Logo", key="admin_clear_league_logo")
+        with c3:
+            st.markdown("**Slot 2: Upper-Left Corner / App Icon (optional)**")
+            icon_file = st.file_uploader(
+                "Corner / App Icon (PNG, JPG, WEBP)",
+                type=["png", "jpg", "jpeg", "webp"],
+                key=f"admin_corner_icon_upload_{nonce}",
+            )
+            _branding_preview(_branding_corner_icon(b), "No upper-left icon.")
+            st.caption("Replaces the calendar icon in the upper-left of the login page and every tab. Leave blank to show no upper-left icon.")
+            clear_icon = st.button("Clear Corner Icon", key="admin_clear_corner_icon")
+
+        a1, a2, _ = st.columns([1, 1.4, 2.6], gap="small")
+        save = a1.button("Save Branding", type="primary", key="admin_save_branding", width="stretch")
+        reset = a2.button("Reset to Default BLL Branding", key="admin_reset_branding", width="stretch")
+
+    who = _user_label(_current_user())
+    try:
+        if clear_logo:
+            storage.save_league_branding(clear_league_logo=True, current_league_name=b["league_name"], updated_by=who)
+            _log_audit("branding_updated", "Cleared the League Logo.", {"slot": "league_logo", "mode": "none"})
+            _bump_branding_uploaders()
+            st.rerun()
+        if clear_icon:
+            storage.save_league_branding(clear_corner_icon=True, current_league_name=b["league_name"], updated_by=who)
+            _log_audit("branding_updated", "Cleared the upper-left Corner / App Icon.", {"slot": "corner_icon", "mode": "none"})
+            _bump_branding_uploaders()
+            st.rerun()
+        if save:
+            new_name = str(name or "").strip() or b["league_name"]
+            saved = storage.save_league_branding(
+                league_name=new_name,
+                brand_color=color,
+                league_logo_bytes=logo_file.getvalue() if logo_file is not None else None,
+                league_logo_mime=getattr(logo_file, "type", None) if logo_file is not None else None,
+                corner_icon_bytes=icon_file.getvalue() if icon_file is not None else None,
+                corner_icon_mime=getattr(icon_file, "type", None) if icon_file is not None else None,
+                current_league_name=b["league_name"],
+                updated_by=who,
+            )
+            _set_session_league_name(saved["league_name"])
+            _log_audit(
+                "branding_updated",
+                f"Saved League Branding for {saved['league_name']}.",
+                {
+                    "league_name": saved["league_name"],
+                    "brand_color": saved["brand_color"],
+                    "league_logo_mode": saved["league_logo_mode"],
+                    "corner_icon_mode": saved["corner_icon_mode"],
+                },
+            )
+            _bump_branding_uploaders()
+            st.session_state["_branding_flash"] = "League Branding saved."
+            st.rerun()
+        if reset:
+            previous = storage.reset_league_branding()
+            baseline = previous.get("baseline_league_name") or ""
+            if baseline:
+                _set_session_league_name(baseline)
+            _log_audit("branding_updated", "Reset League Branding to the default BLL branding.", {"reset": True})
+            _bump_branding_uploaders()
+            st.session_state["_branding_flash"] = "League Branding reset to the default BLL branding."
+            st.rerun()
+    except StorageError as exc:
+        st.error(str(exc))
+    flash = st.session_state.pop("_branding_flash", None)
+    if flash:
+        st.success(flash)
+
+
 def _render_admin_tab() -> None:
     me = _current_user()
     if me.get("role") != "admin":
         st.error("Admin access required.")
         return
+    _render_admin_branding_card()
     with st.container(border=True, key="admin_users_card"):
         st.subheader("Admin — Authorized BLL Users")
         st.caption(
@@ -4109,8 +4400,8 @@ def _render_admin_tab() -> None:
                     "Name": u["name"],
                     "Role": u["role"],
                     "Active": u["active"],
-                    "Created (UTC)": u["created_at"],
-                    "Last Login (UTC)": u["last_login_at"] or "—",
+                    "Created (CPT)": audit.format_central_prevailing_time(u["created_at"]),
+                    "Last Login (CPT)": audit.format_central_prevailing_time(u["last_login_at"]) or "—",
                 }
                 for u in users
             ]),
@@ -4253,7 +4544,7 @@ def main() -> None:
         layout="wide",
     )
     _inject_home_screen_icon()
-    _inject_brand_css(BELLAIRE_RED)
+    _inject_brand_css(_current_branding()["brand_color"])
     try:
         storage.ensure_game_spacing_rules()  # seed Fall 2026 game spacing matrix on the persistent disk if missing
     except OSError:
@@ -4263,11 +4554,12 @@ def main() -> None:
     _init_state()
     _autoload_active_shared_season()
     cfg: SeasonConfig = st.session_state["season_config"]
-    _inject_brand_css(cfg.primary_color)
+    _branding = _current_branding()
+    _inject_brand_css(_branding["brand_color"])
     _render_sidebar()
 
     st.markdown(
-        f'<div class="bll-header"><h2 style="margin:0;">{cfg.league_name} — Scheduling Dashboard</h2>'
+        f'<div class="bll-header"><h2 style="margin:0;">{html.escape(str(_branding["league_name"]))} — Scheduling Dashboard</h2>'
         f'<p style="margin:0;color:#666;">Season: <b>{cfg.season_label}</b> · Generic Config-Driven CP-SAT Engine</p></div>',
         unsafe_allow_html=True,
     )

@@ -235,7 +235,8 @@ def test_app_season_inputs_and_schedule_explorer_layout():
     text_labels = [w.label for w in at.text_input]
     assert "League Name" in text_labels and "Season Label" in text_labels
     assert "Coach Name (optional)" in text_labels
-    assert [w.label for w in at.color_picker] == ["Brand Color (optional)"]
+    assert "Brand Color (optional)" not in [w.label for w in at.color_picker]  # Brand Color moved to Admin > League Branding
+    assert [w.label for w in at.color_picker] == ["Brand Color"]
     assert [w.label for w in at.date_input if w.key == "si_practice_start"] == ["Practice Start"]
     assert at.number_input(key="autofit_po_weeks").label == "Practice-only weeks (optional) (0 = keep current length)"
     legend = [m.value for m in at.markdown if 'class="bll-si-legend"' in str(m.value)]

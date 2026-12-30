@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from . import audit
 from .config import SeasonConfig, time_to_minutes
 from .guidelines import get_current_guidelines
 from .rainouts import find_surgical_makeups
@@ -450,7 +451,7 @@ def _audit_lines(audit_entries: Optional[Sequence[Dict[str, Any]]], limit: int =
     out = []
     for e in entries[:limit]:
         who = e.get("user_name") or e.get("user_email") or "unknown"
-        out.append(f"- {e.get('timestamp_utc', '')} UTC · {who} · {e.get('action', '')}: {e.get('summary', '')}")
+        out.append(f"- {audit.format_central_prevailing_time(e.get('timestamp_utc', ''))} · {who} · {e.get('action', '')}: {e.get('summary', '')}")
     return out
 
 
