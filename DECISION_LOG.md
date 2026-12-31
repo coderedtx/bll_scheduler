@@ -50,3 +50,5 @@
   - **UI:** Rainout Rescheduler Mode 2 summary shows **Games Moved** and **Practices Moved** next to the existing metrics.
   - **Docs:** Updated `docs/BLL_Scheduling_App_Master_Context.md` (synced to Google Drive).
   - **Affected tests:** `tests/test_v3_coach_and_daily_sheets.py` adds `test_rainout_prefers_moving_practices_over_games`.
+
+- 2026-12-30 (Required weekly touches per division): At Cody's request, removed the league-wide weekly events cap and added a required **Max touches per week?** field (whole number 1–7) for each division. A touch is a game or practice; the solver enforces the limit per team for each Monday–Sunday week. Old configurations are prefilled from their previous caps or allowed days. Tests: `tests/test_division_max_touches.py`.

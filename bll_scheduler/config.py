@@ -392,6 +392,107 @@ def get_min_game_spacing_minutes(
     return 0
 
 
+MAX_TOUCHES_COLUMN = "Max touches per week?"
+
+
+class _MissingTouches:
+    pass
+
+
+_MISSING_TOUCHES = _MissingTouches()
+
+
+def parse_max_touches(value: Any) -> Any:
+    """Normalize a touches value; retain invalid values so solving reports them."""
+    if value is _MISSING_TOUCHES:
+        return value
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, str) and value.strip().lower() in {"", "nan", "none", "<na>"}:
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+    import math
+    if math.isnan(f):
+        return None
+    if not math.isfinite(f):
+        return str(value)
+    if f.is_integer():
+        return int(f)
+    return f
+
+
+def valid_max_touches(value: Any) -> bool:
+    v = parse_max_touches(value) if value is not _MISSING_TOUCHES else None
+    return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 7
+
+
+def migrate_weekly_touches(config: Any) -> None:
+    """Prefill only absent legacy division values. Explicit blanks stay blank."""
+    from .soft_flex import MAX_ACTIVITIES, max_activities_for
+
+    legacy_global = parse_max_touches(getattr(config, "max_events_per_team_per_week", None))
+    for div in config.divisions or []:
+        current = getattr(div, "max_touches_per_week", _MISSING_TOUCHES)
+        if current is _MISSING_TOUCHES:
+            existing = max_activities_for(config, div.code)
+            candidates = [parse_max_touches(v) for v in (existing, legacy_global) if v is not None]
+            candidates = [v for v in candidates if v is not None]
+            if candidates:
+                if all(valid_max_touches(v) for v in candidates):
+                    div.max_touches_per_week = min(int(v) for v in candidates)
+                else:
+                    div.max_touches_per_week = next(v for v in candidates if not valid_max_touches(v))
+            else:
+                days = {int(d) for d in (div.allowed_weekdays or [])}
+                for w in config.date_window_rules_for(div.code):
+                    days.update(int(d) for d in (w.allowed_game_days or []))
+                div.max_touches_per_week = min(7, max(1, len(days)))
+        else:
+            div.max_touches_per_week = parse_max_touches(current)
+    config.max_events_per_team_per_week = None
+
+
+def sync_legacy_touch_rules(config: Any) -> None:
+    """Keep stored legacy weekly rows consistent with the authoritative division field."""
+    from dataclasses import replace
+    from .soft_flex import MAX_ACTIVITIES
+
+    out = []
+    for r in config.soft_flex_rules or []:
+        if r.rule != MAX_ACTIVITIES or r.max_value is None:
+            out.append(r)
+            continue
+        affected = [d for d in config.divisions if r.applies_to(d.code)]
+        if not affected:
+            out.append(r)
+            continue
+        values = {str(d.max_touches_per_week) for d in affected}
+        if len(values) == 1:
+            v = affected[0].max_touches_per_week
+            out.append(replace(r, max_value=v if valid_max_touches(v) else None, setting_min=""))
+        else:
+            for d in affected:
+                v = d.max_touches_per_week
+                out.append(replace(r, league=d.code, max_value=v if valid_max_touches(v) else None, setting_min=""))
+    config.soft_flex_rules = out
+
+
+def max_touches_errors(config: Any) -> List[str]:
+    errors = []
+    for div in config.divisions or []:
+        if not valid_max_touches(getattr(div, "max_touches_per_week", None)):
+            errors.append(
+                f'Division {div.code!r}: "{MAX_TOUCHES_COLUMN}" is required and must be a whole number from 1 to 7 '
+                "(Season Inputs > 2. Divisions, Targets, Allowed Days, Fields & Time Windows)."
+            )
+    return errors
+
+
 @dataclass
 class DivisionConfig:
     """Generic configuration for one Little League division."""
@@ -422,6 +523,8 @@ class DivisionConfig:
     # Special practice rules
     allow_solo_practices: bool = False
     max_consecutive_practices: int = 3
+    # Required per-team limit on touches (games + practices) in one Mon-Sun week.
+    max_touches_per_week: Any = _MISSING_TOUCHES
 
     def window_aligned_practice_duration(self) -> int:
         """Compute practice duration aligned to the gap between consecutive weekday times."""
@@ -460,6 +563,10 @@ class DivisionConfig:
             "last_practice": self.last_practice.isoformat() if self.last_practice else None,
             "allow_solo_practices": bool(self.allow_solo_practices),
             "max_consecutive_practices": int(self.max_consecutive_practices),
+            **(
+                {"max_touches_per_week": parse_max_touches(self.max_touches_per_week)}
+                if self.max_touches_per_week is not _MISSING_TOUCHES else {}
+            ),
         }
 
     @classmethod
@@ -494,6 +601,7 @@ class DivisionConfig:
             last_practice=parse_optional_date(data.get("last_practice")),
             allow_solo_practices=bool(data.get("allow_solo_practices", False)),
             max_consecutive_practices=int(data.get("max_consecutive_practices", 3)),
+            max_touches_per_week=parse_max_touches(data.get("max_touches_per_week", _MISSING_TOUCHES)),
         )
 
 
@@ -1064,6 +1172,7 @@ class SeasonConfig:
     spring_break_end: Optional[date] = None
     primary_color: str = "#ED2D3A"
     logo_path: Optional[str] = "assets/bellaire_logo.png"
+    # Accepted only for legacy input; migrated to each division during initialization.
     max_events_per_team_per_week: Optional[int] = None
     coach_assignments: List[CoachAssignment] = field(default_factory=list)
     # Same-field start-to-start minimum minutes for ordered (first league, second league) game pairs.
@@ -1096,6 +1205,7 @@ class SeasonConfig:
         self.date_window_rules = [DateWindowRule.from_dict(r) for r in (self.date_window_rules or [])]
         from .soft_flex import SoftFlexRule
         self.soft_flex_rules = [SoftFlexRule.from_dict(r) for r in (self.soft_flex_rules or [])]
+        migrate_weekly_touches(self)
 
     def division_map(self) -> Dict[str, DivisionConfig]:
         return {d.code: d for d in self.divisions}
@@ -1318,7 +1428,6 @@ class SeasonConfig:
             "spring_break_end": self.spring_break_end.isoformat() if self.spring_break_end else None,
             "primary_color": self.primary_color,
             "logo_path": self.logo_path,
-            "max_events_per_team_per_week": self.max_events_per_team_per_week,
             "divisions": [d.to_dict() for d in self.divisions],
             "blackouts": [b.to_dict() for b in self.blackouts],
             "holidays": [h.to_dict() for h in (self.holidays or [])],
@@ -1350,10 +1459,8 @@ class SeasonConfig:
             spring_break_end=parse_optional_date(data.get("spring_break_end")),
             primary_color=str(data.get("primary_color") or "#ED2D3A"),
             logo_path=data.get("logo_path"),
-            max_events_per_team_per_week=(
-                int(data["max_events_per_team_per_week"])
-                if data.get("max_events_per_team_per_week") is not None
-                else None
+            max_events_per_team_per_week=parse_max_touches(
+                data.get("max_events_per_team_per_week", data.get("Max Events Per Week"))
             ),
             divisions=[DivisionConfig.from_dict(d) for d in (data.get("divisions") or [])],
             blackouts=[BlackoutRule.from_dict(b) for b in (data.get("blackouts") or [])],
@@ -1387,8 +1494,31 @@ LEGACY_SCRIMMAGE_SHEET_NAMES = ("Scrimmages & Special",)
 FIELDS_RULES_HEADERS = ("Field", "Prefer Solo Practices", "Notes")
 
 
+def _style_touches_column(ws: Any, last_row: int) -> None:
+    from openpyxl.comments import Comment
+    from openpyxl.styles import PatternFill
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    col = next(c.column for c in ws[1] if c.value == MAX_TOUCHES_COLUMN)
+    ws.cell(1, col).comment = Comment(
+        "Required. Whole number from 1 to 7: maximum touches (games + practices) per team in one Monday-Sunday week.",
+        "Scheduler",
+    )
+    for row in range(2, last_row + 1):
+        ws.cell(row, col).fill = PatternFill(start_color="FEF9E7", end_color="FEF9E7", fill_type="solid")
+    dv = DataValidation(type="whole", operator="between", formula1="1", formula2="7", allow_blank=False)
+    dv.errorTitle = "Required value"
+    dv.error = "Enter a whole number from 1 to 7."
+    dv.showErrorMessage = True
+    ws.add_data_validation(dv)
+    letter = get_column_letter(col)
+    dv.add(f"{letter}2:{letter}{max(last_row, 100)}")
+
+
 def export_to_workbook(config: SeasonConfig) -> bytes:
     """Export any SeasonConfig to a clean, structured .xlsx workbook."""
+    migrate_weekly_touches(config)
     config.validate_or_raise()
     wb = openpyxl.Workbook()
     header_fill = PatternFill(start_color="ED2D3A", end_color="ED2D3A", fill_type="solid")
@@ -1426,7 +1556,6 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
         ("Spring Break End", config.spring_break_end.isoformat() if config.spring_break_end else ""),
         ("Primary Color", config.primary_color),
         ("Logo Path", config.logo_path or ""),
-        ("Max Events Per Week", config.max_events_per_team_per_week if config.max_events_per_team_per_week is not None else ""),
     ]
     for k, v in ov_rows:
         ws_ov.append([k, v])
@@ -1445,6 +1574,7 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
         "Allow Solo Practices", "Max Consecutive Practices",
         "Practice Start Override", "Practice-Only End Override",
         "Games Start Override", "Last Game Override", "Last Practice Override",
+        MAX_TOUCHES_COLUMN,
     ])
     for d in config.divisions:
         ws_div.append([
@@ -1472,8 +1602,10 @@ def export_to_workbook(config: SeasonConfig) -> bytes:
             d.games_start.isoformat() if d.games_start else "",
             d.last_game.isoformat() if d.last_game else "",
             d.last_practice.isoformat() if d.last_practice else "",
+            parse_max_touches(d.max_touches_per_week),
         ])
     _style_headers(ws_div)
+    _style_touches_column(ws_div, max(2, ws_div.max_row))
     _autofit(ws_div)
 
     # 3. Teams
@@ -1901,10 +2033,8 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
         primary_color = "#ED2D3A"
     logo_path_raw = ov.get("logo path")
     logo_path = None if (logo_path_raw is None or str(logo_path_raw).strip().lower() in {"", "nan", "none"}) else str(logo_path_raw).strip()
-    max_epw_raw = ov.get("max events per week")
-    max_epw = None
-    if max_epw_raw is not None and str(max_epw_raw).strip().lower() not in {"", "nan", "none"}:
-        max_epw = int(float(max_epw_raw))
+    max_epw_raw = ov.get("max events per week", ov.get("max_events_per_team_per_week"))
+    max_epw = parse_max_touches(max_epw_raw)
 
     # Teams
     teams_by_div: Dict[str, List[str]] = {}
@@ -1918,6 +2048,12 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
 
     # Divisions
     div_df = xl.parse("Divisions")
+    touches_column = False
+    for col in list(div_df.columns):
+        normalized_col = str(col).strip().lower()
+        if normalized_col in {MAX_TOUCHES_COLUMN.lower(), "max_touches_per_week"}:
+            div_df = div_df.rename(columns={col: MAX_TOUCHES_COLUMN})
+            touches_column = True
     divisions: List[DivisionConfig] = []
     for _, row in div_df.iterrows():
         code = str(row.get("Code", "")).strip()
@@ -1953,6 +2089,10 @@ def _load_structured_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             games_start=parse_optional_date(row.get("Games Start Override")),
             last_game=parse_optional_date(row.get("Last Game Override")),
             last_practice=parse_optional_date(row.get("Last Practice Override")),
+            max_touches_per_week=(
+                parse_max_touches(row.get(MAX_TOUCHES_COLUMN))
+                if touches_column else _MISSING_TOUCHES
+            ),
         ))
 
     # Blackouts
@@ -2460,6 +2600,18 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             if nc and any("bayland 1" in v.lower() or "bayland 2" in v.lower() for v in rvals[1:4]):
                 bayland_split_leagues.add(nc)
 
+    legacy_touches: Dict[str, Any] = {}
+    for sname in xl.sheet_names:
+        code = _normalize_legacy_league_code(sname)
+        if not code:
+            continue
+        ldf = xl.parse(sname, header=None)
+        for _, row in ldf.iterrows():
+            if len(row) < 2 or pd.isna(row.iloc[0]):
+                continue
+            if str(row.iloc[0]).strip().lower() in {MAX_TOUCHES_COLUMN.lower(), "max_touches_per_week"}:
+                legacy_touches[code] = parse_max_touches(row.iloc[1])
+
     divisions: List[DivisionConfig] = []
     for code in sorted(teams_by_div.keys()):
         teams = teams_by_div[code]
@@ -2494,11 +2646,13 @@ def _load_legacy_bll_workbook(xl: pd.ExcelFile) -> SeasonConfig:
             games_start=date_overrides_map.get(code, {}).get("games_start"),
             last_game=date_overrides_map.get(code, {}).get("last_game"),
             last_practice=date_overrides_map.get(code, {}).get("last_practice"),
+            max_touches_per_week=legacy_touches.get(code, _MISSING_TOUCHES),
         ))
 
     cfg = SeasonConfig(
         league_name="Bellaire Little League",
         season_label=season_label,
+        max_events_per_team_per_week=parse_max_touches(kv.get("max events per week", kv.get("max_events_per_team_per_week"))),
         practice_start=practice_start,
         practice_only_end=practice_only_end,
         games_start=games_start,
@@ -2854,10 +3008,10 @@ def _blank_template_workbook_bytes() -> bytes:
     for k in (
         "League Name", "Season Label", "Practice Start", "Practice-Only End", "Games Start",
         "Last Game", "Last Practice", "Spring Break Start", "Spring Break End", "Primary Color",
-        "Logo Path", "Max Events Per Week",
+        "Logo Path",
     ):
         ws_ov.append([k, ""])
-    _sheet("Divisions", [
+    ws_div = _sheet("Divisions", [
         "Code", "Name", "Target Games", "Target In-Season Practices",
         "Allowed Days", "Game Fields", "Overflow Game Fields",
         "Practice Fields", "Overflow Practice Fields",
@@ -2867,7 +3021,9 @@ def _blank_template_workbook_bytes() -> bytes:
         "Allow Solo Practices", "Max Consecutive Practices",
         "Practice Start Override", "Practice-Only End Override",
         "Games Start Override", "Last Game Override", "Last Practice Override",
+        MAX_TOUCHES_COLUMN,
     ])
+    _style_touches_column(ws_div, 21)
     _sheet("Teams", ["Division", "Team Name"])
     _sheet("Blackouts", ["Date", "Description", "Kind", "Divisions"])
     _sheet("Holidays", ["Active", "Holiday / Event", "Category", "Start Date", "End Date", "Scope", "Divisions"])

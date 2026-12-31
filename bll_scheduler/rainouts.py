@@ -236,6 +236,11 @@ def reoptimize_minimal_disruption(
     than GAMES: bystander teams' games are protected first, then their practices, then
     the number of moved games, then the number of moved practices.
     """
+    from .config import migrate_weekly_touches, max_touches_errors
+    migrate_weekly_touches(config)
+    touch_errors = max_touches_errors(config)
+    if touch_errors:
+        raise ValueError("Invalid SeasonConfig:\n - " + "\n - ".join(touch_errors))
     t0 = time.perf_counter()
     as_of = _to_date(as_of_date)
     excl_set = set(int(i) for i in rained_out_indices)
@@ -386,6 +391,7 @@ def reoptimize_minimal_disruption(
 
     for pcfg in passes:
         model = cp_model.CpModel()
+        teams_rain_future: Dict[str, Dict[Tuple[str, date], List[Any]]] = {}
         g_slots_by_div: Dict[str, List[Dict[str, Any]]] = {}
         p_slots_by_div: Dict[str, List[Dict[str, Any]]] = {}
         prac_durs_used: Dict[str, int] = {}
@@ -677,6 +683,12 @@ def reoptimize_minimal_disruption(
                 phys_intervals[(ps["date"], ps["field"])].append(iv)
 
             all_dates = sorted(set(gdates) | {s["date"] for s in pslots})
+            rain_future = teams_rain_future.setdefault(code, {})
+            for touch_t in teams:
+                for touch_dt in all_dates:
+                    vs = list(team_date_game_vars.get((touch_t, touch_dt), [])) + list(team_date_pvars.get((touch_t, touch_dt), []))
+                    if vs:
+                        rain_future[(touch_t, touch_dt)] = vs
             in_dates = sorted({s["date"] for s in pslots if s["phase"] == "in"} | set(gdates))
             max_str = max(1, int(div.max_consecutive_practices))
 
@@ -846,6 +858,24 @@ def reoptimize_minimal_disruption(
                         for t in b_teams:
                             if (code, t) not in rainout_teams:
                                 model.Add(bystander_practice_affected_vars[(code, t)] >= moved_v)
+
+        # Per-division weekly touches, including completed events in the same week.
+        for div in config.divisions:
+            code = div.code
+            weekly_touches = defaultdict(list)
+            for (t, dt), vs in teams_rain_future.get(code, {}).items():
+                weekly_touches[(t, dt.isocalendar()[0], dt.isocalendar()[1])].extend(vs)
+            historical = defaultdict(int)
+            for _, r in completed_df.iterrows():
+                if r["League"] != code:
+                    continue
+                iso = r["Date"].isocalendar()
+                for t in (r["Home"], r["Away"]):
+                    if t:
+                        historical[(t, iso[0], iso[1])] += 1
+            for wk, vs in weekly_touches.items():
+                if vs:
+                    model.Add(sum(vs) <= max(0, int(div.max_touches_per_week) - historical[wk]))
 
         for ivs in phys_intervals.values():
             if len(ivs) > 1:

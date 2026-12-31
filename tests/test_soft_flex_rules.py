@@ -128,6 +128,9 @@ def test_max_activities_per_week_is_enforced():
     cfg = _small_config()
     code = cfg.divisions[0].code
     cfg.soft_flex_rules = [SoftFlexRule(rule="max_activities_per_week", label="Max activities", league=code, max_value=2, priority="Must")]
+    data = cfg.to_dict()
+    data["divisions"][0].pop("max_touches_per_week")
+    cfg = SeasonConfig.from_dict(data)
     res = generate_schedule(cfg, stage_time_limit_sec=20)
     df = res.schedule_df
     df = df[df["League"] == code]

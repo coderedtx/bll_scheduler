@@ -1503,7 +1503,7 @@ def _inject_brand_css(primary_color: str) -> None:
         html body .st-key-season_inputs_scope :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background-color: #FEF9E7 !important;
         }}
-        html body .st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_cap_maximum_events_per_team_per_week,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-si_optional_max_events_team_week,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
+        html body .st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background-color: #EAF7EE !important;
         }}
         html body .st-key-season_inputs_scope [data-testid="stCheckbox"] [data-testid="stWidgetLabel"],
@@ -2098,9 +2098,14 @@ def _inject_brand_css(primary_color: str) -> None:
             border-color: {color} !important;
             background: transparent !important;
         }}
-        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_cap_maximum_events_per_team_per_week,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-si_optional_max_events_team_week,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
+        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background: linear-gradient(90deg, #EAF7EE 0%, #EAF7EE 100%) !important;
             background-color: #EAF7EE !important;
+        }}
+        html body [data-testid="stMainBlockContainer"] .st-key-season_inputs_scope [class*="st-key-si_required_max_touches_"] [data-testid="stNumberInputContainer"]:not(#si-required-unused):not(#si-required-unused-2),
+        html body .st-key-season_inputs_scope.st-key-season_inputs_scope [class*="st-key-si_required_max_touches_"] [data-testid="stNumberInputContainer"] {{
+            background: #FEF9E7 !important;
+            background-color: #FEF9E7 !important;
         }}
         html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope [data-testid="stColorPicker"] [data-testid="stWidgetLabel"] {{
             background: linear-gradient(90deg, #EAF7EE 0%, #EAF7EE 100%) !important;
@@ -2903,7 +2908,9 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
     from bll_scheduler import remote_solver
 
     cfg_now: SeasonConfig = st.session_state["season_config"]
-    errs = cfg_now.validate()
+    from bll_scheduler.config import max_touches_errors, migrate_weekly_touches
+    migrate_weekly_touches(cfg_now)
+    errs = cfg_now.validate() + max_touches_errors(cfg_now)
     if errs:
         st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
         return
@@ -3003,7 +3010,9 @@ def _run_generate_schedule(polish_sec: float) -> None:
         st.error(auth.READ_ONLY_MESSAGE)
         return
     cfg_now: SeasonConfig = st.session_state["season_config"]
-    errs = cfg_now.validate()
+    from bll_scheduler.config import max_touches_errors, migrate_weekly_touches
+    migrate_weekly_touches(cfg_now)
+    errs = cfg_now.validate() + max_touches_errors(cfg_now)
     if errs:
         st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
         return
@@ -3430,16 +3439,6 @@ def _render_season_inputs_tab() -> None:
 
         sb_start, sb_end = None, None
 
-        max_epw_on = st.checkbox(
-            "Cap Maximum Events Per Team Per Week (optional)",
-            value=(cfg.max_events_per_team_per_week is not None),
-         key="si_optional_cap_maximum_events_per_team_per_week", disabled=_read_only())
-        max_epw = (
-            st.number_input("Max Events / Team / Week (optional)", min_value=1, max_value=7, value=int(cfg.max_events_per_team_per_week or 2), key="si_optional_max_events_team_week", disabled=_read_only())
-            if max_epw_on
-            else None
-        )
-
     _render_autofit_panel(cfg)
 
     with st.expander("2. Divisions, Targets, Allowed Days, Fields & Time Windows", expanded=True):
@@ -3464,12 +3463,44 @@ def _render_season_inputs_tab() -> None:
                 "Solo Practices": d.allow_solo_practices,
                 "Max Consec Practices": d.max_consecutive_practices,
             })
+        from bll_scheduler.config import max_touches_errors, parse_max_touches, valid_max_touches
+        touch_container = st.container()
+        div_df_ui = pd.DataFrame(div_rows)
         edited_divs_df = _season_input_editor(
-            pd.DataFrame(div_rows),
+            div_df_ui,
             num_rows="dynamic",
             width="stretch",
             key="season_inputs_divs_editor",
          optional_columns=_SI_DIV_OPTIONAL )
+        touch_inputs = {}
+        touch_prev = cfg.division_map()
+        touch_codes = []
+        for _, touch_row in edited_divs_df.iterrows():
+            touch_code = str(touch_row.get("Code", "") or "").strip()
+            if touch_code and touch_code.lower() != "nan" and touch_code not in touch_codes:
+                touch_codes.append(touch_code)
+        with touch_container:
+            st.caption(
+                '**Max touches per week?** is required for every division: enter a whole number from 1 to 7. '
+                "A touch is a game or a practice; the limit applies to each team in a Monday–Sunday week."
+            )
+            for start in range(0, len(touch_codes), 6):
+                touch_cols = st.columns(6)
+                for col_ui, touch_code in zip(touch_cols, touch_codes[start:start + 6]):
+                    old_div = touch_prev.get(touch_code)
+                    initial = old_div.max_touches_per_week if old_div is not None else None
+                    with col_ui:
+                        st.markdown(f"**{touch_code}**")
+                        touch_inputs[touch_code] = st.number_input(
+                            "Max touches per week?",
+                            min_value=1, max_value=7, step=1,
+                            value=int(initial) if valid_max_touches(initial) else None,
+                            key=f"si_required_max_touches_{touch_code}_{initial}",
+                            disabled=_read_only(),
+                        )
+            _touch_ui_errors = max_touches_errors(cfg)
+            if _touch_ui_errors:
+                st.warning("\n\n".join(_touch_ui_errors))
 
     # ── Lower Season Inputs: compact 1/3-width (3-column) side-by-side grid ──
     row_a_left, row_a_right = st.columns([1, 2], gap="small")
@@ -3759,6 +3790,8 @@ def _render_season_inputs_tab() -> None:
             _sf_rows = []
             _sf_bend_added = False
             for _r in (cfg.soft_flex_rules or []):
+                if _r.rule == "max_activities_per_week":
+                    continue  # Edited in section 2 as "Max touches per week?"
                 if _r.rule == "bend_order" and not _sf_bend_added:
                     _sf_bend_added = True
                     _sf_rows.append(dict(zip(_sf_cols, ["BEND ORDER (1 = first to bend)"] + [""] * (len(_sf_cols) - 1))))
@@ -3884,6 +3917,7 @@ def _render_season_inputs_tab() -> None:
                 late_times=_split_csv(r.get("Late Times")),
                 allow_solo_practices=bool(r.get("Solo Practices", False)),
                 max_consecutive_practices=int(r.get("Max Consec Practices", 3)),
+                max_touches_per_week=parse_max_touches(touch_inputs.get(code)),
             ))
 
         new_field_rules: List[FieldRule] = []
@@ -4008,7 +4042,6 @@ def _render_season_inputs_tab() -> None:
             spring_break_end=sb_end,
             primary_color=primary_color,
             logo_path=cfg.logo_path,
-            max_events_per_team_per_week=int(max_epw) if max_epw is not None else None,
             divisions=new_divs,
             blackouts=new_bos,
             holidays=new_holidays,
@@ -4030,6 +4063,35 @@ def _render_season_inputs_tab() -> None:
             date_window_rules=new_dwrs,
             soft_flex_rules=_soft_flex_from_editor(edited_sf_df, cfg),
         )
+        from bll_scheduler.config import sync_legacy_touch_rules
+        from bll_scheduler.soft_flex import MAX_ACTIVITIES, max_activities_for
+
+        # Section 2 is the main control. Honor any legacy-named row added directly below
+        # only when the corresponding section 2 value was not also changed.
+        prev_divs = cfg.division_map()
+        submitted_legacy = [r for r in edited_cfg.soft_flex_rules if r.rule == MAX_ACTIVITIES]
+        merged = list(edited_cfg.soft_flex_rules)
+        if submitted_legacy:
+            for d in edited_cfg.divisions:
+                v = max_activities_for(edited_cfg, d.code)
+                if v is not None:
+                    old = prev_divs.get(d.code)
+                    if old is not None and old.max_touches_per_week != d.max_touches_per_week and d.max_touches_per_week != v:
+                        raise ValueError(f'Division {d.code!r}: conflicting values for "Max touches per week?".')
+                    d.max_touches_per_week = v
+        else:
+            for idx, old_rule in enumerate(cfg.soft_flex_rules or []):
+                if old_rule.rule == MAX_ACTIVITIES:
+                    bend = next((i for i, r in enumerate(merged) if r.rule == "bend_order"), len(merged))
+                    merged.insert(min(idx, bend), old_rule)
+            edited_cfg.soft_flex_rules = merged
+
+        changed_codes = {
+            d.code for d in edited_cfg.divisions
+            if d.code not in prev_divs or d.max_touches_per_week != prev_divs[d.code].max_touches_per_week
+        }
+        if changed_codes or submitted_legacy:
+            sync_legacy_touch_rules(edited_cfg)
         return _apply_edited_soft_flex(cfg, edited_cfg)
 
     with st.container(key="season_inputs_actions_row"):

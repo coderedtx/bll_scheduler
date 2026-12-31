@@ -502,6 +502,26 @@ def verify_schedule_independent(schedule_df: pd.DataFrame, config: SeasonConfig)
                             f"Date-Window Rule violation in {code}: {t} has {cnt} practices in ISO week {yr}-W{wk:02d} (max {dwr.max_practices_per_week})"
                         )
 
+    # Independent check of each division's required weekly touches.
+    from .config import valid_max_touches
+    touch_counts: Dict[Tuple[str, str, int, int], int] = defaultdict(int)
+    for _, r in df.iterrows():
+        code = r["League"]
+        div = div_map.get(code)
+        if div is None or r["Type"] not in ("Game", "Practice"):
+            continue
+        iso = r["Date"].isocalendar()
+        for t in (r["Home"], r["Away"]):
+            if t:
+                touch_counts[(code, t, iso[0], iso[1])] += 1
+    for (code, t, yr, wk), cnt in touch_counts.items():
+        cap = getattr(div_map[code], "max_touches_per_week", None)
+        if valid_max_touches(cap) and cnt > int(cap):
+            hard_failures.append(
+                f'Max touches per week? violation in {code}: {t} has {cnt} touches (games + practices) '
+                f"in ISO week {yr}-W{wk:02d} (max {int(cap)})"
+            )
+
     # 9. Pre-season scrimmage shortfalls (soft)
     scrimmage_shortfalls: List[Dict[str, Any]] = []
     for div in config.divisions:

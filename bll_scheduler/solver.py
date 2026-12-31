@@ -912,7 +912,12 @@ def generate_schedule(
     """
     Solve a full Little League season schedule from a generic SeasonConfig.
     """
+    from .config import max_touches_errors, migrate_weekly_touches
+    migrate_weekly_touches(config)
     config.validate_or_raise()
+    touch_errors = max_touches_errors(config)
+    if touch_errors:
+        raise ValueError("Invalid SeasonConfig:\n - " + "\n - ".join(touch_errors))
     t_total_start = time.perf_counter()
     # First thing the model checks: quick counting-only capacity pre-check.
     from .capacity import check_capacity
@@ -1817,8 +1822,9 @@ def generate_schedule(
                             if win_pvars:
                                 model.Add(sum(win_pvars) <= max(0, len(win_pdates) - int(sr_rule.count)))
 
-                    # Optional max events per team per ISO week
-                    if config.max_events_per_team_per_week is not None:
+                    # Required max touches (games + practices) per team per ISO week, per division
+                    touches = div_map[code].max_touches_per_week
+                    if touches is not None:
                         by_week: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
                         fg_by_week: Dict[Tuple[int, int], int] = defaultdict(int)
                         for dt in all_event_dates:
@@ -1831,7 +1837,7 @@ def generate_schedule(
                             by_week[wk].extend(team_date_prac_vars.get((t, dt), []))
                         for wk, wvars in by_week.items():
                             if wvars:
-                                model.Add(sum(wvars) <= max(0, int(config.max_events_per_team_per_week) - fg_by_week[wk]))
+                                model.Add(sum(wvars) <= max(0, int(touches) - fg_by_week[wk]))
 
                 # Fri-late -> Sat-early rest including practices
                 for dt in all_event_dates:
@@ -2610,8 +2616,11 @@ def _add_soft_flex_constraints(
         if not dates:
             continue
 
-        # Max activities (games + practices) per team per ISO week
-        cap = max_activities_for(config, code)
+        # Max activities (games + practices) per team per ISO week.
+        # The required division field replaces legacy rows.
+        from .config import _MISSING_TOUCHES
+        touches = getattr(d, "max_touches_per_week", _MISSING_TOUCHES)
+        cap = max_activities_for(config, code) if touches is _MISSING_TOUCHES else None
         if cap is not None:
             for t in teams:
                 by_week: Dict[Tuple[int, int], List[Any]] = defaultdict(list)
