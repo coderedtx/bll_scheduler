@@ -3581,12 +3581,10 @@ def _render_dashboard_tab() -> None:
         parity_df = pd.DataFrame(ver["division_summary"])
         st.dataframe(parity_df, width="stretch", hide_index=True)
 
+    from bll_scheduler.utilization_ui import render_field_utilization, render_league_limits
     with col_right:
-        st.subheader("Field Utilization")
-        active = sched_df[sched_df["Type"].isin(["Game", "Practice", "Scrimmage", "Exhibition"])]
-        if not active.empty:
-            fu = active.groupby(["Field", "Type"]).size().unstack(fill_value=0)
-            st.bar_chart(fu)
+        render_field_utilization(cfg, sched_df)
+    render_league_limits()
 
     cur_gl = guidelines.get_current_guidelines()
     _solved_cap = getattr(st.session_state.get("solve_result"), "capacity_report", None)

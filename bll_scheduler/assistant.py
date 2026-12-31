@@ -341,6 +341,15 @@ def _try_parse_field_closure_question(
     return None
 
 
+def _is_field_utilization_question(q_low: str) -> bool:
+    if any(k in q_low for k in ("field load", "field utilization", "field utilisation", "busiest field", "how many games on")):
+        return True
+    return bool(
+        "field" in q_low
+        and any(k in q_low for k in ("utilization", "utilisation", "utilized", "utilised"))
+    )
+
+
 def _try_schedule_stats_answer(
     question: str,
     config: SeasonConfig,
@@ -350,8 +359,40 @@ def _try_schedule_stats_answer(
         return None
     q_low = str(question or "").lower()
     active = schedule_df[schedule_df["Type"].isin(["Game", "Practice"])].copy()
-    if active.empty:
+    if active.empty and not _is_field_utilization_question(q_low):
         return None
+
+    from .utilization import analyze_league_limits, compute_utilization, utilization_markdown, format_pct
+
+    asks_utilization = _is_field_utilization_question(q_low)
+    asks_limits = any(k in q_low for k in (
+        "limiting each", "limiting the", "what's limiting", "what is limiting",
+        "whats limiting", "limiting factor", "league limits",
+    ))
+    if asks_utilization or asks_limits:
+        u = compute_utilization(config, schedule_df)
+        parts = []
+        if asks_utilization:
+            matched = []
+            remaining_q = q_low
+            for f in sorted(u.fields, key=len, reverse=True):
+                pattern = r"(?<!\w)" + re.escape(f.lower()) + r"(?!\w)"
+                if re.search(pattern, remaining_q):
+                    matched.append(f)
+                    remaining_q = re.sub(pattern, " ", remaining_q)
+            matched = [f for f in u.fields if f in matched]
+            parts.append(utilization_markdown(u, matched or None))
+            if "busiest field" in q_low:
+                rated = [(f, u.get(f)) for f in u.fields if u.get(f).pct is not None]
+                if rated:
+                    top = max(v.pct for _, v in rated)
+                    winners = [f for f, v in rated if abs(v.pct - top) < 1e-9]
+                    parts.append(f"Highest utilization: **{', '.join(winners)}** ({format_pct(top)}).")
+        if asks_limits:
+            lines = ["**What's limiting each league:**"]
+            lines.extend("- " + lim.summary for lim in analyze_league_limits(config, schedule_df, utilization=u))
+            parts.append("\n".join(lines))
+        return "\n\n".join(parts)
 
     # Check if a specific team is mentioned
     for div in config.divisions:
@@ -371,16 +412,6 @@ def _try_schedule_stats_answer(
                     f"- **Early (<6 PM) / Late (>=6 PM) Games:** {early_n} / {late_n}\n"
                     f"- **Fields used:** " + ", ".join(sorted(t_rows["Field"].unique().tolist()))
                 )
-
-    # Check if asking for field load / utilization
-    if any(k in q_low for k in ("field load", "field utilization", "busiest field", "how many games on")):
-        counts = active.groupby(["Field", "Type"]).size().unstack(fill_value=0)
-        lines = ["**Active Schedule Field Utilization:**"]
-        for fld, r in counts.iterrows():
-            g = int(r.get("Game", 0))
-            p = int(r.get("Practice", 0))
-            lines.append(f"- **{fld}:** {g} games, {p} practices ({g + p} total)")
-        return "\n".join(lines)
 
     return None
 
@@ -987,6 +1018,22 @@ def _build_llm_context(
         parts.append(f"Source: {out['source']}")
         totals = [f"{int((df['Type'] == typ).sum())} {typ.lower()} event(s)" for typ in ("Game", "Practice", "Scrimmage", "Exhibition")]
         parts.append("ACTUAL SCHEDULE TOTALS (open time slots excluded): " + ", ".join(totals))
+        try:
+            from .utilization import METHOD_TEXT, analyze_league_limits, compute_utilization, utilization_markdown
+            _util = compute_utilization(cfg, df)
+            parts.append(
+                "TRUE FIELD UTILIZATION (use these numbers for field utilization, field load, or busiest field; "
+                "raw event counts are not utilization):" + chr(10)
+                + utilization_markdown(_util) + chr(10) + METHOD_TEXT
+            )
+            _limits = analyze_league_limits(cfg, df, utilization=_util)
+            parts.append(
+                "WHAT'S LIMITING EACH LEAGUE:" + chr(10)
+                + chr(10).join("- " + lim.summary for lim in _limits)
+            )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Could not add field utilization to assistant context")
         for div in out["divisions"]:
             parts.extend(div["lines"])
         if out["verified"]:
