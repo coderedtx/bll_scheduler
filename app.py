@@ -2342,6 +2342,18 @@ def _inject_brand_css(primary_color: str) -> None:
             font-size: 0.95rem;
             color: #4b5563;
         }}
+        /* Match only the archive expander title to the Template selectbox text. */
+        html body #stMain#stMain [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]
+            .st-key-season_template_download_card > [data-testid="stLayoutWrapper"] > [data-testid="stExpander"] > details > summary [data-testid="stMarkdownContainer"],
+        html body #stMain#stMain [data-testid="stMainBlockContainer"] [data-testid="stTabs"] [role="tabpanel"]
+            .st-key-season_template_download_card > [data-testid="stLayoutWrapper"] > [data-testid="stExpander"] > details > summary [data-testid="stMarkdownContainer"] p {{
+            font-size: 0.875rem !important;
+            font-family: "Source Sans", sans-serif !important;
+            font-weight: 400 !important;
+            line-height: 1.4 !important;
+            letter-spacing: normal !important;
+        }}
+
         .bll-daily-all-pdf-spacer {{ height: 6px; }}
         </style>
         """,
