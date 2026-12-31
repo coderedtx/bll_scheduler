@@ -1872,6 +1872,27 @@ def generate_schedule(
                                 if (fri_p or fri_g) and (sat_p or sat_g):
                                     model.Add(sum(fri_p) + sum(fri_g) + sum(sat_p) + sum(sat_g) <= 1)
 
+        # Enforce each division's weekly limit while choosing games, before practices are added.
+        if not include_practices:
+            for code_w, div_w in div_map.items():
+                touches_w = div_w.max_touches_per_week
+                if touches_w is None:
+                    continue
+                for team_w in div_w.teams:
+                    weeks_w: Dict[Tuple[int, int], List[Any]] = defaultdict(list)
+                    fixed_w: Dict[Tuple[int, int], int] = defaultdict(int)
+                    for (cw, tw, dt_w), vars_w in ctx["team_date_game_vars"].items():
+                        if cw == code_w and tw == team_w:
+                            iso_w = dt_w.isocalendar()
+                            weeks_w[(iso_w[0], iso_w[1])].extend(vars_w)
+                    if fixed_games is not None:
+                        for dt_w in fixed_team_game_dates.get((code_w, team_w), set()):
+                            iso_w = dt_w.isocalendar()
+                            fixed_w[(iso_w[0], iso_w[1])] += 1
+                    for wk_w, vars_w in weeks_w.items():
+                        if vars_w:
+                            model.Add(sum(vars_w) <= max(0, int(touches_w) - fixed_w[wk_w]))
+
         # Soft and Flex Rules tab (optional): per-league weekly activity caps and weeknight rotation.
         if getattr(config, "soft_flex_rules", None):
             _add_soft_flex_constraints(

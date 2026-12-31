@@ -160,3 +160,20 @@ def test_validator_reports_weekly_touch_violation():
     ])
     result = verify_schedule_independent(df, cfg)
     assert any("Max touches per week?" in msg for msg in result["hard_failures"])
+
+
+@pytest.mark.parametrize("fmt", ["source", "xlsx", "csv"])
+def test_spring_2027_explicit_division_touches(fmt):
+    cfg = load_from_workbook(SPRING)
+    wb = openpyxl.load_workbook(SPRING, data_only=True)
+    stored = {
+        row[0]: row[1]
+        for row in wb["Override Texas"].iter_rows(values_only=True)
+        if row and row[0]
+    }
+    assert stored[COL] == 3
+    if fmt == "xlsx":
+        cfg = load_from_workbook(export_to_workbook(cfg))
+    elif fmt == "csv":
+        cfg = load_config_from_csv_bytes(export_config_to_csv_bytes(cfg))
+    assert values(cfg) == {"TX": 3, "AL": 3, "NL": 3, "RL": 2, "TB-MW": 2, "TB-TTh": 2}
