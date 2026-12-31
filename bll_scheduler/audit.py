@@ -221,6 +221,9 @@ def format_central_prevailing_time(value: Any, style: str = "iso") -> str:
         return str(value)
     if style == "date":
         return f"{local.strftime('%b')} {local.day}, {local.year}"
+    if style == "time_seconds":
+        hour = local.strftime("%I").lstrip("0") or "12"
+        return f"{hour}:{local.strftime('%M:%S %p')} CPT"
     if style == "short":
         hour = local.strftime("%I").lstrip("0") or "12"
         return f"{local.strftime('%b')} {local.day}, {local.year} · {hour}:{local.strftime('%M %p')} CPT"

@@ -23,6 +23,7 @@ import streamlit as st
 
 from . import assistant, audit, auth, guidelines, notifications
 from .config import SeasonConfig
+from .action_confirmation import confirm_action, confirmed_download_button, render_action_confirmation
 
 AuditFn = Callable[[str, str, Optional[Dict[str, Any]]], None]
 
@@ -54,7 +55,7 @@ def render_rainout_notifications_panel(
                 st.session_state["_last_contacts_csv"] = up_key
                 st.success(f"Imported {len(imported)} contact(s). Total saved: {len(merged)}.")
                 st.rerun()
-        c_exp.download_button(
+        confirmed_download_button(c_exp, 'contacts_export',
             "Export Contacts CSV",
             data=notifications.contacts_to_csv(contacts),
             file_name=f"{season_id}_contacts.csv",
@@ -62,6 +63,7 @@ def render_rainout_notifications_panel(
             width="stretch",
         )
 
+        render_action_confirmation("contacts_export", show_title=False)
         base_df = (
             pd.DataFrame(contacts)
             if contacts
@@ -79,9 +81,11 @@ def render_rainout_notifications_panel(
         )
         if (st.button("Save Season Contacts", key="save_contacts_btn", disabled=auth.is_read_only(st.session_state.get("auth_user")), help=("Read-only accounts cannot change shared league data" if auth.is_read_only(st.session_state.get("auth_user")) else None)) and not auth.is_read_only(st.session_state.get("auth_user"))):
             saved = notifications.save_contacts(season_id, edited_contacts.to_dict(orient="records"))
+            confirm_action("save_contacts", "Season contacts saved", f"{len(saved)} contact(s).")
             st.success(f"Saved {len(saved)} contact(s) for this season.")
             st.rerun()
 
+    render_action_confirmation("save_contacts")
     if not disruption_report:
         st.info("Run a Rainout Re-Solve preview (or apply a reschedule) above to auto-populate affected recipients, email draft, and RainedOut text blurb.")
         return
@@ -154,18 +158,22 @@ def render_rainout_notifications_panel(
                     f"Sent rainout email '{subj}' to {res['recipient_count']} recipient(s) via {res['provider']}.",
                     {"subject": subj, "recipient_count": res["recipient_count"], "provider": res["provider"]},
                 )
+                confirm_action("send_email", "Email notification sent", f"{res['recipient_count']} recipient(s) via {res['provider']}.")
             else:
+                confirm_action("send_email", "Email notification", str(res["message"]), level="warning")
                 st.warning(res["message"])
         except Exception as exc:
             st.error(f"Email error: {exc}")
+            confirm_action("send_email", "Email notification failed", str(exc), level="error")
 
-    b2.download_button(
+    confirmed_download_button(b2, 'email_draft',
         "Download .eml Draft",
         data=eml_bytes,
         file_name=f"{season_id}_rainout_notice.eml",
         mime="message/rfc822",
         width="stretch",
     )
+    render_action_confirmation("send_email", "email_draft")
 
 
 def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bool = False) -> None:
@@ -196,12 +204,13 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bo
     chosen = guidelines.get_guideline_version(chosen_meta["version_id"])
 
     st.caption(f"**Changelog:** {chosen.get('changelog', '')} · **Author:** {chosen.get('updated_by', '')}")
-    st.download_button(
+    confirmed_download_button(st, 'guidelines_download',
         f"Download {chosen['version_label']} (.md)",
         data=chosen["content_md"].encode("utf-8"),
         file_name=f"{chosen['version_id']}.md",
         mime="text/markdown",
     )
+    render_action_confirmation("guidelines_download", show_title=False)
     with st.expander("Read Full Guidelines Document", expanded=not embedded):
         st.markdown(chosen["content_md"])
 
@@ -228,9 +237,11 @@ def render_guidelines_tab(user: Dict[str, Any], log_audit: AuditFn, embedded: bo
                         {"version_id": rec["version_id"], "version_label": rec["version_label"], "changelog": rec["changelog"]},
                     )
                     st.success(f"Published {rec['version_label']}! Prior revision archived.")
+                    confirm_action("publish_guidelines", "Guidelines published", str(rec["version_label"]))
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
+        render_action_confirmation("publish_guidelines")
 
 
 def _display_assistant_message(msg: Dict[str, Any]) -> str:
@@ -593,7 +604,9 @@ def _render_audit_rollover_card(season_id: str, user: Dict[str, Any]) -> None:
             who = f"{user.get('name', '')} <{user.get('email', '')}>".strip()
             res = audit.archive_and_reset_audit_log(season_id, archived_by=who)
             st.success(f"Archived {res['archived_count']} entry(ies) and reset audit log for next season.")
+            confirm_action("audit_rollover", "Audit log rolled over", f"Archived {res['archived_count']} entry(ies).")
             st.rerun()
+        render_action_confirmation("audit_rollover")
 
 
 def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
@@ -633,7 +646,7 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
         )
 
         shown = audit.filter_audit_entries(entries, users=sel_users, actions=sel_actions)
-        f3.download_button(
+        confirmed_download_button(f3, 'audit_download',
             "Download CSV",
             data=audit.audit_log_to_csv(shown),
             file_name=f"{season_id}_audit_log.csv",
@@ -642,6 +655,7 @@ def render_audit_tab(season_id: str, user: Dict[str, Any]) -> None:
             key="audit_download_csv",
         )
 
+        render_action_confirmation("audit_download", show_title=False)
         main_rows = [
             {
                 "Timestamp (CPT)": audit.format_audit_timestamp(e.get("timestamp_utc", "")),
@@ -843,7 +857,7 @@ def render_daily_field_sheets_tab(
     m3.metric("Tight Turnarounds (< 15 min)", tight_count)
     with m4:
         st.markdown('<div class="bll-daily-all-pdf-spacer"></div>', unsafe_allow_html=True)
-        st.download_button(
+        confirmed_download_button(st, 'daily_exports',
             "Export All Fields (PDF)",
             data=fsp.export_all_field_sheets_pdf(
                 rows, cfg, league_name=league_name, brand_color=brand_color
@@ -854,6 +868,7 @@ def render_daily_field_sheets_tab(
             key="daily_sheet_dl_all_pdf",
         )
 
+    render_action_confirmation("daily_exports", show_title=False)
     if tight_count > 0:
         st.caption(
             f"{tight_count} turnaround(s) have less than 15 minutes between consecutive events on the same field."
@@ -872,7 +887,7 @@ def render_daily_field_sheets_tab(
                 f"</div>",
                 unsafe_allow_html=True,
             )
-            h_right.download_button(
+            confirmed_download_button(h_right, 'daily_exports',
                 f"Export {fld} PDF",
                 data=fsp.export_field_sheet_pdf(
                     rows, cfg, iso_date, fld, league_name=league_name, brand_color=brand_color
@@ -905,7 +920,7 @@ def render_daily_field_sheets_tab(
     csv_export_df = sheet_df.drop(columns=["Tight Turnaround"], errors="ignore")
     html_bytes = export_daily_sheets_html(sheet_df, cfg)
     d_col1, d_col2 = st.columns(2)
-    d_col1.download_button(
+    confirmed_download_button(d_col1, 'daily_exports',
         "Download Daily Sheet (.csv)",
         data=export_schedule_csv(csv_export_df),
         file_name=f"BLL_Daily_Field_Sheet_{date_slug}.csv",
@@ -913,7 +928,7 @@ def render_daily_field_sheets_tab(
         width="stretch",
         key="daily_sheet_dl_csv",
     )
-    d_col2.download_button(
+    confirmed_download_button(d_col2, 'daily_exports',
         "Download Printable Sheet (.html)",
         data=html_bytes,
         file_name=f"BLL_Daily_Field_Sheet_{date_slug}.html",

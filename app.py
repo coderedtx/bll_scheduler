@@ -55,6 +55,7 @@ from bll_scheduler import (
     ui_tabs,
 )
 from bll_scheduler.auth import AuthError
+from bll_scheduler.action_confirmation import confirm_action, confirmed_download_button, render_action_confirmation, flush_action_toasts, clear_action_confirmation
 from bll_scheduler.storage import StorageError
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -130,6 +131,7 @@ def _log_audit(action: str, summary: str, diff: Dict[str, Any] | None = None) ->
 
 def _inject_brand_css(primary_color: str) -> None:
     color = primary_color or "#D4202E"
+    st.session_state["_action_confirmation_color"] = color
     try:
         _hex = color.lstrip("#")
         if len(_hex) == 3:
@@ -2360,11 +2362,13 @@ def _inject_brand_css(primary_color: str) -> None:
         unsafe_allow_html=True,
     )
 
-def _render_capacity_panel(report, show_ok: bool = False) -> None:
+def _render_capacity_panel(report, show_ok: bool = False, confirmation_key: Optional[str] = None) -> None:
     """Color-coded Capacity Check lines (Impossible / Tight / OK)."""
     if report is None:
         return
     st.markdown("#### Capacity Check")
+    if confirmation_key:
+        render_action_confirmation(confirmation_key, show_title=False)
     overall = report.overall
     if overall == "Impossible":
         st.error(report.summary_line())
@@ -2391,6 +2395,28 @@ def _render_capacity_panel(report, show_ok: bool = False) -> None:
                 for line in ok_lines:
                     st.success(line)
     st.caption(f"Counting-only pre-check, finished in {report.runtime_seconds:.2f}s. It does not block solving.")
+
+
+def _run_confirmed_capacity_check(cfg: SeasonConfig, location: str):
+    report = _capacity_for(cfg)
+    key = f"capacity_{location}"
+    if report is None:
+        confirm_action(key, "Capacity Check", "The capacity check could not be calculated.", level="error")
+        return None
+    impossible, tight = len(report.impossible), len(report.tight)
+    counts = f"{impossible} impossible · {tight} tight"
+    source = str(st.session_state.get("config_source") or "")
+    config = str(cfg.season_label)
+    if source.startswith("Uploaded: "):
+        config += " / " + source[len("Uploaded: "):]
+    confirm_action(
+        key,
+        "Capacity Check complete",
+        f"{counts} · config: {config}" if (impossible or tight) else f"no issues · config: {config}",
+        prefix="Last run",
+        toast_summary=(f"{impossible} impossible, {tight} tight" if (impossible or tight) else "no issues"),
+    )
+    return report
 
 
 def _capacity_for(cfg):
@@ -2467,7 +2493,7 @@ def _render_download_template_panel() -> None:
     )
     xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if choice == "blank_xlsx":
-        tc2.download_button(
+        confirmed_download_button(tc2, 'template_download',
             "Download Template",
             data=build_blank_template_xlsx_bytes(),
             file_name="Season_Configuration_Blank_Template.xlsx",
@@ -2477,7 +2503,7 @@ def _render_download_template_panel() -> None:
             key="season_template_download_btn",
         )
     elif choice == "blank_csv":
-        tc2.download_button(
+        confirmed_download_button(tc2, 'template_download',
             "Download Template",
             data=build_blank_template_csv_bytes(),
             file_name="Season_Configuration_Blank_Template.csv",
@@ -2493,7 +2519,7 @@ def _render_download_template_panel() -> None:
         else:
             safe = "".join(ch if ch.isalnum() else "_" for ch in rec["season_label"]).strip("_") or "Season"
             dx, dc = st.columns(2)
-            dx.download_button(
+            confirmed_download_button(dx, 'template_download',
                 "Download Template (.xlsx)",
                 data=rec.get("xlsx_bytes") or b"",
                 file_name=f"{safe}_Final_Template.xlsx",
@@ -2504,7 +2530,7 @@ def _render_download_template_panel() -> None:
                 disabled=not rec.get("xlsx_bytes"),
             )
             csv_text = rec.get("csv_text") or ""
-            dc.download_button(
+            confirmed_download_button(dc, 'template_download',
                 "Download Template (.csv)",
                 data=("\ufeff" + csv_text).encode("utf-8"),
                 file_name=f"{safe}_Final_Template.csv",
@@ -2517,6 +2543,7 @@ def _render_download_template_panel() -> None:
                 f"Archived {_template_date_label(rec['archived_at'])}"
                 + (f" by {rec['archived_by']}" if rec.get("archived_by") else "")
             )
+    render_action_confirmation("template_download", show_title=False)
     if not archived:
         st.caption("No previous season final templates archived yet. Mark a saved schedule Active, or archive the current config below.")
     with st.expander("Archive Current Config as Template (optional)"):
@@ -2531,9 +2558,12 @@ def _render_download_template_panel() -> None:
                     {"template_id": rec["id"], "season_label": rec["season_label"]},
                 )
                 st.success(f"Archived '{rec['season_label']}' as a template.")
+                confirm_action("template_archive", "Template archived", str(rec["season_label"]))
                 st.rerun()
             except Exception as exc:
                 st.error(f"Archive failed: {exc}")
+                confirm_action("template_archive", "Archive failed", str(exc), level="error")
+        render_action_confirmation("template_archive")
 
 
 _SEASON_INPUT_RESET_PREFIXES = ("si_", "season_inputs_", "rice_day_", "autofit_", "rm_coach_")
@@ -2739,6 +2769,7 @@ def _render_load_season_config_panel() -> None:
                 st.session_state["surgical_cands"] = None
                 st.session_state.pop("capacity_report_manual", None)
                 _reset_season_input_widgets()
+                clear_action_confirmation("capacity_dashboard", "capacity_inputs", "apply_season_inputs", "autofit_calculate", "autofit_apply", "suggest_holidays", "coaches")
                 st.session_state["_season_config_generation"] = int(
                     st.session_state.get("_season_config_generation", 0) or 0
                 ) + 1
@@ -2950,7 +2981,7 @@ def _render_run_summary(cfg: SeasonConfig, sched_df: pd.DataFrame, ver: Dict[str
         st.markdown("\n".join(f"- {b}" for b in summary.bullets))
         with st.expander("Copy or download this summary", expanded=False):
             st.code(summary.plain_text, language=None, wrap_lines=True)
-            st.download_button(
+            confirmed_download_button(st, 'dashboard_download_summary',
                 "Download summary (.txt)",
                 data=summary.plain_text,
                 file_name="schedule_run_summary.txt",
@@ -3091,6 +3122,11 @@ def _store_solved_result(cfg_now: SeasonConfig, res: Any, engine: str) -> None:
         {"solve_seconds": round(res.solve_seconds, 2), "rows": len(res.schedule_df), "engine": engine},
     )
     st.session_state["_solve_flash"] = f"Solved in {res.solve_seconds:.1f}s!"
+    label = "Cloud solve complete" if engine == "Cloud Engine" else "Generate Schedule complete"
+    confirm_action(
+        "generate_schedule", label,
+        f"{cfg_now.season_label} · {len(res.schedule_df)} scheduled events · {res.solve_seconds:.1f}s · {engine}",
+    )
 
 
 def _run_remote_generate_schedule(polish_sec: float) -> None:
@@ -3102,12 +3138,14 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
 
     from bll_scheduler import remote_solver
 
+    clear_action_confirmation("cloud_solve_start")
     cfg_now: SeasonConfig = st.session_state["season_config"]
     from bll_scheduler.config import max_touches_errors, migrate_weekly_touches
     migrate_weekly_touches(cfg_now)
     errs = cfg_now.validate() + max_touches_errors(cfg_now)
     if errs:
         st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
+        confirm_action("generate_schedule", "Generate Schedule", "Fix config errors in Season Inputs first.", level="error")
         return
 
     max_wait_sec = float(os.environ.get("BLL_REMOTE_SOLVE_TIMEOUT_SEC", "1800") or 1800)
@@ -3121,6 +3159,7 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
                 submitted_by=_user_label(_current_user()),
             )
             st.session_state["remote_pending_job"] = sub
+            confirm_action("cloud_solve_start", "Cloud solve started", str(cfg_now.season_label), prefix="Started", immediate=True)
             status.update(label="Solving schedule on cloud engine\u2026")
             status.write("Solving schedule on cloud engine\u2026 This usually takes a few minutes.")
             run_id = sub.get("run_id")
@@ -3141,6 +3180,7 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
                         "The solve is still running. Use **Load Recent Cloud Solve** in Solve Details "
                         "to load it once it finishes."
                     )
+                    confirm_action("generate_schedule", "Cloud solve", "Still running; load it later from Load Recent Cloud Solve.", level="warning")
                     return
                 time.sleep(5)
 
@@ -3151,6 +3191,7 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
             except Exception as exc:
                 status.update(label="Cloud solve did not finish successfully.", state="error")
                 st.error(f"Cloud solve did not finish successfully: {exc}")
+                confirm_action("generate_schedule", "Cloud solve failed", str(exc), level="error")
                 return
             res = loaded["solve_result"]
             _store_solved_result(cfg_now, res, "Cloud Engine")
@@ -3159,6 +3200,7 @@ def _run_remote_generate_schedule(polish_sec: float) -> None:
         except Exception as exc:
             status.update(label="Cloud solve failed.", state="error")
             st.error(f"Cloud solve failed: {exc}")
+            confirm_action("generate_schedule", "Cloud solve failed", str(exc), level="error")
             return
     st.rerun()
 
@@ -3204,12 +3246,14 @@ def _run_generate_schedule(polish_sec: float) -> None:
     if _read_only():
         st.error(auth.READ_ONLY_MESSAGE)
         return
+    clear_action_confirmation("cloud_solve_start")
     cfg_now: SeasonConfig = st.session_state["season_config"]
     from bll_scheduler.config import max_touches_errors, migrate_weekly_touches
     migrate_weekly_touches(cfg_now)
     errs = cfg_now.validate() + max_touches_errors(cfg_now)
     if errs:
         st.error("Fix config errors in Season Inputs first:\n- " + "\n- ".join(errs))
+        confirm_action("generate_schedule", "Generate Schedule", "Fix config errors in Season Inputs first.", level="error")
         return
     with st.spinner("Running CP-SAT scheduling engine (Stages 1-4)..."):
         try:
@@ -3224,6 +3268,7 @@ def _run_generate_schedule(polish_sec: float) -> None:
             st.rerun()
         except Exception as exc:
             st.error(f"Solver error: {exc}")
+            confirm_action("generate_schedule", "Generate Schedule failed", str(exc), level="error")
 
 
 def _saved_season_meta(season_id: Optional[str]) -> Dict[str, Any]:
@@ -3402,17 +3447,19 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
                 _render_recent_cloud_solves()
             else:
                 st.caption("Active engine: **Local Server**")
+            render_action_confirmation("cloud_solve_start", "generate_schedule", "dashboard_load_official", "dashboard_download_summary")
 
         if status["official_action"]:
             if st.button(f"Load Prevailing Official Schedule ({status['official_action']})", key="dash_load_official_btn"):
                 try:
-                    _apply_shared_season(status["official_action"])
+                    state = _apply_shared_season(status["official_action"])
+                    confirm_action("dashboard_load_official", "Official schedule loaded", str(state["config"].season_label))
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Load failed: {exc}")
 
     if run_cap and not _read_only():
-        st.session_state["capacity_report_manual"] = _capacity_for(cfg)
+        st.session_state["capacity_report_manual"] = _run_confirmed_capacity_check(cfg, "dashboard")
     if gen and not _read_only():
         polish_now = float(st.session_state.get("polish_seconds", polish_sec))
         if remote_ready and not run_locally:
@@ -3438,7 +3485,7 @@ def _render_dashboard_actions(cfg: SeasonConfig, ver: Optional[Dict[str, Any]] =
         if manual is None:
             st.caption("Click **Run Capacity Check** to list every item, including the OK checks.")
     if manual is not None:
-        _render_capacity_panel(manual, show_ok=True)
+        _render_capacity_panel(manual, show_ok=True, confirmation_key="capacity_dashboard")
 
 def _render_divisions_overview(cfg: SeasonConfig, sched_df: Optional[pd.DataFrame]) -> None:
     solved = _scheduled_counts_by_division(cfg, sched_df)
@@ -3593,7 +3640,9 @@ def _season_inputs_scope(fn):
     @wraps(fn)
     def wrapped():
         with st.container(key="season_inputs_scope"):
-            return fn()
+            result = fn()
+            flush_action_toasts()
+            return result
     return wrapped
 
 
@@ -3625,9 +3674,11 @@ def _render_season_inputs_tab() -> None:
         "and optionally download the updated configuration as a reusable Excel workbook (.xlsx)."
     )
     if (hdr_r.button("Run Capacity Check", key="inputs_capacity_btn", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
-        st.session_state["capacity_report_inputs"] = _capacity_for(cfg)
+        st.session_state["capacity_report_inputs"] = _run_confirmed_capacity_check(cfg, "inputs")
     if st.session_state.get("capacity_report_inputs") is not None:
-        _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True)
+        _render_capacity_panel(st.session_state["capacity_report_inputs"], show_ok=True, confirmation_key="capacity_inputs")
+    else:
+        render_action_confirmation("capacity_inputs", show_title=False)
 
     with st.expander("1. Season Name & Dates", expanded=True):
         c1, c2 = st.columns([1, 1])
@@ -3760,11 +3811,13 @@ def _render_season_inputs_tab() -> None:
                         f"Added {len(suggested)} suggested seasonal holiday(s) for {cfg.season_label}.",
                         cfg_diff,
                     )
-                    st.toast(f"Added {len(suggested)} suggested holiday(s) for this season.")
+                    confirm_action("suggest_holidays", "Suggest Holidays complete", f"Added {len(suggested)} holiday(s) for {cfg.season_label}.")
                     st.rerun()
                 else:
                     st.info("All standard seasonal holidays for this date window are already listed.")
+                    confirm_action("suggest_holidays", "Suggest Holidays complete", "No new holidays to add.")
 
+            render_action_confirmation("suggest_holidays")
             hol_rows = [
                 {
                     "Active": bool(h.active),
@@ -4029,6 +4082,7 @@ def _render_season_inputs_tab() -> None:
                     '<h4 class="bll-si-coaches-heading" style="margin:0;padding:3px 8px;">Multi-Team Coaches (optional) (Soft Constraint)</h4>',
                     unsafe_allow_html=True,
                 )
+                render_action_confirmation("coaches")
             st.caption(
                 "Link any coach who manages 2+ teams (even across different divisions). "
                 "The solver minimizes overlapping times as a strictly soft, relaxable preference — it will never make a season infeasible."
@@ -4049,6 +4103,7 @@ def _render_season_inputs_tab() -> None:
                         cfg_diff = audit.diff_configs(cfg, new_cfg)
                         st.session_state["season_config"] = new_cfg
                         _log_audit("config_updated", f"Removed multi-team coach '{ca.coach_name}'.", cfg_diff)
+                        confirm_action("coaches", "Coach assignment removed", str(ca.coach_name))
                         st.rerun()
             else:
                 st.caption("No multi-team coaches configured yet.")
@@ -4083,6 +4138,7 @@ def _render_season_inputs_tab() -> None:
                         cfg_diff,
                     )
                     st.success(f"Saved multi-team coach {cname}: {', '.join(new_coach_teams)}")
+                    confirm_action("coaches", "Coach assignment saved", f"{cname}: {', '.join(new_coach_teams)}")
                     st.rerun()
 
     def _build_edited_config() -> SeasonConfig:
@@ -4438,12 +4494,14 @@ def _render_season_inputs_tab() -> None:
                 summary=f"Updated Season Inputs for {updated.season_label}.",
             )
             st.success("Season Inputs saved! Click **Generate Schedule** on the Dashboard to solve.")
+            confirm_action("apply_season_inputs", "Season Inputs applied", f"{updated.season_label} · {len(updated.divisions)} divisions")
         except Exception as exc:
             st.error(f"Validation error: {exc}")
+            confirm_action("apply_season_inputs", "Season Inputs not applied", str(exc), level="error")
 
     try:
         wb_bytes = export_to_workbook(cfg)
-        b2.download_button(
+        confirmed_download_button(b2, 'season_config_download',
             "Download Season Config (.xlsx)",
             data=wb_bytes,
             file_name=f"{cfg.season_label.replace(' ', '_')}_Config.xlsx",
@@ -4452,6 +4510,7 @@ def _render_season_inputs_tab() -> None:
         )
     except Exception as exc:
         b2.warning(f"Fix validation errors to export config: {exc}")
+    render_action_confirmation("apply_season_inputs", "season_config_download")
 
 
 def _apply_edited_soft_flex(prev, edited):
@@ -4547,10 +4606,18 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
                     anchor_date=anchor if isinstance(anchor, date) else None,
                     keep_practice_only_weeks=int(po_weeks) or None,
                 )
+                auto = st.session_state["autofit_result"]
+                if auto and auto.get("feasible"):
+                    confirm_action("autofit_calculate", "Auto-Fit complete",
+                                   f"{auto['recommended_season_start']} to {auto['recommended_season_end']}", prefix="Last run")
+                else:
+                    confirm_action("autofit_calculate", "Auto-Fit complete", "No feasible date window found.", level="warning", prefix="Last run")
             except Exception as exc:
                 st.session_state["autofit_result"] = None
                 st.error(f"Auto-Fit could not finish: {exc}")
+                confirm_action("autofit_calculate", "Auto-Fit failed", str(exc), level="error", prefix="Last run")
         res = st.session_state.get("autofit_result")
+        render_action_confirmation("autofit_calculate")
         if not res:
             return
         if not res.get("feasible"):
@@ -4588,6 +4655,7 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
                 st.session_state["config_source"] = "Auto-Fit Season Dates"
                 for k in ("si_practice_start", "si_practice_only_end", "si_games_start", "si_last_game", "si_last_practice"):
                     st.session_state.pop(_si_key(k), None)
+                confirm_action("autofit_apply", "Recommended dates applied", f"{updated.practice_start} to {updated.last_game}")
                 _log_audit(
                     "config_updated",
                     f"Auto-Fit Season Dates applied to {updated.season_label}: "
@@ -4598,10 +4666,13 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Could not apply recommended dates: {exc}")
+                confirm_action("autofit_apply", "Recommended dates not applied", str(exc), level="error")
+        render_action_confirmation("autofit_apply")
 
 
 def _render_schedule_builder_tab() -> None:
     _render_sidebar_shared_seasons(show_divider=False)
+    render_action_confirmation("cloud_solve_start", "generate_schedule", "dashboard_load_official", "dashboard_download_summary")
     exp_view, exp_rainout = st.tabs(["Schedule View & Exports", "Rainout Rescheduler"])
     with exp_view:
         _render_schedule_builder_view()
@@ -4842,7 +4913,7 @@ def _render_schedule_builder_view() -> None:
 
     with st.container(key="builder_exports_row"):
         e1, e2, e3, e4, e5 = st.columns(5, gap="small")
-    e1.download_button(
+    confirmed_download_button(e1, 'schedule_export',
         "Export Filtered View to Calendar (.ics)",
         data=ics_bytes,
         file_name=ics_fname,
@@ -4850,7 +4921,7 @@ def _render_schedule_builder_view() -> None:
         type="primary",
         width="stretch",
     )
-    e2.download_button(
+    confirmed_download_button(e2, 'schedule_export',
         "Download Filtered CSV (.csv)",
         data=export_schedule_csv(display_df),
         file_name=csv_fname,
@@ -4858,27 +4929,28 @@ def _render_schedule_builder_view() -> None:
         type="primary",
         width="stretch",
     )
-    e3.download_button(
+    confirmed_download_button(e3, 'schedule_export',
         "Download Full Season CSV",
         data=export_schedule_csv(sched_df),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.csv",
         mime="text/csv",
         width="stretch",
     )
-    e4.download_button(
+    confirmed_download_button(e4, 'schedule_export',
         "Download Multi-Sheet Excel (.xlsx)",
         data=export_schedule_excel(sched_df, cfg),
         file_name=f"{cfg.season_label.replace(' ', '_')}_Schedule.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         width="stretch",
     )
-    e5.download_button(
+    confirmed_download_button(e5, 'schedule_export',
         "Download BLL Website JSON (.json)",
         data=website_json.encode("utf-8"),
         file_name=json_fname,
         mime="application/json",
         width="stretch",
     )
+    render_action_confirmation("schedule_export", show_title=False)
     st.caption(
         "The BLL Website JSON matches the `bellairell.org/schedule/` WordPress JSON format "
         "(`const data=[...]`) for the current filtered view, or the full season when no filters are set. "
@@ -4947,9 +5019,13 @@ def _render_rainout_tab() -> None:
                             time_limit_sec=45.0,
                         )
                         st.session_state["rainout_preview"] = (new_df, rep)
+                        confirm_action("rainout_preview", "Rainout preview complete",
+                                       f"{rep['status']} · {rep['events_moved_count']} future event(s) moved · {rep['teams_affected_count']} team(s) affected", prefix="Last run")
                     except Exception as exc:
                         st.error(f"Rainout re-solve failed: {exc}")
+                        confirm_action("rainout_preview", "Rainout preview failed", str(exc), level="error", prefix="Last run")
 
+        render_action_confirmation("rainout_preview", "rainout_apply")
         if st.session_state.get("rainout_preview") is not None:
             new_df, rep = st.session_state["rainout_preview"]
             st.success(f"Solved ({rep['status']}) in {rep['solve_seconds']:.2f}s")
@@ -4992,6 +5068,7 @@ def _render_rainout_tab() -> None:
                     },
                 )
                 st.success("Applied rescheduled plan!")
+                confirm_action("rainout_apply", "Rescheduled plan applied", f"{rep['events_moved_count']} future event(s) moved.")
                 st.rerun()
     else:
         if (st.button("Find Surgical Makeup Slots", type="primary", **_write_options(message=auth.READ_ONLY_MESSAGE)) and not _read_only()):
@@ -5000,7 +5077,10 @@ def _render_rainout_tab() -> None:
             else:
                 cands = find_surgical_makeups(cfg, sched_df, rained_out_idxs, as_of_date=as_of_d, allow_overflow=allow_flex)
                 st.session_state["surgical_cands"] = cands
+                found_count = sum(1 for candidates in cands.values() if not candidates.empty)
+                confirm_action("rainout_surgical", "Makeup slot search complete", f"Found slots for {found_count} of {len(cands)} event(s).", prefix="Last run")
 
+        render_action_confirmation("rainout_surgical", "rainout_apply")
         if st.session_state.get("surgical_cands"):
             cands = st.session_state["surgical_cands"]
             chosen_moves: Dict[int, Dict[str, Any]] = {}
@@ -5025,6 +5105,7 @@ def _render_rainout_tab() -> None:
                     {"as_of_date": str(as_of_d), "surgical_moves": len(chosen_moves)},
                 )
                 st.success("Surgical makeups applied!")
+                confirm_action("rainout_apply", "Surgical makeups applied", f"{len(chosen_moves)} makeup(s) applied.")
                 st.rerun()
 
     active_rep = (
@@ -5316,9 +5397,11 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                     if b1.button("Load", width="stretch", key="shared_load_btn"):
                         try:
                             _apply_shared_season(sel)
+                            confirm_action("shared_load", "Schedule loaded", str(sel))
                             st.rerun()
                         except (StorageError, Exception) as exc:
                             st.error(f"Load failed: {exc}")
+                            confirm_action("shared_load", "Load failed", str(exc), level="error")
                     if (b2.button(
                         "Make Active",
                         type="primary",
@@ -5328,11 +5411,14 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                     ) and not _read_only()):
                         try:
                             storage.set_active_season_id(sel)
+                            confirm_action("shared_load", "Official schedule set", f"{sel} is now the Prevailing Official Schedule.")
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Could not set active season: {exc}")
+                            confirm_action("shared_load", "Could not set official schedule", str(exc), level="error")
                 else:
                     st.caption("Save a schedule to load or mark it Active.")
+                render_action_confirmation("shared_load")
 
         with c_sav:
             with st.container(border=True, key="builder_saved_save_card"):
@@ -5388,8 +5474,12 @@ def _render_sidebar_shared_seasons(show_divider: bool = True) -> None:
                                 },
                             )
                             st.success(f"Saved shared season '{sid}' (v{meta['version']}).")
+                            confirm_action("shared_save", "Schedule saved",
+                                           f"{sid} · v{meta['version']}" + (" · Prevailing Official Schedule" if make_active else ""))
                         except Exception as exc:
                             st.error(f"Save failed: {exc}")
+                            confirm_action("shared_save", "Save failed", str(exc), level="error")
+                render_action_confirmation("shared_save")
     if show_divider:
         st.divider()
 
@@ -5471,11 +5561,13 @@ def _render_admin_branding_card() -> None:
         if clear_logo:
             storage.save_league_branding(clear_league_logo=True, current_league_name=b["league_name"], updated_by=who)
             _log_audit("branding_updated", "Cleared the League Logo.", {"slot": "league_logo", "mode": "none"})
+            confirm_action("branding", "League Branding", "League Logo cleared.")
             _bump_branding_uploaders()
             st.rerun()
         if clear_icon:
             storage.save_league_branding(clear_corner_icon=True, current_league_name=b["league_name"], updated_by=who)
             _log_audit("branding_updated", "Cleared the upper-left Corner / App Icon.", {"slot": "corner_icon", "mode": "none"})
+            confirm_action("branding", "League Branding", "Upper-left Corner / App Icon cleared.")
             _bump_branding_uploaders()
             st.rerun()
         if save:
@@ -5503,6 +5595,7 @@ def _render_admin_branding_card() -> None:
             )
             _bump_branding_uploaders()
             st.session_state["_branding_flash"] = "League Branding saved."
+            confirm_action("branding", "League Branding saved", str(saved["league_name"]))
             st.rerun()
         if reset:
             previous = storage.reset_league_branding()
@@ -5512,12 +5605,14 @@ def _render_admin_branding_card() -> None:
             _log_audit("branding_updated", "Reset League Branding to the default BLL branding.", {"reset": True})
             _bump_branding_uploaders()
             st.session_state["_branding_flash"] = "League Branding reset to the default BLL branding."
+            confirm_action("branding", "League Branding reset", "Default BLL branding restored.")
             st.rerun()
     except StorageError as exc:
         st.error(str(exc))
     flash = st.session_state.pop("_branding_flash", None)
     if flash:
         st.success(flash)
+    render_action_confirmation("branding")
 
 
 def _render_admin_tab() -> None:
@@ -5579,9 +5674,11 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                         auth.create_user(new_email, new_name, new_pw, new_role)
                         _log_audit("user_managed", f"Added user {auth.normalize_email(new_email)} ({new_role}).", {"op": "add", "target": auth.normalize_email(new_email), "role": new_role})
                         st.success(f"Added {auth.normalize_email(new_email)} as {auth.role_label(new_role)}.")
+                        confirm_action("admin_add_user", "User added", f"{auth.normalize_email(new_email)} · {auth.role_label(new_role)}")
                         st.rerun()
                     except AuthError as exc:
                         st.error(str(exc))
+            render_action_confirmation("admin_add_user")
 
     if not users:
         return
@@ -5597,8 +5694,10 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                         auth.reset_password(target, pw)
                         _log_audit("user_managed", f"Reset password for {target}.", {"op": "reset_password", "target": target})
                         st.success(f"Password reset for {target}.")
+                        confirm_action("admin_reset_password", "Password reset", str(target))
                     except AuthError as exc:
                         st.error(str(exc))
+            render_action_confirmation("admin_reset_password")
 
     with col_toggle:
         with st.container(border=True, key="admin_active_card"):
@@ -5611,9 +5710,11 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                 try:
                     auth.set_user_active(target2, not rec["active"])
                     _log_audit("user_managed", f"Set user {target2} active={not rec['active']}.", {"op": "toggle_active", "target": target2, "active": not rec["active"]})
+                    confirm_action("admin_active_user", "User deactivated" if rec["active"] else "User activated", str(target2))
                     st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
+            render_action_confirmation("admin_active_user")
 
     with col_delete:
         with st.container(border=True, key="admin_delete_card"):
@@ -5625,9 +5726,11 @@ def _render_admin_tab_content(me: Dict[str, Any]) -> None:
                     auth.delete_user(target3)
                     _log_audit("user_managed", f"Removed user {target3}.", {"op": "delete", "target": target3})
                     st.success(f"Removed {target3}.")
+                    confirm_action("admin_remove_user", "User removed", str(target3))
                     st.rerun()
                 except AuthError as exc:
                     st.error(str(exc))
+            render_action_confirmation("admin_remove_user")
 
 
 def _page_icon():
@@ -5692,6 +5795,19 @@ def _inject_home_screen_icon() -> None:
         logging.getLogger(__name__).exception("Could not add Home Screen icon metadata")
 
 
+def _flush_confirmations_after(fn):
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        result = fn(*args, **kwargs)
+        # A rerun interrupts the function before this point, preserving queued toasts.
+        flush_action_toasts()
+        return result
+    return wrapped
+
+
+@_flush_confirmations_after
 def main() -> None:
     st.set_page_config(
         page_title="Little League Scheduling Engine",
