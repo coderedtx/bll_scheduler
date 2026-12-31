@@ -52,6 +52,9 @@ SCRIM_BEFORE_PRACTICE = "place_scrimmages_before_practices"
 MAX_ACTIVITIES = "max_activities_per_week"
 WEEKNIGHT = "weeknight_assignment"
 GAME_FIELD_ORDER = "game_field_overflow_order"
+PRACTICE_FIELD_ORDER = "practice_field_overflow_order"
+PREFERRED_LAST_PRACTICE = "preferred_last_practice_date"
+PREFERRED_WINDOW_DAYS = "preferred_allowed_days_in_window"
 FIELD_MIN = "min_games_at_field"
 SATURDAY = "saturday_arrangement"
 LAST_EVENT = "last_event_is_game"
@@ -78,6 +81,9 @@ RULE_LABELS: Dict[str, str] = {
     MAX_ACTIVITIES: "Max activities (games + practices) per team per week",
     WEEKNIGHT: "Weeknight assignment",
     GAME_FIELD_ORDER: "Game-field overflow order",
+    PRACTICE_FIELD_ORDER: "Practice-field overflow order",
+    PREFERRED_LAST_PRACTICE: "Preferred last practice date",
+    PREFERRED_WINDOW_DAYS: "Preferred allowed days in window",
     FIELD_MIN: "Minimum games per team at a named field",
     SATURDAY: "Saturday field/time arrangement",
     LAST_EVENT: "Last event of season must be a game",
@@ -105,6 +111,14 @@ _RULE_PATTERNS: List[Tuple[str, Tuple[str, ...]]] = [
     (GAME_FIELD_ORDER, ("game-field", "overflow")),
     (GAME_FIELD_ORDER, ("game field", "overflow")),
     (GAME_FIELD_ORDER, ("game-field", "order")),
+    (PRACTICE_FIELD_ORDER, ("practice-field", "order")),
+    (PRACTICE_FIELD_ORDER, ("practice field", "order")),
+    (PRACTICE_FIELD_ORDER, ("practice-field", "overflow", "order")),
+    (PRACTICE_FIELD_ORDER, ("practice field", "overflow", "order")),
+    (PREFERRED_LAST_PRACTICE, ("preferred", "last practice")),
+    (PREFERRED_LAST_PRACTICE, ("last practice", "date")),
+    (PREFERRED_WINDOW_DAYS, ("preferred", "allowed days")),
+    (PREFERRED_WINDOW_DAYS, ("allowed days", "window")),
     (PRACTICE_TIMES, ("practice", "start time")),
     (PRACTICE_DURATION, ("practice", "length")),
     (PRACTICE_DURATION, ("event length",)),
@@ -161,10 +175,13 @@ ENFORCEMENT: Dict[str, str] = {
     MAX_ACTIVITIES: "Enforced: caps games + practices per team per ISO week for that league.",
     WEEKNIGHT: "Enforced: both Fixed (one weeknight all season) and Rotate (N of listed nights per week) modes, respecting Counts (Games only vs All activities). Hard when Priority is Must, otherwise a soft penalty.",
     GAME_FIELD_ORDER: "Enforced: ordered game fields per league (fields beyond primary become overflow game fields used only when earlier fields are full; also counted in capacity check and validator).",
+    PRACTICE_FIELD_ORDER: "Enforced: sets primary practice fields (Field column) and overflow practice fields (Setting / Min column, or None for no overflow).",
+    PREFERRED_LAST_PRACTICE: "Enforced: avoids practices after the cutoff date when solvable (hard if Must, soft/flex penalty otherwise so required practices are never sacrificed).",
+    PREFERRED_WINDOW_DAYS: "Enforced: restricts a league to Allowed Nights inside Window Start..Window End (hard if Must, soft/flex penalty otherwise).",
     FIELD_MIN: "Enforced: solver places at least Min games per team at the named field using the fallback order (weeknight at field without costing home leagues games -> Saturday at field -> overflow fallback field), and checked by the capacity check.",
     SATURDAY: "Enforced: when toggled Yes with two leagues and two shared fields, assigns each league its own field per Saturday (hard when Must, soft penalty otherwise). With Window Start / Window End, the first league uses the first field and the second league uses the second field during those inclusive dates.",
     LAST_EVENT: "Enforced as a soft rule (same switch as 'Soft Rule: Last Event Must Be a Game').",
-    BYE_PRACTICE: "Read but not yet enforced (default No).",
+    BYE_PRACTICE: "Enforced: when Yes, encourages (or requires if Must) a Saturday practice slot for any team with a Saturday bye on a game day (solo allowed on Saturday).",
     COACH: "Enforced as a soft rule; No turns off multi-team coach overlap avoidance.",
     OVERFLOW_PRAC: "Enforced: No stops that league from using its overflow practice fields.",
     PRACTICE_ONLY_NIGHTS: "Yes matches current behavior (practice-only blackouts apply only to the listed leagues). No is read but not yet enforced.",
@@ -286,6 +303,12 @@ class SoftFlexRule:
     window_start: str = ""         # inclusive ISO date; blank = season start
     window_end: str = ""           # inclusive ISO date; blank = season end
 
+    def __post_init__(self) -> None:
+        if self.rule == PREFERRED_LAST_PRACTICE and self.setting_min:
+            norm = _window_text(self.setting_min)
+            if norm:
+                self.setting_min = norm
+
     @property
     def has_window(self) -> bool:
         return bool(self.window_start or self.window_end)
@@ -310,7 +333,8 @@ class SoftFlexRule:
         return bool(
             self.setting_min or self.target is not None or self.max_value is not None
             or self.mode_toggle or self.allowed_nights or self.nights_per_week is not None
-            or (self.rule == FIELD_MIN and self.field_name)
+            or (self.rule in {FIELD_MIN, PRACTICE_FIELD_ORDER} and self.field_name)
+            or (self.rule == PREFERRED_LAST_PRACTICE and self.window_end)
         )
 
     @property
@@ -371,7 +395,7 @@ class SoftFlexRule:
             label=str(d.get("label") or ""),
             league=str(d.get("league") or "All"),
             field_name=str(d.get("field_name") or ""),
-            setting_min=str(d.get("setting_min") or ""),
+            setting_min=(_window_text(d.get("setting_min")) or str(d.get("setting_min") or "")) if str(d.get("rule") or "") == PREFERRED_LAST_PRACTICE else str(d.get("setting_min") or ""),
             min_value=d.get("min_value"),
             target=d.get("target"),
             max_value=d.get("max_value"),
@@ -647,6 +671,56 @@ def overflow_practice_allowed(config: Any, div_code: str) -> bool:
     return bool(r.toggle)
 
 
+def practice_field_order_for(config: Any, div_code: str) -> Tuple[Optional[List[str]], Optional[List[str]]]:
+    r = find_rule(config, PRACTICE_FIELD_ORDER, div_code)
+    if r is None:
+        return None, None
+    prim: Optional[List[str]] = None
+    ov: Optional[List[str]] = None
+    if r.field_name:
+        prim = [f.strip() for f in re.split(r"[,;]+", r.field_name) if f.strip()]
+    if r.setting_min:
+        s = r.setting_min.strip()
+        if s.lower() in {"none", "off", "-"}:
+            ov = []
+        else:
+            ov = [f.strip() for f in re.split(r"[,;]+", s) if f.strip()]
+    return prim, ov
+
+
+def bye_practice_rule_for(config: Any, div_code: str) -> Optional[SoftFlexRule]:
+    r = find_rule(config, BYE_PRACTICE, div_code)
+    if r is None or r.toggle is not True:
+        return None
+    return r
+
+
+def preferred_last_practice_for(config: Any, div_code: str) -> Optional[Tuple[_date, str]]:
+    r = find_rule(config, PREFERRED_LAST_PRACTICE, div_code)
+    if r is None:
+        return None
+    raw = r.window_end or r.setting_min
+    if not raw:
+        return None
+    from .config import parse_optional_date
+    d = parse_optional_date(raw)
+    if d is None:
+        return None
+    return d, (r.priority or "Strongly prefer")
+
+
+def preferred_window_days_rules_for(config: Any, div_code: str) -> List[SoftFlexRule]:
+    out: List[SoftFlexRule] = []
+    for r in _rules(config):
+        if r.rule != PREFERRED_WINDOW_DAYS or not r.is_set:
+            continue
+        if not r.applies_to(div_code):
+            continue
+        if r.allowed_nights and (r.window_start or r.window_end):
+            out.append(r)
+    return out
+
+
 def opening_day_allows_practices(config: Any, div_code: str) -> bool:
     r = find_rule(config, OPENING_DAY, div_code)
     return r is not None and r.toggle is False
@@ -796,6 +870,11 @@ def apply_soft_flex_rules(config: Any) -> Any:
                 if f.lower() not in existing_primary and f.lower() not in existing_ov:
                     div.overflow_game_fields.append(f)
                     existing_ov.add(f.lower())
+        p_prim, p_ov = practice_field_order_for(config, div.code)
+        if p_prim is not None:
+            div.practice_fields = list(p_prim)
+        if p_ov is not None:
+            div.overflow_practice_fields = list(p_ov)
 
     le = find_rule(config, LAST_EVENT)
     if le is not None and le.toggle is not None:
@@ -862,8 +941,8 @@ def validate_soft_flex_rules(config: Any) -> List[str]:
                     errors.append(f"{where}: {name} must be a date, for example 2027-03-27 (got {val!r}).")
             if parsed[0] and parsed[1] and parsed[0] > parsed[1]:
                 errors.append(f"{where}: Window Start ({r.window_start}) is after Window End ({r.window_end}).")
-            if r.rule != SATURDAY:
-                errors.append(f"{where}: Window Start / Window End apply to Saturday field/time arrangement rows only.")
+            if r.rule not in {SATURDAY, PREFERRED_LAST_PRACTICE, PREFERRED_WINDOW_DAYS}:
+                errors.append(f"{where}: Window Start / Window End apply to Saturday arrangement or date-window flex rules only.")
     windowed = [(r, t) for r, t in saturday_split_entries(config) if r.has_window]
     for i, (r1, t1) in enumerate(windowed):
         for r2, t2 in windowed[i + 1:]:

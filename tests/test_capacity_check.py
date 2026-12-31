@@ -78,8 +78,9 @@ def test_spring_2027_runtime_under_5s_and_flags_known_tight_spots():
     rl = report.division_details["RL"]
     assert rl["inseason_practice_target"] == 10
     assert rl["official_games"] == 10
-    assert any(
-        f.severity == "Impossible" and f.scope == "RL" and "7 days" in f.message
+    # Dec 30, 2026 final: Rookie weekday games allowed from 3/29, so RL 10 games/10 practices is feasible (Tight, not Impossible).
+    assert not any(
+        f.severity == "Impossible" and f.scope == "RL"
         for f in report.findings
     )
     assert not any(

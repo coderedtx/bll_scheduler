@@ -41,6 +41,7 @@ from .config import (
     DivisionConfig,
     SeasonConfig,
     format_time_str,
+    parse_optional_date,
     parse_overflow_field_spec,
     time_to_minutes,
     get_min_game_spacing_minutes,
@@ -1687,7 +1688,11 @@ def generate_schedule(
                     # Fields flagged Prefer Solo Practices may host a 1-team practice even when
                     # the division otherwise requires paired practices (permission only, never forced).
                     prefer_solo_here = field_prefers_solo_practices(config, ps["field"])
-                    if allow_solo or prefer_solo_here:
+                    bye_sat_solo = False
+                    if ps["date"].weekday() == 5 and getattr(config, "soft_flex_rules", None):
+                        from .soft_flex import bye_practice_rule_for
+                        bye_sat_solo = bye_practice_rule_for(config, code) is not None
+                    if allow_solo or prefer_solo_here or bye_sat_solo:
                         # 0, 1, or 2 teams may share a practice slot
                         model.Add(sum(slot_tvs) >= occ)
                         model.Add(sum(slot_tvs) <= 2 * occ)
@@ -1822,16 +1827,34 @@ def generate_schedule(
                             if win_pvars:
                                 model.Add(sum(win_pvars) <= max(0, len(win_pdates) - int(sr_rule.count)))
 
-                    # Required max touches (games + practices) per team per ISO week, per division
+                    # Required max touches (games + practices + locked scrimmages/special games) per team per ISO week
                     touches = div_map[code].max_touches_per_week
                     if touches is not None:
                         by_week: Dict[Tuple[int, int], List[cp_model.IntVar]] = defaultdict(list)
                         fg_by_week: Dict[Tuple[int, int], int] = defaultdict(int)
+                        ext_counted: Set[date] = set()
+                        for ext_r in (locked_external_rows or []):
+                            if str(ext_r.get("League") or "").strip() != code:
+                                continue
+                            ext_h = str(ext_r.get("Home") or "").strip()
+                            ext_a = str(ext_r.get("Away") or "").strip()
+                            if t == ext_h or t == ext_a:
+                                ext_dt = parse_optional_date(ext_r.get("Date"))
+                                if ext_dt is not None and ext_dt not in ext_counted:
+                                    ext_counted.add(ext_dt)
+                                    e_iso = ext_dt.isocalendar()
+                                    fg_by_week[(e_iso[0], e_iso[1])] += 1
+                        if not locked_external_rows:
+                            for se_p in config.active_special_events_for(code):
+                                if se_p.event_type == "Exhibition" or (se_p.event_type == "Game" and not se_p.counts_toward_standings):
+                                    se_iso = se_p.start_date.isocalendar()
+                                    fg_by_week[(se_iso[0], se_iso[1])] += 1
                         for dt in all_event_dates:
                             iso = dt.isocalendar()
                             wk = (iso[0], iso[1])
                             if dt in fg_tdates:
-                                fg_by_week[wk] += 1
+                                if dt not in ext_counted:
+                                    fg_by_week[wk] += 1
                             else:
                                 by_week[wk].extend(ctx["team_date_game_vars"].get((code, t, dt), []))
                             by_week[wk].extend(team_date_prac_vars.get((t, dt), []))
@@ -1889,6 +1912,11 @@ def generate_schedule(
                         for dt_w in fixed_team_game_dates.get((code_w, team_w), set()):
                             iso_w = dt_w.isocalendar()
                             fixed_w[(iso_w[0], iso_w[1])] += 1
+                    # Reserve 1 touch in ISO weeks containing a non-standing special game/exhibition for this league
+                    for se_w in config.active_special_events_for(code_w):
+                        if se_w.event_type == "Exhibition" or (se_w.event_type == "Game" and not se_w.counts_toward_standings):
+                            se_iso = se_w.start_date.isocalendar()
+                            fixed_w[(se_iso[0], se_iso[1])] += 1
                     for wk_w, vars_w in weeks_w.items():
                         if vars_w:
                             model.Add(sum(vars_w) <= max(0, int(touches_w) - fixed_w[wk_w]))
@@ -2050,6 +2078,11 @@ def generate_schedule(
                 if c.get("saturday_window_practice_penalties"):
                     # Prefer the assigned Saturday field without giving up required practices.
                     p_expr -= 3 * sum(c["saturday_window_practice_penalties"])
+                if c.get("soft_flex_date_penalties"):
+                    # Honor flex date/window rules whenever achievable without sacrificing practices.
+                    p_expr -= 3 * sum(c["soft_flex_date_penalties"])
+                if c.get("bye_practice_miss_vars"):
+                    p_expr -= 4 * sum(c["bye_practice_miss_vars"])
             else:
                 p_expr = sum(c["in_prac_count"].values()) + sum(c["pre_prac_count"].values())
             m.Maximize(p_expr)
@@ -2384,6 +2417,8 @@ def generate_schedule(
             - (_w["coach"] * sum(coach_conflict_vars) if coach_conflict_vars else 0)
             - (_w["prefer_solo"] * sum(c["prefer_solo_shared_vars"]) if c.get("prefer_solo_shared_vars") else 0)
             - (200 * sum(c["soft_flex_penalty_vars"]) if c.get("soft_flex_penalty_vars") else 0)
+            - (300 * sum(c["soft_flex_date_penalties"]) if c.get("soft_flex_date_penalties") else 0)
+            - (180 * sum(c["bye_practice_miss_vars"]) if c.get("bye_practice_miss_vars") else 0)
             - (120 * sum(c["sat_split_penalties"]) if c.get("sat_split_penalties") else 0)
             - (500 * sum(c["field_min_shortfall_vars"]) if c.get("field_min_shortfall_vars") else 0)
             - (sum(c["field_min_extra_penalties"]) if c.get("field_min_extra_penalties") else 0)
@@ -2917,6 +2952,102 @@ def _add_soft_flex_constraints(
                         viol = model.NewBoolVar(f"ssv0_{_safe_name(la)}_{dt.isoformat()}_{k}")
                         model.Add(viol >= v - (1 - assign_1))
                         sat_penalties.append(50 * viol)
+
+
+    # --- 4. Bye-team practice on Saturday game days (generic, soft/flex or hard) ---
+    if include_practices:
+        from .soft_flex import (
+            bye_practice_rule_for,
+            preferred_last_practice_for,
+            preferred_window_days_rules_for,
+        )
+        bye_miss_vars: List[Any] = ctx.setdefault("bye_practice_miss_vars", [])
+        date_penalties: List[Any] = ctx.setdefault("soft_flex_date_penalties", [])
+
+        for code, d in div_map.items():
+            safe = _safe_name(code)
+            teams = d.teams
+            tdp = prac_by_div.get(code) or {}
+            br = bye_practice_rule_for(config, code)
+            if br is not None and tdp:
+                hard_bye = (br.priority == "Must")
+                sat_prac_dates = sorted({dt for (_t, dt) in tdp.keys() if dt.weekday() == 5})
+                for dt in sat_prac_dates:
+                    if fixed_games is not None:
+                        playing = {t for t in teams if dt in fixed_team_game_dates.get((code, t), set())}
+                        if len(playing) < 2:
+                            continue
+                        for t in teams:
+                            if t in playing:
+                                continue
+                            p_vars = list(tdp.get((t, dt), []))
+                            if not p_vars:
+                                continue
+                            if hard_bye:
+                                model.Add(sum(p_vars) >= 1)
+                            else:
+                                miss = model.NewBoolVar(f"byemiss_{safe}_{_safe_name(t)}_{dt.isoformat()}")
+                                model.Add(sum(p_vars) + miss >= 1)
+                                bye_miss_vars.append(miss)
+                    else:
+                        all_g = []
+                        for t in teams:
+                            all_g.extend(ctx["team_date_game_vars"].get((code, t, dt), []))
+                        if not all_g:
+                            continue
+                        div_plays = model.NewBoolVar(f"byediv_{safe}_{dt.isoformat()}")
+                        model.AddMaxEquality(div_plays, all_g)
+                        for t in teams:
+                            p_vars = list(tdp.get((t, dt), []))
+                            if not p_vars:
+                                continue
+                            g_vars = list(ctx["team_date_game_vars"].get((code, t, dt), []))
+                            if hard_bye:
+                                model.Add(sum(g_vars) + sum(p_vars) >= div_plays)
+                            else:
+                                miss = model.NewBoolVar(f"byemiss_{safe}_{_safe_name(t)}_{dt.isoformat()}")
+                                model.Add(sum(g_vars) + sum(p_vars) + miss >= div_plays)
+                                bye_miss_vars.append(miss)
+
+            # --- 5. Preferred last practice date (FLEX rule) ---
+            plp = preferred_last_practice_for(config, code)
+            if plp is not None and tdp:
+                cutoff_dt, plp_prio = plp
+                hard_plp = (plp_prio == "Must")
+                for (t, dt), p_vars in tdp.items():
+                    if dt > cutoff_dt and p_vars:
+                        if hard_plp:
+                            model.Add(sum(p_vars) == 0)
+                        else:
+                            date_penalties.extend(p_vars)
+
+    # --- 6. Preferred allowed days in date window (FLEX rule; applies to games & practices) ---
+    from .soft_flex import preferred_window_days_rules_for as _pwr_for
+    _dp: List[Any] = ctx.setdefault("soft_flex_date_penalties", [])
+    for code, d in div_map.items():
+        tdp = prac_by_div.get(code) or {}
+        for pwr in _pwr_for(config, code):
+            allowed_set = set(pwr.allowed_nights)
+            hard_pwr = (pwr.priority == "Must")
+            c_scope = pwr.counts or "All activities"
+            u_games = (c_scope != "Practices only")
+            u_pracs = (c_scope != "Games only") and include_practices
+            w_start = date.fromisoformat(pwr.window_start) if pwr.window_start else date.min
+            w_end = date.fromisoformat(pwr.window_end) if pwr.window_end else date.max
+            if u_pracs and tdp:
+                for (t, dt), p_vars in tdp.items():
+                    if w_start <= dt <= w_end and dt.weekday() not in allowed_set and p_vars:
+                        if hard_pwr:
+                            model.Add(sum(p_vars) == 0)
+                        else:
+                            _dp.extend(p_vars)
+            if u_games and fixed_games is None:
+                for (c2, t, dt), g_vars in ctx["team_date_game_vars"].items():
+                    if c2 == code and w_start <= dt <= w_end and dt.weekday() not in allowed_set and g_vars:
+                        if hard_pwr:
+                            model.Add(sum(g_vars) == 0)
+                        else:
+                            _dp.extend(g_vars)
 
 
 def _yes(raw: Any) -> bool:

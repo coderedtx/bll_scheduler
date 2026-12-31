@@ -67,7 +67,7 @@ def test_spring_values_loaded():
     rl_wn = weeknight_rule_for(cfg, "RL")
     assert rl_wn is not None and rl_wn.mode_toggle.lower().startswith("fixed")
     assert rl_wn.allowed_nights == [1, 3] and rl_wn.nights_per_week == 1
-    assert rl_wn.counts == "All activities" and rl_wn.priority == "Strongly prefer"
+    assert rl_wn.counts == "Practices only" and rl_wn.priority == "Strongly prefer"
     assert tx.counts == "Games only"
     assert dm["AL"].overflow_game_fields == ["Bayland 1"]
     assert dm["TB-MW"].overflow_game_fields == ["Fox", "Kindle"]
@@ -161,7 +161,7 @@ def test_v3_per_league_times_durations_and_override_dates():
     dm = cfg.division_map()
     assert dm["AL"].practice_times == ["5:30pm", "7:00pm"]
     assert dm["AL"].practice_duration_min == 90 and dm["AL"].game_duration_min == 120
-    assert dm["NL"].games_start == date(2027, 2, 16)
+    assert dm["NL"].games_start == date(2027, 2, 13)
     assert dm["RL"].practice_times == ["5:00pm", "6:20pm"]
     assert dm["RL"].practice_duration_min == 70 and dm["RL"].game_duration_min == 70
     assert dm["RL"].games_start == date(2027, 2, 13)
