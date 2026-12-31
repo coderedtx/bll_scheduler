@@ -278,7 +278,7 @@ def blackout_rules_to_holidays(
 
     if spring_break_start and spring_break_end and spring_break_start <= spring_break_end:
         already_has_sb = any(
-            "spring break" in e.name.lower()
+            ("spring break" in e.name.lower() and not any(t in e.name.lower() for t in ("post-spring break", "pre-spring break", "post spring break", "pre spring break", "after spring break", "before spring break")))
             or (e.start_date <= spring_break_start and (e.end_date or e.start_date) >= spring_break_end)
             for e in entries
         )

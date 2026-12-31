@@ -2536,13 +2536,158 @@ def _render_download_template_panel() -> None:
                 st.error(f"Archive failed: {exc}")
 
 
+_SEASON_INPUT_RESET_PREFIXES = ("si_", "season_inputs_", "rice_day_", "autofit_", "rm_coach_")
+_SEASON_INPUT_RESET_KEYS = (
+    "new_coach_name_input",
+    "new_coach_teams_input",
+    "save_coach_btn",
+    "suggest_holidays_btn",
+    "inputs_capacity_btn",
+    "capacity_report_inputs",
+)
+_SEASON_INPUT_KEEP_KEYS = {"season_inputs_xlsx_uploader"}
+
+
+def _season_input_discovered_keys() -> tuple:
+    """Find widget keys declared by the Season Inputs renderers, including future fields."""
+    import ast
+    import inspect
+    import textwrap
+
+    exact, prefixes = set(), set()
+    editable = {
+        "text_input", "number_input", "date_input", "time_input", "checkbox", "toggle",
+        "radio", "selectbox", "multiselect", "slider", "select_slider", "text_area",
+        "color_picker", "data_editor", "_season_input_editor", "pills", "segmented_control",
+        "button", "file_uploader",
+    }
+    for name in ("_render_season_inputs_tab", "_render_autofit_panel"):
+        fn = globals().get(name)
+        if fn is None:
+            continue
+        try:
+            fn = inspect.unwrap(fn)
+            tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        except (OSError, TypeError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            call = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if call not in editable:
+                continue
+            for kw in node.keywords:
+                if kw.arg != "key":
+                    continue
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    exact.add(kw.value.value)
+                elif isinstance(kw.value, ast.JoinedStr) and kw.value.values:
+                    first = kw.value.values[0]
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value:
+                        prefixes.add(first.value)
+    return tuple(sorted(exact)), tuple(sorted(prefixes))
+
+
+def _reset_season_input_widgets() -> List[str]:
+    """Discard Season Inputs widget state so every field reloads from the active config."""
+    discovered, discovered_prefixes = _season_input_discovered_keys()
+    exact = set(_SEASON_INPUT_RESET_KEYS) | set(discovered)
+    prefixes = _SEASON_INPUT_RESET_PREFIXES + discovered_prefixes
+    removed = []
+    for key in list(st.session_state.keys()):
+        if not isinstance(key, str) or key in _SEASON_INPUT_KEEP_KEYS:
+            continue
+        if key in exact or key.startswith(prefixes):
+            del st.session_state[key]
+            removed.append(key)
+    return removed
+
+
+def _activate_season_config(
+    config: SeasonConfig,
+    *,
+    source: str,
+    action: str,
+    summary: str,
+    extra_audit: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Make a configuration active and record its changes, for both uploads and manual edits."""
+    previous = st.session_state.get("season_config")
+    diff = audit.diff_configs(previous, config) if previous is not None else {}
+    if action == "config_updated":
+        _sync_branding_league_name(config.league_name, _current_branding()["league_name"])
+    else:
+        _sync_branding_league_name(config.league_name, str(getattr(previous, "league_name", "") or ""))
+    st.session_state["season_config"] = config
+    st.session_state["config_source"] = source
+    if action == "config_updated":
+        _log_audit(action, summary, diff)
+    else:
+        _log_audit(action, summary, extra_audit or {})
+        _log_audit("config_updated", f"Applied uploaded Season Inputs for {config.season_label}.", diff)
+
+
+def _upload_date(value: Any) -> str:
+    if isinstance(value, date):
+        return f"{value.month}/{value.day}/{value.year}"
+    return "—"
+
+
+def _render_upload_confirmation() -> None:
+    info = st.session_state.get("_season_upload_confirmation")
+    if not info:
+        return
+    if st.session_state.pop("_season_upload_toast", False):
+        st.toast(f"Config uploaded and applied: {info['season_label']}", icon="✅")
+
+    e = lambda v: html.escape(str(v), quote=True)
+    color = str(_current_branding().get("brand_color") or "#ED2D3A")
+    import re
+    if not re.fullmatch(r"#[0-9A-Fa-f]{3}(?:[0-9A-Fa-f]{3})?", color):
+        color = "#ED2D3A"
+    warning_html = ""
+    if info.get("warnings"):
+        items = "".join(f"<li>{e(w)}</li>" for w in info["warnings"])
+        warning_html = f'<div class="bll-upload-confirm-warning"><b>Warning:</b> some fields were not mapped.<ul>{items}</ul></div>'
+    st.markdown(
+        f"""<style>
+html body .st-key-season_inputs_scope .bll-upload-confirm {{
+ border: 1px solid {color}; border-left: 4px solid {color}; border-radius: 8px;
+ background: #FFF5F5; color: #1f1f1f; padding: 9px 12px; margin: 6px 0 0;
+ font-size: .84rem; line-height: 1.4; overflow-wrap: anywhere;
+}}
+html body .st-key-season_inputs_scope .bll-upload-confirm * {{ line-height: 1.4; }}
+html body .st-key-season_inputs_scope .bll-upload-confirm .bll-upload-confirm-title {{
+ font-family: 'Oswald', 'Arial Narrow', sans-serif; font-size: 1.02rem; font-weight: 500;
+ letter-spacing: .02em; color: #1f1f1f; margin: 0 0 4px;
+}}
+html body .st-key-season_inputs_scope .bll-upload-confirm div {{ margin: 0; }}
+html body .st-key-season_inputs_scope .bll-upload-confirm .bll-upload-confirm-meta {{ color: #555; font-size: .78rem; margin-top: 2px; }}
+html body .st-key-season_inputs_scope .bll-upload-confirm-warning {{
+ border-top: 1px solid #E8B8BC; margin-top: 6px !important; padding-top: 5px; color: #7a4b00; font-size: .79rem;
+}}
+html body .st-key-season_inputs_scope .bll-upload-confirm-warning ul {{ margin: 0; padding-left: 18px; }}
+html body .st-key-season_inputs_scope .bll-upload-confirm-warning li {{ margin: 0; padding: 0; }}
+</style>
+<div class="bll-upload-confirm" role="status">
+<div class="bll-upload-confirm-title">✓ Config uploaded and applied</div>
+<div><b>{e(info['filename'])}</b></div>
+<div><b>{e(info['season_label'])}</b> · {e(info['divisions'])} divisions · {e(info['teams'])} teams · {e(info['soft_flex'])} Soft &amp; Flex rules on</div>
+<div>Practice start <b>{e(info['practice_start'])}</b> · Games start <b>{e(info['games_start'])}</b> · Last game <b>{e(info['last_game'])}</b></div>
+<div class="bll-upload-confirm-meta">Uploaded {e(info['uploaded_at'])}. Values are now shown in the fields below.</div>
+{warning_html}
+</div>""",
+        unsafe_allow_html=True,
+    )
+
+
 def _render_load_season_config_panel() -> None:
     """Season configuration uploader (.xlsx or .csv) (lives on Season Inputs tab)."""
     from bll_scheduler.config import load_config_from_csv_bytes
 
     st.subheader("Load Season Config")
     st.markdown(
-        "<div class='bll-sidebar-note'>Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv).</div>",
+        "<div class='bll-sidebar-note'>Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv). Uploading applies the file automatically.</div>",
         unsafe_allow_html=True,
     )
     uploaded = st.file_uploader(
@@ -2555,27 +2700,52 @@ def _render_load_season_config_panel() -> None:
         file_key = f"{uploaded.name}:{uploaded.size}"
         if st.session_state.get("_last_upload_key") != file_key:
             try:
+                from datetime import timezone
+                from bll_scheduler.config_upload_report import enabled_soft_flex_count, upload_warnings
+
                 if str(uploaded.name).lower().endswith(".csv"):
                     loaded = load_config_from_csv_bytes(uploaded.getvalue(), source_name=uploaded.name)
                 else:
                     loaded = load_from_workbook(uploaded)
-                _prev_cfg = st.session_state.get("season_config")
-                _sync_branding_league_name(loaded.league_name, str(getattr(_prev_cfg, "league_name", "") or ""))
-                st.session_state["season_config"] = loaded
-                st.session_state["config_source"] = f"Uploaded: {uploaded.name}"
+                loaded.validate_or_raise()
+                try:
+                    warnings = upload_warnings(uploaded.getvalue(), str(uploaded.name))
+                except Exception:
+                    logging.getLogger(__name__).exception("Could not check uploaded configuration for ignored fields")
+                    warnings = ["Could not check the file for ignored or unmapped fields."]
+
+                _activate_season_config(
+                    loaded,
+                    source=f"Uploaded: {uploaded.name}",
+                    action="workbook_uploaded",
+                    summary=f"Uploaded and applied workbook '{uploaded.name}' ({loaded.season_label}, {len(loaded.divisions)} divisions).",
+                    extra_audit={"filename": uploaded.name, "season_label": loaded.season_label, "divisions": len(loaded.divisions)},
+                )
                 st.session_state["_last_upload_key"] = file_key
                 st.session_state["schedule_df"] = None
                 st.session_state["solve_result"] = None
                 st.session_state["rainout_preview"] = None
-                _log_audit(
-                    "workbook_uploaded",
-                    f"Uploaded workbook '{uploaded.name}' ({loaded.season_label}, {len(loaded.divisions)} divisions).",
-                    {"filename": uploaded.name, "season_label": loaded.season_label, "divisions": len(loaded.divisions)},
-                )
-                st.success(f"Loaded {loaded.season_label} ({len(loaded.divisions)} divisions)")
+                st.session_state["surgical_cands"] = None
+                st.session_state.pop("capacity_report_manual", None)
+                _reset_season_input_widgets()
+                st.session_state["_season_upload_reset_pending"] = True
+                st.session_state["_season_upload_confirmation"] = {
+                    "filename": str(uploaded.name),
+                    "season_label": loaded.season_label,
+                    "divisions": len(loaded.divisions),
+                    "teams": sum(len(d.teams) for d in loaded.divisions),
+                    "practice_start": _upload_date(loaded.practice_start),
+                    "games_start": _upload_date(loaded.games_start),
+                    "last_game": _upload_date(loaded.last_game),
+                    "soft_flex": enabled_soft_flex_count(loaded),
+                    "uploaded_at": audit.format_central_prevailing_time(datetime.now(timezone.utc)),
+                    "warnings": warnings,
+                }
+                st.session_state["_season_upload_toast"] = True
                 st.rerun()
             except Exception as exc:
                 st.error(f"Workbook load failed: {exc}")
+    _render_upload_confirmation()
 
 
 @st.cache_data(show_spinner=False)
@@ -3399,8 +3569,68 @@ def _season_inputs_scope(fn):
     @wraps(fn)
     def wrapped():
         with st.container(key="season_inputs_scope"):
-            return fn()
+            with _force_season_input_defaults():
+                return fn()
     return wrapped
+
+
+def _force_season_input_defaults():
+    """Discard browser-retained values on the first render after a successful upload.
+
+    The browser can resend previous widget values with a rerun, even after their keys
+    were deleted. Reset each Season Inputs widget at registration and notify the
+    frontend of its new default. Only the Season Inputs render is affected.
+    """
+    from contextlib import contextmanager
+    from dataclasses import replace
+    from functools import wraps
+    import contextvars
+    from streamlit.runtime.state.session_state import SessionState
+
+    state = getattr(SessionState, "_bll_season_reset_state", None)
+    if state is None:
+        var = contextvars.ContextVar("bll_season_reset", default=None)
+        original = SessionState.register_widget
+
+        @wraps(original)
+        def register_widget(self, metadata, user_key):
+            active = var.get()
+            if (
+                active is None
+                or user_key in _SEASON_INPUT_KEEP_KEYS
+                or user_key == "season_template_choice"
+                or metadata.value_type in ("trigger_value", "file_uploader_state_value")
+            ):
+                return original(self, metadata, user_key)
+
+            widget_id = metadata.id
+            for store in (self._new_widget_state, self._old_state):
+                for k in (widget_id, user_key):
+                    if k is not None and k in store:
+                        del store[k]
+            if user_key is not None and user_key in self._new_session_state:
+                del self._new_session_state[user_key]
+            result = original(self, metadata, user_key)
+            return replace(result, value_changed=True)
+
+        SessionState.register_widget = register_widget
+        SessionState._bll_season_reset_state = {"var": var}
+        state = SessionState._bll_season_reset_state
+
+    @contextmanager
+    def context():
+        if not st.session_state.pop("_season_upload_reset_pending", False):
+            yield
+            return
+
+        _reset_season_input_widgets()
+        token = state["var"].set(True)
+        try:
+            yield
+        finally:
+            state["var"].reset(token)
+
+    return context()
 
 
 @_season_inputs_scope
@@ -3438,8 +3668,8 @@ def _render_season_inputs_tab() -> None:
     with st.expander("1. Season Name & Dates", expanded=True):
         c1, c2 = st.columns([1, 1])
         _branding_name = _current_branding()["league_name"]
-        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name, disabled=_read_only())
-        season_label = c2.text_input("Season Label", value=cfg.season_label, disabled=_read_only())
+        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name, key="si_league_name", disabled=_read_only())
+        season_label = c2.text_input("Season Label", value=cfg.season_label, key="si_season_label", disabled=_read_only())
         primary_color = cfg.primary_color
 
         d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.35, 1.45], vertical_alignment="bottom")
@@ -3906,6 +4136,17 @@ def _render_season_inputs_tab() -> None:
             return [x.strip() for x in s.split(",") if x.strip()]
 
         new_divs: List[DivisionConfig] = []
+        _preserved_division_settings = {}
+        for _d in cfg.divisions:
+            _preserved_division_settings[_d.code] = {
+                "practice_times": list(_d.practice_times),
+                "flex_practice_duration_min": _d.flex_practice_duration_min,
+                "practice_start": _d.practice_start,
+                "practice_only_end": _d.practice_only_end,
+                "games_start": _d.games_start,
+                "last_game": _d.last_game,
+                "last_practice": _d.last_practice,
+            }
         for _, r in edited_divs_df.iterrows():
             code = str(r.get("Code", "") or "").strip()
             if not code or code.lower() == "nan":
@@ -3930,6 +4171,7 @@ def _render_season_inputs_tab() -> None:
                 allow_solo_practices=bool(r.get("Solo Practices", False)),
                 max_consecutive_practices=int(r.get("Max Consec Practices", 3)),
                 max_touches_per_week=parse_max_touches(touch_inputs.get(code)),
+                **_preserved_division_settings.get(code, {}),
             ))
 
         new_field_rules: List[FieldRule] = []
@@ -4106,20 +4348,130 @@ def _render_season_inputs_tab() -> None:
             sync_legacy_touch_rules(edited_cfg)
         return _apply_edited_soft_flex(cfg, edited_cfg)
 
+    def _normalize_input(value: Any) -> Any:
+        import math
+        if value is None:
+            return ""
+        if isinstance(value, (list, tuple)):
+            return tuple(_normalize_input(v) for v in value)
+        try:
+            missing = pd.isna(value)
+            if isinstance(missing, bool) or getattr(missing, "shape", None) == ():
+                if bool(missing):
+                    return ""
+        except (TypeError, ValueError):
+            pass
+        if isinstance(value, (date, datetime)):
+            return value.strftime("%Y-%m-%d")
+        if isinstance(value, float):
+            if math.isfinite(value) and value.is_integer():
+                return str(int(value))
+        return str(value)
+
+    def _same_frame(a, b) -> bool:
+        if a is None or b is None:
+            return a is b
+        if list(a.columns) != list(b.columns) or len(a) != len(b):
+            return False
+        return all(
+            [_normalize_input(v) for v in a[col].tolist()] == [_normalize_input(v) for v in b[col].tolist()]
+            for col in a.columns
+        )
+
+    def _build_submitted_config() -> SeasonConfig:
+        import copy
+
+        frames = {
+            "divisions": (div_df_ui, edited_divs_df),
+            "teams": (pd.DataFrame(roster_rows), edited_teams_df),
+            "holidays": (hol_df, edited_hol_df),
+            "fields": (fields_df, edited_fields_df),
+            "scrimmages": (scrim_df, edited_scrim_df),
+            "special_events": (se_df, edited_se_df),
+            "date_windows": (dwr_df, edited_dwr_df),
+            "soft_flex": (_sf_df, edited_sf_df),
+        }
+        same = {name: _same_frame(a, b) for name, (a, b) in frames.items()}
+        rd0 = cfg.rice_day or RiceDayConfig()
+        scalar_pairs = {
+            "league_name": (_branding_name or cfg.league_name, league_name),
+            "season_label": (cfg.season_label, season_label),
+            "practice_start": (cfg.practice_start, practice_start),
+            "practice_only_end": (cfg.practice_only_end, practice_only_end),
+            "games_start": (cfg.games_start, games_start),
+            "last_game": (cfg.last_game, last_game),
+            "last_practice": (cfg.last_practice, last_practice),
+        }
+        flex_pairs = [
+            (cfg.flex.enabled, f_enabled),
+            (cfg.flex.allow_overflow_game_fields, f_ov_g),
+            (cfg.flex.allow_practice_window_alignment, f_align),
+            (cfg.flex.allow_solo_practices_odd_leagues, f_solo),
+            (cfg.flex.allow_overflow_practice_fields, f_ov_p),
+            (cfg.flex.allow_ha_alternation_flex, f_ha),
+            (cfg.flex.soft_last_event_is_game, f_last),
+        ]
+        rice_pairs = [
+            (bool(rd0.enabled), bool(rice_enabled)),
+            (bool(rd0.no_games_at_other_fields), bool(rice_block_others)),
+            (rd0.start_time or "10:00am", rice_start_time),
+            (rd0.start_date or cfg.games_start, rice_start_date),
+            (rd0.end_date or rd0.start_date or cfg.games_start, rice_end_date),
+            (int(rd0.minutes_between_games), rice_min_between),
+        ]
+        div_map = cfg.division_map()
+        touches_same = all(
+            code in div_map and _normalize_input(parse_max_touches(value)) == _normalize_input(parse_max_touches(div_map[code].max_touches_per_week))
+            for code, value in touch_inputs.items()
+        )
+        scalar_same = {k: _normalize_input(a) == _normalize_input(b) for k, (a, b) in scalar_pairs.items()}
+        flex_same = all(bool(a) == bool(b) for a, b in flex_pairs)
+        rice_same = all(_normalize_input(a) == _normalize_input(b) for a, b in rice_pairs)
+
+        if all(same.values()) and all(scalar_same.values()) and flex_same and rice_same and touches_same:
+            return copy.deepcopy(cfg)
+
+        edited = _build_edited_config()
+        # Preserve untouched sections exactly; Apply only changes what the user edited.
+        for k, unchanged in scalar_same.items():
+            if unchanged:
+                setattr(edited, k, getattr(cfg, k))
+        if same["divisions"] and same["teams"] and touches_same and same["soft_flex"]:
+            edited.divisions = copy.deepcopy(cfg.divisions)
+        if same["holidays"]:
+            edited.holidays = copy.deepcopy(cfg.holidays)
+            edited.blackouts = copy.deepcopy(cfg.blackouts)
+            edited.spring_break_start = cfg.spring_break_start
+            edited.spring_break_end = cfg.spring_break_end
+        if same["fields"] and same["divisions"]:
+            edited.field_rules = copy.deepcopy(cfg.field_rules)
+        if same["scrimmages"]:
+            edited.scrimmages = copy.deepcopy(cfg.scrimmages)
+        if same["special_events"]:
+            edited.special_events = copy.deepcopy(cfg.special_events)
+        if same["date_windows"]:
+            edited.date_window_rules = copy.deepcopy(cfg.date_window_rules)
+        if same["soft_flex"] and touches_same:
+            edited.soft_flex_rules = copy.deepcopy(cfg.soft_flex_rules)
+        if flex_same:
+            edited.flex = copy.deepcopy(cfg.flex)
+        if rice_same:
+            edited.rice_day = copy.deepcopy(cfg.rice_day)
+        return edited
+
+    st.caption("Apply Season Inputs is only for manual edits on this tab; uploaded configuration files are applied automatically.")
     with st.container(key="season_inputs_actions_row"):
         b1, b2 = st.columns([1, 1], gap=None)
     if (b1.button("Apply Season Inputs", type="primary", width="stretch", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
         try:
-            updated = _build_edited_config()
+            updated = _build_submitted_config()
             updated.validate_or_raise()
-            cfg_diff = audit.diff_configs(cfg, updated)
-            _sync_branding_league_name(updated.league_name, _current_branding()["league_name"])
-            st.session_state["season_config"] = updated
-            st.session_state["config_source"] = "Edited in UI"
-            _log_audit(
-                "config_updated",
-                f"Updated Season Inputs for {updated.season_label}.",
-                cfg_diff,
+            unchanged = updated.to_dict() == cfg.to_dict()
+            _activate_season_config(
+                updated,
+                source=st.session_state.get("config_source", "Edited in UI") if unchanged else "Edited in UI",
+                action="config_updated",
+                summary=f"Updated Season Inputs for {updated.season_label}.",
             )
             st.success("Season Inputs saved! Click **Generate Schedule** on the Dashboard to solve.")
         except Exception as exc:

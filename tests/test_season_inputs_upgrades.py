@@ -249,7 +249,7 @@ def test_app_season_inputs_and_schedule_explorer_layout():
     assert "Calculate Recommended Dates" in [b.label for b in at.button]
     text = "\n".join(str(m.value) for m in at.markdown)
     assert "Set Active in <b>Season Inputs</b>" not in text
-    assert "Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv).</div>" in text
+    assert "Upload a Season Configuration workbook (.xlsx) or multi-section CSV (.csv). Uploading applies the file automatically.</div>" in text
     assert "load a built-in preset" not in text
 
     at.button(key="autofit_calc_btn").click().run()
