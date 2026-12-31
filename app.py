@@ -1503,7 +1503,7 @@ def _inject_brand_css(primary_color: str) -> None:
         html body .st-key-season_inputs_scope :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background-color: #FEF9E7 !important;
         }}
-        html body .st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
+        html body .st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,:is(.st-key-si_optional_enable_ordered_flex_rules,[class*="st-key-si_optional_enable_ordered_flex_rules__cfg"]),:is(.st-key-si_optional_1_overflow_game_fields,[class*="st-key-si_optional_1_overflow_game_fields__cfg"]),:is(.st-key-si_optional_2_practice_window_alignment,[class*="st-key-si_optional_2_practice_window_alignment__cfg"]),:is(.st-key-si_optional_3_solo_practices_for_odd_team_divisions,[class*="st-key-si_optional_3_solo_practices_for_odd_team_divisions__cfg"]),:is(.st-key-si_optional_4_overflow_practice_fields,[class*="st-key-si_optional_4_overflow_practice_fields__cfg"]),:is(.st-key-si_optional_5_home_away_alternation_flex,[class*="st-key-si_optional_5_home_away_alternation_flex__cfg"]),:is(.st-key-si_optional_soft_rule_last_event_must_be_a_game,[class*="st-key-si_optional_soft_rule_last_event_must_be_a_game__cfg"]),:is(.st-key-rice_day_enabled,[class*="st-key-rice_day_enabled__cfg"]),:is(.st-key-rice_day_block_others,[class*="st-key-rice_day_block_others__cfg"]),:is(.st-key-rice_day_start_time,[class*="st-key-rice_day_start_time__cfg"]),:is(.st-key-rice_day_start_date,[class*="st-key-rice_day_start_date__cfg"]),:is(.st-key-rice_day_end_date,[class*="st-key-rice_day_end_date__cfg"]),:is(.st-key-rice_day_min_between,[class*="st-key-rice_day_min_between__cfg"]),:is(.st-key-new_coach_name_input,[class*="st-key-new_coach_name_input__cfg"]),:is(.st-key-new_coach_teams_input,[class*="st-key-new_coach_teams_input__cfg"]),.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,:is(.st-key-autofit_po_weeks,[class*="st-key-autofit_po_weeks__cfg"]),:is(.st-key-autofit_use_comfort,[class*="st-key-autofit_use_comfort__cfg"])) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background-color: #EAF7EE !important;
         }}
         html body .st-key-season_inputs_scope [data-testid="stCheckbox"] [data-testid="stWidgetLabel"],
@@ -1545,11 +1545,11 @@ def _inject_brand_css(primary_color: str) -> None:
         }}
         .bll-si-swatch.required {{ background-color: #FEF9E7; }}
         .bll-si-swatch.optional {{ background-color: #EAF7EE; }}
-        html body .st-key-season_inputs_scope [data-testid="stExpander"]:has(:is(.st-key-season_inputs_divs_editor,.st-key-season_inputs_teams_editor,.st-key-season_inputs_fields_editor)) > details > summary {{
+        html body .st-key-season_inputs_scope [data-testid="stExpander"]:has(:is(:is(.st-key-season_inputs_divs_editor,[class*="st-key-season_inputs_divs_editor__cfg"]),:is(.st-key-season_inputs_teams_editor,[class*="st-key-season_inputs_teams_editor__cfg"]),:is(.st-key-season_inputs_fields_editor,[class*="st-key-season_inputs_fields_editor__cfg"]))) > details > summary {{
             background-color: #FFFBE6;
             border-radius: 8px 8px 0 0;
         }}
-        html body .st-key-season_inputs_scope [data-testid="stExpander"]:has(:is(.st-key-season_inputs_bo_editor,.st-key-season_inputs_scrimmages_editor,.st-key-season_inputs_special_events_editor,.st-key-season_inputs_date_window_rules_editor,.st-key-season_inputs_soft_flex_editor,.st-key-si_optional_enable_ordered_flex_rules,.st-key-new_coach_name_input)) > details > summary,
+        html body .st-key-season_inputs_scope [data-testid="stExpander"]:has(:is(.st-key-season_inputs_bo_editor,:is(.st-key-season_inputs_scrimmages_editor,[class*="st-key-season_inputs_scrimmages_editor__cfg"]),:is(.st-key-season_inputs_special_events_editor,[class*="st-key-season_inputs_special_events_editor__cfg"]),:is(.st-key-season_inputs_date_window_rules_editor,[class*="st-key-season_inputs_date_window_rules_editor__cfg"]),:is(.st-key-season_inputs_soft_flex_editor,[class*="st-key-season_inputs_soft_flex_editor__cfg"]),:is(.st-key-si_optional_enable_ordered_flex_rules,[class*="st-key-si_optional_enable_ordered_flex_rules__cfg"]),:is(.st-key-new_coach_name_input,[class*="st-key-new_coach_name_input__cfg"]))) > details > summary,
         html body .st-key-season_inputs_scope .st-key-season_template_download_card [data-testid="stExpander"] > details > summary {{
             background-color: #EFFAF2;
             border-radius: 8px 8px 0 0;
@@ -2098,7 +2098,7 @@ def _inject_brand_css(primary_color: str) -> None:
             border-color: {color} !important;
             background: transparent !important;
         }}
-        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,.st-key-si_optional_enable_ordered_flex_rules,.st-key-si_optional_1_overflow_game_fields,.st-key-si_optional_2_practice_window_alignment,.st-key-si_optional_3_solo_practices_for_odd_team_divisions,.st-key-si_optional_4_overflow_practice_fields,.st-key-si_optional_5_home_away_alternation_flex,.st-key-si_optional_soft_rule_last_event_must_be_a_game,.st-key-rice_day_enabled,.st-key-rice_day_block_others,.st-key-rice_day_start_time,.st-key-rice_day_start_date,.st-key-rice_day_end_date,.st-key-rice_day_min_between,.st-key-new_coach_name_input,.st-key-new_coach_teams_input,.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,.st-key-autofit_po_weeks,.st-key-autofit_use_comfort) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
+        html body [data-testid='stMainBlockContainer'] .st-key-season_inputs_scope.st-key-season_inputs_scope :is(.st-key-season_template_choice,.st-key-season_inputs_xlsx_uploader,.st-key-si_optional_brand_color,.st-key-si_optional_include_spring_break_blackout,:is(.st-key-si_optional_enable_ordered_flex_rules,[class*="st-key-si_optional_enable_ordered_flex_rules__cfg"]),:is(.st-key-si_optional_1_overflow_game_fields,[class*="st-key-si_optional_1_overflow_game_fields__cfg"]),:is(.st-key-si_optional_2_practice_window_alignment,[class*="st-key-si_optional_2_practice_window_alignment__cfg"]),:is(.st-key-si_optional_3_solo_practices_for_odd_team_divisions,[class*="st-key-si_optional_3_solo_practices_for_odd_team_divisions__cfg"]),:is(.st-key-si_optional_4_overflow_practice_fields,[class*="st-key-si_optional_4_overflow_practice_fields__cfg"]),:is(.st-key-si_optional_5_home_away_alternation_flex,[class*="st-key-si_optional_5_home_away_alternation_flex__cfg"]),:is(.st-key-si_optional_soft_rule_last_event_must_be_a_game,[class*="st-key-si_optional_soft_rule_last_event_must_be_a_game__cfg"]),:is(.st-key-rice_day_enabled,[class*="st-key-rice_day_enabled__cfg"]),:is(.st-key-rice_day_block_others,[class*="st-key-rice_day_block_others__cfg"]),:is(.st-key-rice_day_start_time,[class*="st-key-rice_day_start_time__cfg"]),:is(.st-key-rice_day_start_date,[class*="st-key-rice_day_start_date__cfg"]),:is(.st-key-rice_day_end_date,[class*="st-key-rice_day_end_date__cfg"]),:is(.st-key-rice_day_min_between,[class*="st-key-rice_day_min_between__cfg"]),:is(.st-key-new_coach_name_input,[class*="st-key-new_coach_name_input__cfg"]),:is(.st-key-new_coach_teams_input,[class*="st-key-new_coach_teams_input__cfg"]),.st-key-si_optional_spring_break_start,.st-key-si_optional_spring_break_end,:is(.st-key-autofit_po_weeks,[class*="st-key-autofit_po_weeks__cfg"]),:is(.st-key-autofit_use_comfort,[class*="st-key-autofit_use_comfort__cfg"])) :is([data-testid="stTextInputRootElement"],[data-testid="stDateInputField"],[data-testid="stNumberInputContainer"],[data-testid="stSelectbox"] [role="group"],[data-testid="stMultiSelect"] [role="group"]:has(> [data-testid="stMultiSelectTagsContainer"]),[data-testid="stTextArea"] [data-testid="stTextAreaRootElement"],[data-baseweb="select"] > div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stFileUploaderDropzone"],[data-testid="stCheckbox"] [data-testid="stWidgetLabel"],[data-testid="stRadio"] [data-testid="stWidgetLabel"],[data-testid="stRadioOption"]) {{
             background: linear-gradient(90deg, #EAF7EE 0%, #EAF7EE 100%) !important;
             background-color: #EAF7EE !important;
         }}
@@ -2579,6 +2579,13 @@ def _season_input_discovered_keys() -> tuple:
             for kw in node.keywords:
                 if kw.arg != "key":
                     continue
+                if (
+                    isinstance(kw.value, ast.Call)
+                    and isinstance(kw.value.func, ast.Name)
+                    and kw.value.func.id == "_si_key"
+                    and len(kw.value.args) == 1
+                ):
+                    kw.value = kw.value.args[0]
                 if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
                     exact.add(kw.value.value)
                 elif isinstance(kw.value, ast.JoinedStr) and kw.value.values:
@@ -2697,7 +2704,11 @@ def _render_load_season_config_panel() -> None:
         **_write_options(message="Read-only accounts cannot change the season configuration", help="Accepts exported generic workbooks, legacy BLL Season Configuration Templates (.xlsx), and multi-section .csv templates (including files edited and re-saved by Excel).", preserve_help=True),
     )
     if uploaded is not None and not _read_only():
-        file_key = f"{uploaded.name}:{uploaded.size}"
+        import hashlib
+        # Distinguish a newly selected file from the same file still present on reruns,
+        # including a replacement with the same name and size but different contents.
+        digest = hashlib.sha256(uploaded.getvalue()).hexdigest()
+        file_key = f"{uploaded.name}:{uploaded.size}:{getattr(uploaded, 'file_id', '')}:{digest}"
         if st.session_state.get("_last_upload_key") != file_key:
             try:
                 from datetime import timezone
@@ -2728,7 +2739,9 @@ def _render_load_season_config_panel() -> None:
                 st.session_state["surgical_cands"] = None
                 st.session_state.pop("capacity_report_manual", None)
                 _reset_season_input_widgets()
-                st.session_state["_season_upload_reset_pending"] = True
+                st.session_state["_season_config_generation"] = int(
+                    st.session_state.get("_season_config_generation", 0) or 0
+                ) + 1
                 st.session_state["_season_upload_confirmation"] = {
                     "filename": str(uploaded.name),
                     "season_label": loaded.season_label,
@@ -3563,74 +3576,25 @@ def _season_input_editor(df, *, optional_columns=(), column_config=None, **kwarg
     return st.data_editor(df, column_config=config, **kwargs)
 
 
+def _si_key(key: str) -> str:
+    """Give Season Inputs fields a new identity whenever an uploaded config replaces the old one.
+
+    Streamlit and the browser retain values for a keyed widget even when its default
+    changes. A new key creates a fresh widget initialized from the active configuration.
+    The upload control itself is not versioned, so it keeps the uploaded file.
+    """
+    generation = int(st.session_state.get("_season_config_generation", 0) or 0)
+    return f"{key}__cfg{generation}" if generation else key
+
+
 def _season_inputs_scope(fn):
     from functools import wraps
 
     @wraps(fn)
     def wrapped():
         with st.container(key="season_inputs_scope"):
-            with _force_season_input_defaults():
-                return fn()
+            return fn()
     return wrapped
-
-
-def _force_season_input_defaults():
-    """Discard browser-retained values on the first render after a successful upload.
-
-    The browser can resend previous widget values with a rerun, even after their keys
-    were deleted. Reset each Season Inputs widget at registration and notify the
-    frontend of its new default. Only the Season Inputs render is affected.
-    """
-    from contextlib import contextmanager
-    from dataclasses import replace
-    from functools import wraps
-    import contextvars
-    from streamlit.runtime.state.session_state import SessionState
-
-    state = getattr(SessionState, "_bll_season_reset_state", None)
-    if state is None:
-        var = contextvars.ContextVar("bll_season_reset", default=None)
-        original = SessionState.register_widget
-
-        @wraps(original)
-        def register_widget(self, metadata, user_key):
-            active = var.get()
-            if (
-                active is None
-                or user_key in _SEASON_INPUT_KEEP_KEYS
-                or user_key == "season_template_choice"
-                or metadata.value_type in ("trigger_value", "file_uploader_state_value")
-            ):
-                return original(self, metadata, user_key)
-
-            widget_id = metadata.id
-            for store in (self._new_widget_state, self._old_state):
-                for k in (widget_id, user_key):
-                    if k is not None and k in store:
-                        del store[k]
-            if user_key is not None and user_key in self._new_session_state:
-                del self._new_session_state[user_key]
-            result = original(self, metadata, user_key)
-            return replace(result, value_changed=True)
-
-        SessionState.register_widget = register_widget
-        SessionState._bll_season_reset_state = {"var": var}
-        state = SessionState._bll_season_reset_state
-
-    @contextmanager
-    def context():
-        if not st.session_state.pop("_season_upload_reset_pending", False):
-            yield
-            return
-
-        _reset_season_input_widgets()
-        token = state["var"].set(True)
-        try:
-            yield
-        finally:
-            state["var"].reset(token)
-
-    return context()
 
 
 @_season_inputs_scope
@@ -3668,16 +3632,16 @@ def _render_season_inputs_tab() -> None:
     with st.expander("1. Season Name & Dates", expanded=True):
         c1, c2 = st.columns([1, 1])
         _branding_name = _current_branding()["league_name"]
-        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name, key="si_league_name", disabled=_read_only())
-        season_label = c2.text_input("Season Label", value=cfg.season_label, key="si_season_label", disabled=_read_only())
+        league_name = c1.text_input("League Name", value=_branding_name or cfg.league_name, key=_si_key("si_league_name"), disabled=_read_only())
+        season_label = c2.text_input("Season Label", value=cfg.season_label, key=_si_key("si_season_label"), disabled=_read_only())
         primary_color = cfg.primary_color
 
         d1, d2, d3, d4, d5 = st.columns([1, 1, 1, 1.35, 1.45], vertical_alignment="bottom")
-        practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key="si_practice_start", disabled=_read_only())
-        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key="si_practice_only_end", disabled=_read_only())
-        games_start = d3.date_input("Games Start", value=cfg.games_start, key="si_games_start", disabled=_read_only())
-        last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key="si_last_game", disabled=_read_only())
-        last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key="si_last_practice", disabled=_read_only())
+        practice_start = d1.date_input("Practice Start", value=cfg.practice_start, key=_si_key("si_practice_start"), disabled=_read_only())
+        practice_only_end = d2.date_input("Practice-Only End", value=cfg.practice_only_end, key=_si_key("si_practice_only_end"), disabled=_read_only())
+        games_start = d3.date_input("Games Start", value=cfg.games_start, key=_si_key("si_games_start"), disabled=_read_only())
+        last_game = d4.date_input("Last Regular Season Game", value=cfg.last_game, key=_si_key("si_last_game"), disabled=_read_only())
+        last_practice = d5.date_input("Last Regular Season Practice", value=cfg.last_practice, key=_si_key("si_last_practice"), disabled=_read_only())
 
         sb_start, sb_end = None, None
 
@@ -3712,7 +3676,7 @@ def _render_season_inputs_tab() -> None:
             div_df_ui,
             num_rows="dynamic",
             width="stretch",
-            key="season_inputs_divs_editor",
+            key=_si_key("season_inputs_divs_editor"),
          optional_columns=_SI_DIV_OPTIONAL )
         touch_inputs = {}
         touch_prev = cfg.division_map()
@@ -3737,7 +3701,7 @@ def _render_season_inputs_tab() -> None:
                             "Max touches per week?",
                             min_value=1, max_value=7, step=1,
                             value=int(initial) if valid_max_touches(initial) else None,
-                            key=f"si_required_max_touches_{touch_code}_{initial}",
+                            key=_si_key(f"si_required_max_touches_{touch_code}_{initial}"),
                             disabled=_read_only(),
                         )
             _touch_ui_errors = max_touches_errors(cfg)
@@ -3758,7 +3722,7 @@ def _render_season_inputs_tab() -> None:
                 num_rows="dynamic",
                 width="stretch",
                 height=265,
-                key="season_inputs_teams_editor",
+                key=_si_key("season_inputs_teams_editor"),
                 optional_columns=(),
             )
 
@@ -3829,7 +3793,7 @@ def _render_season_inputs_tab() -> None:
                     "Scope": st.column_config.SelectboxColumn("Scope", options=list(HOLIDAY_SCOPES), default="All Events"),
                     "Divisions": st.column_config.TextColumn("Divisions", default="All", width="small"),
                 },
-                key="season_inputs_holidays_editor",
+                key=_si_key("season_inputs_holidays_editor"),
                 optional_columns=hol_cols,
             )
 
@@ -3837,13 +3801,13 @@ def _render_season_inputs_tab() -> None:
 
     with row_b_c1:
         with st.expander("5. Ordered Flex Rules (optional)", expanded=True):
-            f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key="si_optional_enable_ordered_flex_rules", disabled=_read_only())
-            f_ov_g = st.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=(not f_enabled) or _read_only(), key="si_optional_1_overflow_game_fields")
-            f_align = st.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=(not f_enabled) or _read_only(), key="si_optional_2_practice_window_alignment")
-            f_solo = st.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=(not f_enabled) or _read_only(), key="si_optional_3_solo_practices_for_odd_team_divisions")
-            f_ov_p = st.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=(not f_enabled) or _read_only(), key="si_optional_4_overflow_practice_fields")
-            f_ha = st.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=(not f_enabled) or _read_only(), key="si_optional_5_home_away_alternation_flex")
-            f_last = st.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key="si_optional_soft_rule_last_event_must_be_a_game", disabled=_read_only())
+            f_enabled = st.checkbox("Enable Ordered Flex Rules (optional)", value=cfg.flex.enabled, key=_si_key("si_optional_enable_ordered_flex_rules"), disabled=_read_only())
+            f_ov_g = st.checkbox("1. Overflow Game Fields (optional)", value=cfg.flex.allow_overflow_game_fields, disabled=(not f_enabled) or _read_only(), key=_si_key("si_optional_1_overflow_game_fields"))
+            f_align = st.checkbox("2. Practice Window Alignment (optional)", value=cfg.flex.allow_practice_window_alignment, disabled=(not f_enabled) or _read_only(), key=_si_key("si_optional_2_practice_window_alignment"))
+            f_solo = st.checkbox("3. Solo Practices for Odd-Team Divisions (optional)", value=cfg.flex.allow_solo_practices_odd_leagues, disabled=(not f_enabled) or _read_only(), key=_si_key("si_optional_3_solo_practices_for_odd_team_divisions"))
+            f_ov_p = st.checkbox("4. Overflow Practice Fields (optional)", value=cfg.flex.allow_overflow_practice_fields, disabled=(not f_enabled) or _read_only(), key=_si_key("si_optional_4_overflow_practice_fields"))
+            f_ha = st.checkbox("5. Home/Away Alternation Flex (optional)", value=cfg.flex.allow_ha_alternation_flex, disabled=(not f_enabled) or _read_only(), key=_si_key("si_optional_5_home_away_alternation_flex"))
+            f_last = st.checkbox("Soft Rule: Last Event Must Be a Game (optional)", value=cfg.flex.soft_last_event_is_game, key=_si_key("si_optional_soft_rule_last_event_must_be_a_game"), disabled=_read_only())
 
     with row_b_c2:
         with st.expander("6. Fields & Rules — Prefer Solo Practices", expanded=False):
@@ -3872,7 +3836,7 @@ def _render_season_inputs_tab() -> None:
                 column_config={
                     "Prefer Solo Practices": st.column_config.CheckboxColumn("Prefer Solo Practices"),
                 },
-                key="season_inputs_fields_editor",
+                key=_si_key("season_inputs_fields_editor"),
              optional_columns=_SI_FIELD_OPTIONAL )
 
     with row_b_c3:
@@ -3904,7 +3868,7 @@ def _render_season_inputs_tab() -> None:
                     "Window Start": st.column_config.DateColumn("Window Start"),
                     "Window End": st.column_config.DateColumn("Window End"),
                 },
-                key="season_inputs_scrimmages_editor",
+                key=_si_key("season_inputs_scrimmages_editor"),
              optional_columns=list(scrim_df.columns) )
 
             st.markdown('<h4 class="bll-subsection-title">Special Events (optional) (one row per league per event)</h4>', unsafe_allow_html=True)
@@ -3934,37 +3898,37 @@ def _render_season_inputs_tab() -> None:
                     "Event Type": st.column_config.SelectboxColumn("Event Type", options=list(SPECIAL_EVENT_TYPES)),
                     "Counts Toward Standings": st.column_config.CheckboxColumn("Counts Toward Standings"),
                 },
-                key="season_inputs_special_events_editor",
+                key=_si_key("season_inputs_special_events_editor"),
              optional_columns=list(se_df.columns) )
 
             st.markdown('<h4 class="bll-subsection-title">Rice Day (optional)</h4>', unsafe_allow_html=True)
             rd = cfg.rice_day or RiceDayConfig()
             rc1, rc2, rc3 = st.columns(3)
-            rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key="rice_day_enabled", disabled=_read_only())
+            rice_enabled = rc1.checkbox("Enable Rice Day? (optional)", value=bool(rd.enabled), key=_si_key("rice_day_enabled"), disabled=_read_only())
             rice_block_others = rc2.checkbox(
                 "No Games at Other Fields (optional)",
                 value=bool(rd.no_games_at_other_fields),
                 disabled=(not rice_enabled) or _read_only(),
-                key="rice_day_block_others",
+                key=_si_key("rice_day_block_others"),
             )
             rice_start_time = rc3.text_input(
                 "Start Time of First Game (optional)",
                 value=rd.start_time or "10:00am",
                 disabled=(not rice_enabled) or _read_only(),
-                key="rice_day_start_time",
+                key=_si_key("rice_day_start_time"),
             )
             rd1, rd2, rd3 = st.columns(3)
             rice_start_date = rd1.date_input(
                 "Rice Day Start Date (optional)",
                 value=rd.start_date or cfg.games_start,
                 disabled=(not rice_enabled) or _read_only(),
-                key="rice_day_start_date",
+                key=_si_key("rice_day_start_date"),
             )
             rice_end_date = rd2.date_input(
                 "Rice Day End Date (optional)",
                 value=rd.end_date or rd.start_date or cfg.games_start,
                 disabled=(not rice_enabled) or _read_only(),
-                key="rice_day_end_date",
+                key=_si_key("rice_day_end_date"),
             )
             rice_min_between = rd3.number_input(
                 "Minutes Between Games (optional)",
@@ -3973,7 +3937,7 @@ def _render_season_inputs_tab() -> None:
                 value=int(rd.minutes_between_games),
                 step=15,
                 disabled=(not rice_enabled) or _read_only(),
-                key="rice_day_min_between",
+                key=_si_key("rice_day_min_between"),
             )
 
     row_c_c1, row_c_c2, _row_c_c3 = st.columns(3, gap="small")
@@ -4011,7 +3975,7 @@ def _render_season_inputs_tab() -> None:
                     "Max Games / Week": st.column_config.NumberColumn("Max Games / Week", min_value=0, step=1),
                     "Max Practices / Week": st.column_config.NumberColumn("Max Practices / Week", min_value=0, step=1),
                 },
-                key="season_inputs_date_window_rules_editor",
+                key=_si_key("season_inputs_date_window_rules_editor"),
              optional_columns=list(dwr_df.columns) )
 
     with row_c_c2:
@@ -4057,7 +4021,7 @@ def _render_season_inputs_tab() -> None:
                         options=["", "Yes", "No", "Fixed one weeknight per team all season", "Rotate N of listed nights per team per week"],
                     ),
                 },
-                key="season_inputs_soft_flex_editor",
+                key=_si_key("season_inputs_soft_flex_editor"),
              optional_columns=list(_sf_df.columns) )
             st.divider()
             with st.container(key="season_inputs_coaches"):
@@ -4090,12 +4054,12 @@ def _render_season_inputs_tab() -> None:
                 st.caption("No multi-team coaches configured yet.")
 
             st.markdown('<h4 class="bll-subsection-title">Add / Update Multi-Team Coach (optional)</h4>', unsafe_allow_html=True)
-            new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key="new_coach_name_input", disabled=_read_only())
+            new_coach_name = st.text_input("Coach Name (optional)", placeholder="e.g. Coach Smith", key=_si_key("new_coach_name_input"), disabled=_read_only())
             new_coach_teams = st.multiselect(
                 "Assigned Teams (optional) (pick 2+)",
                 all_roster_teams,
                 default=[],
-                key="new_coach_teams_input",
+                key=_si_key("new_coach_teams_input"),
                 disabled=_read_only(),
             )
             if (st.button("Save Coach Assignment", key="save_coach_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
@@ -4557,7 +4521,7 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
             "Anchor",
             ["Anchor Start Date (solve for End Date)", "Anchor End Date (solve for Start Date)"],
             horizontal=True,
-            key="autofit_anchor_mode",
+            key=_si_key("autofit_anchor_mode"),
             disabled=_read_only(),
         )
         mode = "start" if mode_label.startswith("Anchor Start") else "end"
@@ -4566,13 +4530,13 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
         anchor = a1.date_input(
             "Season Start Date" if mode == "start" else "Season End Date",
             value=anchor_default,
-            key=f"autofit_anchor_date_{mode}",
+            key=_si_key(f"autofit_anchor_date_{mode}"),
             disabled=_read_only(),
         )
         po_weeks = a2.number_input(
             "Practice-only weeks (optional) (0 = keep current length)",
             min_value=0, max_value=12, value=0, step=1,
-            key="autofit_po_weeks",
+            key=_si_key("autofit_po_weeks"),
             disabled=_read_only(),
         )
         if (st.button("Calculate Recommended Dates", type="primary", key="autofit_calc_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
@@ -4616,14 +4580,14 @@ def _render_autofit_panel(cfg: SeasonConfig) -> None:
             f"Capacity at the recommended dates: {cap.get('impossible', 0)} impossible · {cap.get('tight', 0)} tight · "
             f"{res.get('total_weeks')} weeks · {res.get('candidates_evaluated', 0)} candidate windows checked."
         )
-        use_comfort = st.checkbox("Apply the comfortable dates (optional) instead of the minimum", key="autofit_use_comfort", disabled=_read_only())
+        use_comfort = st.checkbox("Apply the comfortable dates (optional) instead of the minimum", key=_si_key("autofit_use_comfort"), disabled=_read_only())
         if (st.button("Apply Recommended Dates", key="autofit_apply_btn", **_write_options(message="Read-only accounts cannot change the season configuration")) and not _read_only()):
             try:
                 updated = apply_recommended_dates(cfg, res, use_comfortable=bool(use_comfort))
                 st.session_state["season_config"] = updated
                 st.session_state["config_source"] = "Auto-Fit Season Dates"
                 for k in ("si_practice_start", "si_practice_only_end", "si_games_start", "si_last_game", "si_last_practice"):
-                    st.session_state.pop(k, None)
+                    st.session_state.pop(_si_key(k), None)
                 _log_audit(
                     "config_updated",
                     f"Auto-Fit Season Dates applied to {updated.season_label}: "

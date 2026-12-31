@@ -57,7 +57,12 @@ def _apply(at):
 
 
 def _frame(at, key):
-    return next(d.value for d in at.dataframe if d.key == key)
+    return next(d.value for d in at.dataframe if d.key == _k(at, key))
+
+
+def _k(at, key):
+    generation = at.session_state["_season_config_generation"] if "_season_config_generation" in at.session_state else 0
+    return f"{key}__cfg{generation}" if generation else key
 
 
 def _touch(at, code):
@@ -123,14 +128,14 @@ def test_reset_clears_prefixed_explicit_and_discovered_keys(monkeypatch):
 
 def test_upload_repopulates_fields_confirms_and_audits(at):
     expected = load_from_workbook(SPRING)
-    assert at.date_input(key="si_practice_start").value != expected.practice_start
+    assert at.date_input(key=_k(at, "si_practice_start")).value != expected.practice_start
 
     # Leave unsaved manual edits and pending coach input before uploading.
-    at.date_input(key="si_practice_start").set_value(datetime.date(2026, 8, 1))
-    at.text_input(key="si_season_label").set_value("Unsaved edit")
+    at.date_input(key=_k(at, "si_practice_start")).set_value(datetime.date(2026, 8, 1))
+    at.text_input(key=_k(at, "si_season_label")).set_value("Unsaved edit")
     _touch(at, "TX").set_value(5)
-    at.checkbox(key="rice_day_enabled").set_value(not expected.rice_day.enabled)
-    at.text_input(key="new_coach_name_input").set_value("Pending Coach")
+    at.checkbox(key=_k(at, "rice_day_enabled")).set_value(not expected.rice_day.enabled)
+    at.text_input(key=_k(at, "new_coach_name_input")).set_value("Pending Coach")
     at.run()
 
     _upload(at)
@@ -138,12 +143,12 @@ def test_upload_repopulates_fields_confirms_and_audits(at):
     assert at.session_state["config_source"] == f"Uploaded: {SPRING.name}"
 
     for key in ("practice_start", "practice_only_end", "games_start", "last_game", "last_practice"):
-        assert at.date_input(key=f"si_{key}").value == getattr(expected, key)
-    assert at.date_input(key="autofit_anchor_date_start").value == expected.practice_start
-    assert at.text_input(key="si_season_label").value == expected.season_label
-    assert at.checkbox(key="si_optional_enable_ordered_flex_rules").value == expected.flex.enabled
-    assert at.checkbox(key="rice_day_enabled").value == expected.rice_day.enabled
-    assert at.text_input(key="new_coach_name_input").value == ""
+        assert at.date_input(key=_k(at, f"si_{key}")).value == getattr(expected, key)
+    assert at.date_input(key=_k(at, "autofit_anchor_date_start")).value == expected.practice_start
+    assert at.text_input(key=_k(at, "si_season_label")).value == expected.season_label
+    assert at.checkbox(key=_k(at, "si_optional_enable_ordered_flex_rules")).value == expected.flex.enabled
+    assert at.checkbox(key=_k(at, "rice_day_enabled")).value == expected.rice_day.enabled
+    assert at.text_input(key=_k(at, "new_coach_name_input")).value == ""
 
     divs = _frame(at, "season_inputs_divs_editor").set_index("Code")
     assert int(divs.loc["AL", "Target Games"]) == 16
@@ -214,7 +219,7 @@ def test_apply_without_edits_does_not_overwrite_upload(at, fmt):
 def test_manual_edit_after_upload_preserves_other_uploaded_settings(at):
     expected = load_from_workbook(SPRING)
     _upload(at)
-    at.text_input(key="si_season_label").set_value("Spring 2027 revised")
+    at.text_input(key=_k(at, "si_season_label")).set_value("Spring 2027 revised")
     _touch(at, "TX").set_value(4)
     at.run()
     _apply(at)
@@ -238,7 +243,7 @@ def test_manual_edit_after_upload_preserves_other_uploaded_settings(at):
     other.season_label = "Another season"
     other.coach_assignments = [CoachAssignment(coach_name="Coach A", teams=list(other.divisions[0].teams[:2]))]
     _upload(at, content=export_to_workbook(other), name="other.xlsx")
-    assert at.text_input(key="si_season_label").value == "Another season"
+    assert at.text_input(key=_k(at, "si_season_label")).value == "Another season"
     assert _touch(at, "TX").value == 3
     assert any("Coach A" in str(m.value) for m in at.markdown)
 
@@ -246,11 +251,11 @@ def test_manual_edit_after_upload_preserves_other_uploaded_settings(at):
 def test_failed_upload_keeps_current_config_and_fields(at):
     _upload(at)
     before = at.session_state["season_config"].to_dict()
-    at.text_input(key="si_season_label").set_value("Pending manual edit").run()
+    at.text_input(key=_k(at, "si_season_label")).set_value("Pending manual edit").run()
     _upload(at, content=b"not a workbook", name="broken.xlsx")
     assert any("Workbook load failed" in e.value for e in at.error)
     assert at.session_state["season_config"].to_dict() == before
-    assert at.text_input(key="si_season_label").value == "Pending manual edit"
+    assert at.text_input(key=_k(at, "si_season_label")).value == "Pending manual edit"
 
 
 def test_unmapped_fields_are_reported():
@@ -266,3 +271,116 @@ def test_unmapped_fields_are_reported():
     text = " ".join(upload_warnings(buf.getvalue(), "extra.xlsx"))
     for value in ("Season Type", "Playoffs Start", "Custom option", "Extra sheet"):
         assert value in text
+
+
+
+def _full_app():
+    import app
+    app.main()
+
+
+def test_shared_fall_session_creates_fresh_widgets_for_each_upload(tmp_path, monkeypatch):
+    """A long-lived full-app session restored from shared Fall data must switch every field."""
+    from bll_scheduler import storage
+    from bll_scheduler.config import load_bll_fall_2026_template
+
+    monkeypatch.setenv("BLL_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BLL_AUTH_DISABLED", "1")
+    fall = load_bll_fall_2026_template(repo_root=ROOT)
+    spring = load_from_workbook(SPRING)
+    storage.save_season_state("fall-2026", fall, None, saved_by="Test Admin")
+    storage.set_active_season_id("fall-2026")
+
+    at = AppTest.from_function(_full_app, default_timeout=120).run()
+    _ok(at)
+    assert at.session_state["season_config"].season_label == fall.season_label
+    dates = ("practice_start", "practice_only_end", "games_start", "last_game", "last_practice")
+
+    # Interact with existing fields before uploading, as in a long-lived browser session.
+    at.date_input(key="si_practice_start").set_value(datetime.date(2026, 8, 1))
+    _touch(at, "AL").set_value(5)
+    at.checkbox(key="si_optional_soft_rule_last_event_must_be_a_game").set_value(False)
+    at.run()
+    _ok(at)
+
+    def widget_keys():
+        result = {}
+        for kind in ("date_input", "text_input", "number_input", "checkbox", "dataframe", "multiselect"):
+            for w in getattr(at, kind):
+                key = getattr(w, "key", None)
+                if isinstance(key, str):
+                    base = key.split("__cfg")[0]
+                    if base.startswith(("si_", "rice_day_", "autofit_", "season_inputs_", "new_coach_")):
+                        result[base] = (key, getattr(w, "id", None))
+        return result
+
+    previous = widget_keys()
+    previous_soft = _frame(at, "season_inputs_soft_flex_editor").copy()
+    assert "si_practice_start" in previous
+
+    uploads = [
+        (SPRING.read_bytes(), "season.xlsx", spring),
+        (export_to_workbook(fall), "fall.xlsx", fall),
+        (export_to_workbook(spring), "exported.xlsx", spring),
+        (export_to_workbook(fall), "exported.xlsx", fall),
+    ]
+
+    for generation, (content, name, expected) in enumerate(uploads, start=1):
+        _upload(at, content=content, name=name)
+        assert at.session_state["_season_config_generation"] == generation
+        assert at.session_state["season_config"].to_dict() == expected.to_dict()
+        assert at.session_state["loaded_shared_season"] == "fall-2026"
+
+        current = widget_keys()
+        for base, (key, widget_id) in current.items():
+            assert key == f"{base}__cfg{generation}"
+            if base in previous:
+                assert widget_id != previous[base][1]
+        assert {"si_league_name", "si_season_label", "si_practice_start",
+                "season_inputs_divs_editor", "season_inputs_holidays_editor",
+                "season_inputs_soft_flex_editor"} <= set(current)
+
+        for field in dates:
+            assert at.date_input(key=_k(at, f"si_{field}")).value == getattr(expected, field)
+        assert at.text_input(key=_k(at, "si_season_label")).value == expected.season_label
+
+        divs = _frame(at, "season_inputs_divs_editor").set_index("Code")
+        assert list(divs.index) == [d.code for d in expected.divisions]
+        for d in expected.divisions:
+            assert int(divs.loc[d.code, "Target Games"]) == d.target_games
+            assert int(divs.loc[d.code, "Target In-Season Practices"]) == d.target_inseason_practices
+            assert _touch(at, d.code).value == d.max_touches_per_week
+
+        holidays = _frame(at, "season_inputs_holidays_editor")
+        expected_holidays = expected.effective_holidays()
+        assert [str(v) for v in holidays["Holiday / Event"].tolist()] == [h.name for h in expected_holidays]
+        assert [str(v)[:10] for v in holidays["Start Date"].tolist()] == [str(h.start_date) for h in expected_holidays]
+
+        assert at.checkbox(key=_k(at, "si_optional_enable_ordered_flex_rules")).value == expected.flex.enabled
+        assert at.checkbox(key=_k(at, "si_optional_soft_rule_last_event_must_be_a_game")).value == expected.flex.soft_last_event_is_game
+        from bll_scheduler.soft_flex import rule_to_row
+        soft = _frame(at, "season_inputs_soft_flex_editor")
+        expected_rules = [
+            list(rule_to_row(r))[0]
+            for r in (expected.soft_flex_rules or [])
+            if r.rule != "max_activities_per_week"
+        ]
+        shown_rules = [v for v in soft.iloc[:, 0].tolist() if v != "BEND ORDER (1 = first to bend)"]
+        assert [str(v) for v in shown_rules] == [str(v) for v in expected_rules]
+        if generation == 1:
+            assert not soft.equals(previous_soft)
+
+        previous = current
+
+        # Ordinary reruns preserve the generation and any subsequent manual edit.
+        edited = datetime.date(expected.practice_start.year, expected.practice_start.month, 1)
+        at.date_input(key=_k(at, "si_practice_start")).set_value(edited).run()
+        _ok(at)
+        assert at.session_state["_season_config_generation"] == generation
+        assert at.date_input(key=_k(at, "si_practice_start")).value == edited
+
+    # Return to Spring and ensure applying the displayed fields keeps the upload.
+    _upload(at)
+    _apply(at)
+    assert at.session_state["season_config"].to_dict() == spring.to_dict()
+    assert storage.get_active_season_id() == "fall-2026"
